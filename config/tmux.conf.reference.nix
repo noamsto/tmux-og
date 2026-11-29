@@ -438,16 +438,14 @@
     "set -g default-shell ${defaultShell}\n    ";
 
   # prefix+I bind for the agent-carousel image gallery, emitted only when the
-  # toggle package is wired in (carousel-toggle != null). Inside a mirror window
-  # the carousel must open on the REMOTE (its manifest and its images live
-  # there) via the carousel ctl verb; the local branch is the existing bind,
-  # verbatim — tmux's run-shell does not export TMUX_PANE, so the toggle can't
-  # key the manifest to the pressing pane and reports "no images yet for this
-  # pane". Inject it via #{pane_id}, which tmux format-expands in the command
+  # toggle package is wired in (carousel-toggle != null). tmux-sidebar owns the
+  # mirror branch (the carousel must open on the REMOTE, where its manifest and
+  # images live). tmux's run-shell does not export TMUX_PANE, so the pressed
+  # pane is injected via #{q:pane_id}, which tmux format-expands in the command
   # string before exec.
   carouselBind =
     lib.optionalString (carousel-toggle != null)
-    "bind -N 'Toggle image carousel' I if-shell -F '${bridgeGate}' { run-shell \"${bridgeCtl} carousel #{q:@bridge_pane}\" } { run-shell 'TMUX_PANE=#{q:pane_id} ${carousel-toggle}/bin/tmux-claude-images' }";
+    "bind -N 'Sidebar: image carousel' I run-shell '${script.tmux-sidebar}/bin/tmux-sidebar images #{q:pane_id}'";
 
   # Float geometry, declared once per shape. tmux resolves the percentages into
   # absolute cells at creation and never revisits them (layout_resize skips
@@ -748,9 +746,11 @@
     bind -N 'Open scratchpad session' S run-shell '${script.tmux-scratchpad}/bin/tmux-scratchpad #{?client_name,--client #{q:client_name},} #{qs:session_name}'
     ${carouselBind}
     # run-shell does not export TMUX_PANE, so the pressed pane is passed explicitly
-    # (same reason as the carousel bind above).
-    bind -N 'Toggle crew dash' H run-shell '${script.tmux-crew-dash}/bin/tmux-crew-dash #{q:pane_id}'
-    bind -N 'Toggle crew dash side panel' h run-shell '${script.tmux-crew-dash}/bin/tmux-crew-dash --side --toggle #{q:pane_id}'
+    # (#{q:pane_id}, as in the carousel bind above). tmux-sidebar owns the mirror
+    # branch: in a mirror window it asks the bridge daemon, locally it fills the slot.
+    bind -N 'Sidebar: crew dash' H run-shell '${script.tmux-sidebar}/bin/tmux-sidebar dash #{q:pane_id}'
+    bind -N 'Toggle crew dash float' h run-shell '${script.tmux-crew-dash}/bin/tmux-crew-dash #{q:pane_id}'
+    bind -N 'Toggle sidebar' B run-shell '${script.tmux-sidebar}/bin/tmux-sidebar toggle #{q:pane_id}'
     bind -N 'Toggle floating pane group' G run-shell '${script.tmux-float-group}/bin/tmux-float-group toggle crew #{q:pane_id}'
 
     # Yank pane's current working directory to system clipboard
@@ -1028,6 +1028,9 @@
     # @crew_* on a window has to kick a reflow for the badge to render, and
     # reflow is never on PATH. The option is the only handle it can reach.
     set -g @reflow_bin "${script.tmux-reflow-windows}/bin/tmux-reflow-windows"
+    # Same frozen-PATH reasoning, for the bridge daemon's sidebar verb: it resolves
+    # tmux-sidebar on the remote through this option, not the frozen server PATH.
+    set -g @sidebar_bin "${script.tmux-sidebar}/bin/tmux-sidebar"
     ${lib.optionalString (carousel-toggle != null) ''
       # Same frozen-PATH reasoning, for the bridge's carousel ctl verb: it
       # resolves the toggle on the remote via `command -v`, which reads the

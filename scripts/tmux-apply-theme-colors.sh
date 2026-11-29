@@ -81,8 +81,8 @@ og_float=$(tmux show -gv @og_c_float 2>/dev/null | tr -d '"')
 
 # --- Pane borders ---
 # Nested #{@thm_*} inside #[] don't expand at render time, so we interpolate here.
-# Branch order, first match wins: any float (own label and accent) → tiled
-# @pane_label label → aeye carousel → role pane →
+# Branch order, first match wins: any float (own label and accent) → sidebar
+# slot tab strip → tiled @pane_label label → aeye carousel → role pane →
 # the window's anchor (top-left, non-floating) pane, which alone carries the
 # full title → multi-pane ● / dim bar. A "lead" role falls through to the
 # anchor branch; the codename already names it. Text carries no fg of its own:
@@ -105,6 +105,13 @@ STATE_GLYPH_PLAIN="#{?#{==:${STATE},working},●,#{?#{==:${STATE},idle},○,#{?#
 # viewer mirrored from a remote, or (a remux-relaunched viewer) its start
 # command — the carousel restore command isn't bin/aeye.
 AEYE='#{||:#{||:#{@claude_img_src},#{@bridge_img_src}},#{m:*/bin/aeye *,#{pane_start_command}}}'
+
+# The sidebar slot's active view ("" when the pane is not a slot): a mirrored
+# slot's shipped view, a marked slot, or an unmarked side carousel / side dash
+# adoption would take. The images clause reads the local @claude_img_src only:
+# a mirrored carousel ships no axis, so @bridge_img_src would paint a
+# bottom-axis remote viewer as a slot.
+SIDEBAR_VIEW='#{?@bridge_sidebar_view,#{@bridge_sidebar_view},#{?@og_sidebar,#{@og_sidebar},#{?#{&&:#{@claude_img_src},#{!=:#{@claude_img_axis},bottom}},images,#{?#{==:#{@pane_label},crew-dash-side},dash,}}}}'
 
 # Anchor: the top-left, non-floating pane. A zoomed pane is at-top/at-left too,
 # so it still shows the title; hidden panes in a grid are simply never drawn.
@@ -148,6 +155,16 @@ FLOAT_LABEL="#{?@pane_label,#{@pane_label},#{?${AEYE},aeye,#{?@bridge_proc,#{@br
 FLOAT_BRANCH="#{?pane_active,#[fg=${og_float}]━━ ${FLOAT_LABEL} ━━,#[bg=${thm_bg}]#[fg=${og_dim}]━━ ${FLOAT_LABEL} ━━}"
 LABEL_BRANCH="#{?pane_active,#[fg=${thm_mauve}]━━ #{@pane_label} ━━,#[bg=${thm_bg}]#[fg=${og_dim}]━━ #{@pane_label} ━━}"
 AEYE_BRANCH="#{?pane_active,#[fg=${thm_mauve}]━━ aeye ━━,#[bg=${thm_bg}]#[fg=${og_dim}]━━ aeye ━━}"
+# Tab strip: the active view is "● name" in mauve bold, the other dim; each tab
+# is followed by the frame colour (arg 1) so the dashes keep following focus.
+sidebar_tab() {
+	local name=$1 frame=$2
+	echo "#{?#{==:${SIDEBAR_VIEW},${name}},#[fg=${thm_mauve}]#[bold]● ${name}#[nobold],#[fg=${og_dim}]${name}}${frame}"
+}
+SIDEBAR_HINT="#{?#{e|>|:#{pane_width},40}, B hide · H#{?#{@carousel_bin},/I switch, dash} ━━,}"
+SIDEBAR_FRAME_ON="#[fg=${thm_mauve}]"
+SIDEBAR_FRAME_OFF="#[bg=${thm_bg}]#[fg=${og_dim}]"
+SIDEBAR_BRANCH="#{?pane_active,${SIDEBAR_FRAME_ON}━━ $(sidebar_tab dash "$SIDEBAR_FRAME_ON") │ $(sidebar_tab images "$SIDEBAR_FRAME_ON") ━━${SIDEBAR_HINT},${SIDEBAR_FRAME_OFF}━━ $(sidebar_tab dash "$SIDEBAR_FRAME_OFF") │ $(sidebar_tab images "$SIDEBAR_FRAME_OFF") ━━${SIDEBAR_HINT}}"
 ROLE_BRANCH="━━ #[bold]${ROLE_NAME}#[nobold]#{?${STATE}, ${STATE_GLYPH} ${STATE},} ━━"
 ANCHOR_BRANCH="━━ ${NAME_SEG}${STATE_SEG}${TITLE_SEG} ━━"
 # A sole or zoomed active pane gets no label, so its border stays one unbroken
@@ -158,9 +175,9 @@ ROLE_COND="#{&&:#{!=:${ROLE_NAME},},#{!=:${ROLE_NAME},lead}}"
 ANCHOR_COND="#{&&:${ANCHOR},#{||:#{!=:${TITLE_SHOWN},},#{||:#{!=:${HOST_PLAIN},},#{||:#{!=:${CODENAME},},#{&&:#{!=:${TITLE_RAW},},#{!=:${LEAD_STATE},}}}}}}"
 
 tmux setw -g pane-border-format \
-	"#{?pane_floating_flag,${FLOAT_BRANCH},#{?@pane_label,${LABEL_BRANCH},#{?${AEYE},${AEYE_BRANCH},#{?${ROLE_COND},${ROLE_BRANCH},#{?${ANCHOR_COND},${ANCHOR_BRANCH},${PLAIN_BRANCH}}}}}}"
+	"#{?pane_floating_flag,${FLOAT_BRANCH},#{?${SIDEBAR_VIEW},${SIDEBAR_BRANCH},#{?@pane_label,${LABEL_BRANCH},#{?${AEYE},${AEYE_BRANCH},#{?${ROLE_COND},${ROLE_BRANCH},#{?${ANCHOR_COND},${ANCHOR_BRANCH},${PLAIN_BRANCH}}}}}}}"
 
-# Border colour: aeye never takes a crew colour; everything else falls through
+# Border colour: aeye and a sidebar slot never take a crew colour; everything else falls through
 # role colour (bridged, then local) → window agent colour (bridged, then local
 # while occupied, the status bar's #671 gate) → mauve/overlay_1.
 ROLE_COLOR_CHAIN_MAUVE="#{?@bridge_crew_role_color,#{@bridge_crew_role_color},#{?@crew_role_color,#{@crew_role_color},#{?@bridge_crew_color,#{@bridge_crew_color},#{?@window_has_agent,#{?@crew_color,#{@crew_color},${thm_mauve}},${thm_mauve}}}}}"
@@ -173,9 +190,9 @@ tmux set -g @og_float_fmt "${FLOAT_BRANCH}"
 tmux set -g @og_float_astyle "bg=${thm_bg},fg=${og_float}"
 tmux set -g @og_float_style "bg=${thm_bg},fg=${og_dim}"
 tmux setw -g pane-active-border-style \
-	"bg=${thm_bg},fg=#{?pane_floating_flag,${og_float},#{?${AEYE},${thm_mauve},${ROLE_COLOR_CHAIN_MAUVE}}}"
+	"bg=${thm_bg},fg=#{?pane_floating_flag,${og_float},#{?#{||:${AEYE},${SIDEBAR_VIEW}},${thm_mauve},${ROLE_COLOR_CHAIN_MAUVE}}}"
 tmux setw -g pane-border-style \
-	"bg=${thm_bg},fg=#{?pane_floating_flag,${og_dim},#{?${AEYE},${og_dim},${ROLE_COLOR_CHAIN_OVERLAY}}}"
+	"bg=${thm_bg},fg=#{?pane_floating_flag,${og_dim},#{?#{||:${AEYE},${SIDEBAR_VIEW}},${og_dim},${ROLE_COLOR_CHAIN_OVERLAY}}}"
 
 # --- tmux-fingers hints (requires colourN format, not hex) ---
 tmux set -g @fingers-hint-style "fg=colour$(hex_to_256 "$thm_crust"),bg=colour$(hex_to_256 "$thm_mauve"),bold"

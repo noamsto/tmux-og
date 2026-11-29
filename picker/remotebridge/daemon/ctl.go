@@ -649,12 +649,50 @@ var verbs = map[string]verb{
 		// show-options (not display-message -F "#{@…}"): run-shell expands #{}
 		// before /bin/sh runs. Case arms omit an '' empty alternative — that
 		// becomes a dense '\'' stack after double tmuxQuote and is not portable.
-		script := carouselResolveScript(pane)
-		// run-shell uses tmux's configured default shell (fish on the normal
-		// host), while this validation is POSIX shell syntax. Quote each layer so
-		// the remote pane id remains data all the way through both parsers.
-		cmd := fmt.Sprintf("run-shell -b -t %s %s", pane, tmuxQuote("exec /bin/sh -c "+tmuxQuote(script)))
-		return []string{cmd}, nil
+		return []string{carouselLaunchCmd(pane)}, nil
+	}},
+	// The sidebar slot: one pane per window that shows the crew dash or the
+	// image carousel, driven by the remote's own tmux-sidebar. Wire argv is
+	// `sidebar <pane> <dash|images|toggle> [cwd]`. It publishes the same press
+	// env as carousel because the images view launches the same viewer.
+	//
+	// if-shell -F on @sidebar_bin is the compatibility gate: a remote too old
+	// to ship tmux-sidebar has the option empty and takes the legacy branch,
+	// which is exactly what the carousel / crew-dash tool verbs did before, so
+	// a press never depends on the remote being updated. -t pins the
+	// condition's context to the pressed pane, not the remote's current window.
+	// The verdict is cleared first, like carousel, and the script stamps
+	// nosidebar when the option names a binary that is gone.
+	//
+	// No CtlProtocolVersion bump: an old daemon answers this verb with "unknown
+	// verb", and the local caller falls back to the older verbs on that reply,
+	// so a bump would only turn that fallback into a "reopen the bridge" error.
+	//
+	// Both branches ride tmuxQuote layers: the legacy branch is itself a
+	// command line holding tmuxQuoted branches, and the primary's script has no
+	// single quote, for carouselResolveScript's reason.
+	"sidebar": {args: 1, optArgs: 1, layout: true, moves: true, needsView: true, probe: true, publishesEnv: true, build: func(pane, win, _ string, a []string) ([]string, error) {
+		view := a[0]
+		var legacy string
+		switch view {
+		case "images":
+			legacy = carouselLaunchCmd(pane)
+		case "dash":
+			cwd := "'#{pane_current_path}'"
+			if len(a) > 1 {
+				if dir, ok := remoteToolCwd(a[1]); ok {
+					cwd = tmuxQuote(dir)
+				}
+			}
+			legacy = floatToolCommand(pane, win, "crew-dash", cwd, true)
+		case "toggle":
+			legacy = carouselStampCmd(pane, carouselVerdictNoSidebar)
+		default:
+			return nil, fmt.Errorf("sidebar: unknown view %q", view)
+		}
+		primary := fmt.Sprintf("run-shell -b -t %s %s", pane, tmuxQuote("exec /bin/sh -c "+tmuxQuote(sidebarScript(pane, view))))
+		gate := fmt.Sprintf("if-shell -F -t %s '#{@sidebar_bin}' %s %s", pane, tmuxQuote(primary), tmuxQuote(legacy))
+		return []string{carouselClearCmd(pane), gate}, nil
 	}},
 	// prefix + A on a mirror flips the REMOTE window's @dwindle. The remote's
 	// only client is this daemon's control client, which has no status line, so
@@ -1022,6 +1060,31 @@ func carouselResolveScript(pane string) string {
 		"tmux "+carouselStampCmd(pane, carouselVerdictOK),
 		"tmux "+carouselStampCmd(pane, carouselVerdictNoImages),
 	)
+}
+
+// carouselLaunchCmd is the carousel verb's command, shared with the sidebar
+// verb's legacy branch. run-shell uses tmux's configured default shell (fish on
+// the normal host), while the script is POSIX shell syntax. Each layer is
+// quoted so the remote pane id remains data all the way through both parsers.
+func carouselLaunchCmd(pane string) string {
+	return fmt.Sprintf("run-shell -b -t %s %s", pane, tmuxQuote("exec /bin/sh -c "+tmuxQuote(carouselResolveScript(pane))))
+}
+
+// sidebarScript is the POSIX body run under exec /bin/sh -c for the sidebar
+// verb's primary branch. Zero single quotes, so double tmuxQuote only wraps.
+// The PATH restore is toolResolveScript's, for its measured reason, and keeps
+// to ${p#*=}: run-shell format-expands the string first, where #P would become
+// the pane index. @sidebar_bin repoints on a config reload like @carousel_bin
+// (#554), so it is read from the server rather than resolved from PATH; an
+// empty or garbage-collected value stamps nosidebar instead of launching.
+func sidebarScript(pane, view string) string {
+	return fmt.Sprintf(
+		"p=$(tmux show-environment -g PATH 2>/dev/null); "+
+			"case $p in PATH=?*) PATH=${p#*=}:$PATH; export PATH;; esac; "+
+			"bin=$(tmux show-options -gqv @sidebar_bin); "+
+			"if [ ! -x \"$bin\" ]; then tmux %s; exit 0; fi; "+
+			"exec \"$bin\" --bridged %s %s",
+		carouselStampCmd(pane, carouselVerdictNoSidebar), view, pane)
 }
 
 // enrichRefreshScript is the POSIX body run under exec /bin/sh -c. Like its two

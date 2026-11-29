@@ -301,9 +301,20 @@ option.
   batch is whatever one `Scanner.Feed` call returns, which in the daemon's
   wiring is one pump-drain's worth (every queued `FrameOutput` handed to the
   proxy in one call). Never coalesced across an `a=d` delete for the same id.
-- **`prefix + I`** is gated on `bridgeGate`: inside a mirror window it runs the
-  toggle on the remote (ctl verb `carousel`), so the carousel is a remote
-  split mirrored back like any other structural change.
+- **`prefix + I`** runs `tmux-sidebar images` (#1305; see `scripts.md`), which
+  owns the mirror branch: inside a mirror window it asks the remote (ctl verb
+  `sidebar`, `carousel` on a daemon without it), so the carousel is a remote
+  split mirrored back like any other structural change. Locally the viewer is
+  the window's sidebar slot, shared with the crew dash: launched with
+  `AEYE_SPLIT=side AEYE_FLOAT=never` so it is always a side split, never a
+  float. aeye's toggle is session-wide, keyed on `@claude_img_src`, so any
+  viewer for the owner is killed first and the new one found by key and
+  stamped (`@og_sidebar images`, `@pane_pref_width 40,20,0,40`) before the
+  resize. Switching dash -> images always kills and relaunches the viewer on a
+  visible pane, so its kitty stores are re-sent rather than painted into a
+  hidden one. aeye has no start-position flag, hence no way to ask for a
+  particular image on open. A kitty (non-tmux-pane) host falls back to the
+  plain launcher and leaves the slot untouched.
 - **A press that opens nothing still reports itself, as a local status
   message** (#593). Nothing the remote can say reaches the user: its only
   client is the daemon's control client, which renders no status line, so a

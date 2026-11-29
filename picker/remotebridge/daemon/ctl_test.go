@@ -3166,3 +3166,185 @@ func TestToolVerbSideNarrowFollowsRemoteHelp(t *testing.T) {
 		})
 	}
 }
+
+func TestParseCtlSidebarFlags(t *testing.T) {
+	cst := pressViewCst()
+	req, err := cst.parseCtl([]string{wire.CtlProtocolVersion, "sidebar", "%3", "dash"}, "rem")
+	if err != nil {
+		t.Fatalf("parseCtl: %v", err)
+	}
+	if req.wantLayout == "" || req.invalidate == "" || req.probePane != "%3" {
+		t.Errorf("wantLayout=%q invalidate=%q probePane=%q, want layout+moves+probe", req.wantLayout, req.invalidate, req.probePane)
+	}
+	if !req.needsView || !req.queueClaim {
+		t.Errorf("needsView=%v queueClaim=%v, want both (carousel's press env)", req.needsView, req.queueClaim)
+	}
+	built, err := verbs["sidebar"].build("%3", "@1", "rem", []string{"dash"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := append(slices.Clone(pressEnvCmds(cst.relayTarget, cst.view)), built...)
+	if !slices.Equal(req.cmds, want) {
+		t.Errorf("cmds = %q, want press env first then %q", req.cmds, built)
+	}
+
+	if _, err := cst.parseCtl([]string{wire.CtlProtocolVersion, "sidebar", "%3", "bogus"}, "rem"); err == nil || !strings.Contains(err.Error(), "unknown view") {
+		t.Errorf("bogus view err = %v, want unknown view", err)
+	}
+	for _, argv := range [][]string{
+		{wire.CtlProtocolVersion, "sidebar", "%3"},
+		{wire.CtlProtocolVersion, "sidebar", "%3", "dash", "/tmp", "extra"},
+	} {
+		if _, err := cst.parseCtl(argv, "rem"); err == nil || !strings.Contains(err.Error(), "argument") {
+			t.Errorf("argv %q err = %v, want arity error", argv, err)
+		}
+	}
+}
+
+func TestSidebarVerbBuild(t *testing.T) {
+	v := verbs["sidebar"]
+	carousel, err := verbs["carousel"].build("%3", "@1", "s", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		view   string
+		args   []string
+		legacy string
+	}{
+		{"images", []string{"images"}, carousel[0]},
+		{"dash", []string{"dash"}, floatToolCommand("%3", "@1", "crew-dash", "'#{pane_current_path}'", true)},
+		{"dash", []string{"dash", "/srv/proj"}, floatToolCommand("%3", "@1", "crew-dash", tmuxQuote("/srv/proj"), true)},
+		{"dash", []string{"dash", "/srv/#(x)"}, floatToolCommand("%3", "@1", "crew-dash", "'#{pane_current_path}'", true)},
+		{"toggle", []string{"toggle"}, "set-option -p -t %3 @og_carousel nosidebar"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.view+"/"+strings.Join(tc.args[1:], ""), func(t *testing.T) {
+			cmds, err := v.build("%3", "@1", "s", tc.args)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(cmds) != 2 || cmds[0] != carouselClearCmd("%3") {
+				t.Fatalf("cmds = %q, want clear then the if-shell", cmds)
+			}
+			line := cmds[1]
+			if !strings.HasPrefix(line, "if-shell -F -t %3 '#{@sidebar_bin}' ") {
+				t.Fatalf("line = %q", line)
+			}
+			primary := "run-shell -b -t %3 " + tmuxQuote("exec /bin/sh -c "+tmuxQuote(sidebarScript("%3", tc.view)))
+			if want := "if-shell -F -t %3 '#{@sidebar_bin}' " + tmuxQuote(primary) + " " + tmuxQuote(tc.legacy); line != want {
+				t.Fatalf("line\n got %q\nwant %q", line, want)
+			}
+			if !strings.Contains(primary, "--bridged "+tc.view+" %3") {
+				t.Errorf("primary %q lacks the bridged launch", primary)
+			}
+		})
+	}
+	if _, err := v.build("%3", "@1", "s", []string{"bogus"}); err == nil || !strings.Contains(err.Error(), `sidebar: unknown view "bogus"`) {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestSidebarScriptHasNoSingleQuote(t *testing.T) {
+	for _, view := range []string{"dash", "images", "toggle"} {
+		if s := sidebarScript("%3", view); strings.Contains(s, "'") {
+			t.Errorf("%s script has a single quote: %q", view, s)
+		}
+	}
+}
+
+// startSidebarServer returns an isolated tmux whose PATH holds tmux and
+// nothing else, plus its pane id and a scratch dir.
+func startSidebarServer(t *testing.T) (tmux func(...string) *exec.Cmd, pane, dir string) {
+	t.Helper()
+	tmuxPath, err := exec.LookPath("tmux")
+	if err != nil {
+		t.Skip("tmux not on PATH")
+	}
+	dir = t.TempDir()
+	binDir := filepath.Join(dir, "bin")
+	if err := os.Mkdir(binDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(tmuxPath, filepath.Join(binDir, "tmux")); err != nil {
+		t.Fatal(err)
+	}
+	tmux = startIsolatedTmux(t, "PATH="+binDir+":/bin:/usr/bin")
+	out, err := tmux("display-message", "-p", "-t", "w", "#{pane_id}").Output()
+	if err != nil {
+		t.Fatalf("display-message: %v", err)
+	}
+	return tmux, strings.TrimSpace(string(out)), dir
+}
+
+func sourceSidebar(t *testing.T, tmux func(...string) *exec.Cmd, dir, pane, view string) {
+	t.Helper()
+	cmds, err := verbs["sidebar"].build(pane, "@0", "w", []string{view})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conf := filepath.Join(dir, "cmd-"+view+".conf")
+	if err := os.WriteFile(conf, []byte(strings.Join(cmds, "\n")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := tmux("source-file", "-n", conf).CombinedOutput(); err != nil {
+		t.Fatalf("source-file -n (parse): %v\n%s", err, out)
+	}
+	if out, err := tmux("source-file", conf).CombinedOutput(); err != nil {
+		t.Fatalf("source-file: %v\n%s", err, out)
+	}
+}
+
+func TestSidebarScriptLaunchesBinOrStamps(t *testing.T) {
+	tmux, pane, dir := startSidebarServer(t)
+	log := filepath.Join(dir, "argv.log")
+	stub := filepath.Join(dir, "sidebar-stub")
+	writeStub(t, stub, "#!/bin/sh\necho \"$*\" >>\""+log+"\"\n")
+
+	if out, err := tmux("set-option", "-g", "@sidebar_bin", stub).CombinedOutput(); err != nil {
+		t.Fatalf("set-option: %v\n%s", err, out)
+	}
+	sourceSidebar(t, tmux, dir, pane, "images")
+	want := "--bridged images " + pane
+	deadline := time.Now().Add(3 * time.Second)
+	var got string
+	for time.Now().Before(deadline) {
+		b, _ := os.ReadFile(log)
+		if got = strings.TrimSpace(string(b)); got != "" {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if got != want {
+		t.Fatalf("stub argv = %q, want %q", got, want)
+	}
+
+	if out, err := tmux("set-option", "-g", "@sidebar_bin", filepath.Join(dir, "gone")).CombinedOutput(); err != nil {
+		t.Fatalf("set-option: %v\n%s", err, out)
+	}
+	sourceSidebar(t, tmux, dir, pane, "images")
+	var verdict string
+	deadline = time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) && verdict == "" {
+		out, _ := tmux("show-options", "-pqv", "-t", pane, carouselVerdictOpt).Output()
+		verdict = strings.TrimSpace(string(out))
+		time.Sleep(50 * time.Millisecond)
+	}
+	if verdict != carouselVerdictNoSidebar {
+		t.Errorf("%s = %q, want %q", carouselVerdictOpt, verdict, carouselVerdictNoSidebar)
+	}
+}
+
+func TestSidebarVerbParsesOnRealTmux(t *testing.T) {
+	tmux, pane, dir := startSidebarServer(t)
+	for _, set := range []bool{false, true} {
+		if set {
+			if out, err := tmux("set-option", "-g", "@sidebar_bin", filepath.Join(dir, "gone")).CombinedOutput(); err != nil {
+				t.Fatalf("set-option: %v\n%s", err, out)
+			}
+		}
+		for _, view := range []string{"dash", "images", "toggle"} {
+			sourceSidebar(t, tmux, dir, pane, view)
+		}
+	}
+}

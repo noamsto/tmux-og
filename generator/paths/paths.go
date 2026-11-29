@@ -52,6 +52,7 @@ var RequiredScripts = []string{
 	"tmux-float-nudge",
 	"tmux-float-group",
 	"tmux-crew-dash",
+	"tmux-sidebar",
 	"tmux-prdash-mirror",
 	"tmux-grid-refit",
 	"tmux-issue-stamp",

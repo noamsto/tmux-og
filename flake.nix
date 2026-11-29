@@ -2981,6 +2981,20 @@
                 touch $out
               '';
 
+            sidebar-tests =
+              pkgs.runCommand "sidebar-tests" {
+                nativeBuildInputs = [pkgs.bats pkgs.coreutils pkgs.gnugrep pkgs.gnused pkgs.procps (mkTmux pkgs)];
+                # The width-guard cases source the *production* hook lines out of the rendered conf.
+                TMUX_OG_CONF = tmuxConfig.tmuxConf;
+              } ''
+                cp -r ${scriptsSrc (coreScripts ++ ["tmux-sidebar.sh" "tmux-pane-pref-width.sh"])} scripts
+                cp -r ${testsSrc ["sidebar.bats"]} tests
+                cp -r ${./config} config
+                export HOME=$TMPDIR
+                bats tests/sidebar.bats
+                touch $out
+              '';
+
             prdash-mirror-tests =
               pkgs.runCommand "prdash-mirror-tests" {
                 nativeBuildInputs = [pkgs.bats pkgs.coreutils (mkTmux pkgs)];
@@ -3776,18 +3790,21 @@
                 touch $out
               '';
 
-            # The gate itself, not a keypress: the remote-m2-integration-tests-<n> shards
-            # drive vanilla -L servers with no tmux-og keybindings for a gate to
-            # intercept (comment on that check), so it can only exercise the
-            # `carousel` ctl verb directly. Proving both bind I branches exist in
-            # the REAL generated config is what actually covers carouselBind.
+            # Not a keypress: the remote-m2-integration-tests-<n> shards drive vanilla
+            # -L servers with no tmux-og keybindings (comment on that check), so
+            # the binds are only provable in the REAL generated config. I, H and B
+            # must reach tmux-sidebar, and the daemon's sidebar verb needs
+            # @sidebar_bin. The mirror branch itself lives in tmux-sidebar and is
+            # covered by sidebar-tests.
             bridge-carousel-bind-assertions =
               pkgs.runCommand "bridge-carousel-bind-assertions" {
                 nativeBuildInputs = [pkgs.gnugrep];
                 CONF = tmuxConfig.tmuxConf;
               } ''
-                grep -qE "bind( -N '[^']*')? I if-shell -F .*@bridge_win" "$CONF"
-                grep -qE "bind( -N '[^']*')? I if-shell -F .*--display-error.*client_name" "$CONF"
+                grep -qE "bind( -N '[^']*')? I run-shell '.*tmux-sidebar images" "$CONF"
+                grep -qE "bind( -N '[^']*')? H run-shell '.*tmux-sidebar dash" "$CONF"
+                grep -qE "bind( -N '[^']*')? B run-shell '.*tmux-sidebar toggle" "$CONF"
+                grep -qE 'set -g @sidebar_bin "/nix/store/[^"]*tmux-sidebar"' "$CONF"
                 touch $out
               '';
 

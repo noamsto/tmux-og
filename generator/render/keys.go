@@ -141,13 +141,14 @@ func bridgedFloatToolBody(p *paths.Paths, tool string, f floatShape, prefix, suf
 
 // carouselBind is empty when the toggle package is not wired in. It carries no
 // trailing newline: the template line it sits on supplies one, so an absent
-// bind leaves exactly one empty line. Same contract as prdashBind.
+// bind leaves exactly one empty line. Same contract as prdashBind. The mirror
+// branch lives in tmux-sidebar; run-shell sets no TMUX_PANE, hence #{q:pane_id}.
 func carouselBind(p *paths.Paths) string {
 	if p.CarouselToggle == nil {
 		return ""
 	}
-	return fmt.Sprintf("bind -N 'Toggle image carousel' I if-shell -F '%s' { run-shell \"%s carousel #{q:@bridge_pane}\" } { run-shell 'TMUX_PANE=#{q:pane_id} %s' }",
-		bridgeGate, bridgeCtl(p), *p.CarouselToggle)
+	return fmt.Sprintf("bind -N 'Sidebar: image carousel' I run-shell '%s images #{q:pane_id}'",
+		p.Scripts["tmux-sidebar"])
 }
 
 // prdash PR dashboard (prefix+p), scoped to the pane's repo. `enter` on a

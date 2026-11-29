@@ -204,7 +204,7 @@ empty. Never written under the real name.
 A sidebar branch placed right after the float branch (before the `@pane_label`
 branch, which a dash slot also matches):
 
-`VIEW = #{?@bridge_sidebar_view,#{@bridge_sidebar_view},#{?@og_sidebar,#{@og_sidebar},#{?#{&&:#{@claude_img_src},#{!=:#{@claude_img_axis},bottom}},images,#{?#{==:#{@pane_label},crew-dash-side},dash,}}}}}`
+`VIEW = #{?@bridge_sidebar_view,#{@bridge_sidebar_view},#{?@og_sidebar,#{@og_sidebar},#{?#{&&:#{@claude_img_src},#{!=:#{@claude_img_axis},bottom}},images,#{?#{==:#{@pane_label},crew-dash-side},dash,}}}}`
 
 so a mirrored slot, a marked slot, and an adoptable unmarked side carousel or
 side dash all draw the strip — exactly the panes adoption would take; a

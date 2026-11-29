@@ -321,6 +321,7 @@
     "tmux-float-nudge"
     "tmux-float-group"
     "tmux-crew-dash"
+    "tmux-sidebar"
     "tmux-prdash-mirror"
     "tmux-pane-chain"
     "tmux-grid-refit"
@@ -627,6 +628,25 @@
       (builtins.readFile ../scripts/${name}.sh)
     );
 
+  # tmux-sidebar execs its siblings and a mirror window's ctl by store path, for
+  # the same frozen-PATH reason as mkScriptCrewDash. Without a carousel toggle
+  # the placeholder stays literal and the script reports the viewer as missing.
+  mkScriptSidebar = name:
+    pkgs.writeShellScriptBin name (
+      builtins.replaceStrings
+      ["@crew_dash@" "@bridge_ctl@" "@carousel_toggle@"]
+      [
+        "${script.tmux-crew-dash}/bin/tmux-crew-dash"
+        picker-bridge-ctl-bin
+        (
+          if carousel-toggle != null
+          then "${carousel-toggle}/bin/tmux-claude-images"
+          else "@carousel_toggle@"
+        )
+      ]
+      (builtins.readFile ../scripts/${name}.sh)
+    );
+
   # Individual script references for full store paths in config.
   # Reuse the pre-built enrich provider/poller derivations (also referenced by
   # the dispatcher's substitution) instead of rebuilding them via mkScriptEnrich.
@@ -659,6 +679,8 @@
     then mkScriptReconcile name
     else if name == "tmux-crew-dash"
     then mkScriptCrewDash name
+    else if name == "tmux-sidebar"
+    then mkScriptSidebar name
     else if name == "tmux-carousel-restore"
     then mkScriptCarouselRestore name
     else if name == "tmux-client-theme"
@@ -825,6 +847,7 @@
     "tmux-float-nudge"
     "tmux-float-group"
     "tmux-crew-dash"
+    "tmux-sidebar"
     "tmux-prdash-mirror"
     "tmux-pane-chain"
     "tmux-grid-refit"

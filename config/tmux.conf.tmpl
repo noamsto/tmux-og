@@ -147,9 +147,11 @@ bind -N 'Fold or unfold the status bar' Z { set @og_status_autofolded 0 ; set -F
 bind -N 'Open scratchpad session' S run-shell '{{index .Paths.Scripts "tmux-scratchpad"}} #{?client_name,--client #{q:client_name},} #{qs:session_name}'
 {{.CarouselBind}}
 # run-shell does not export TMUX_PANE, so the pressed pane is passed explicitly
-# (same reason as the carousel bind above).
-bind -N 'Toggle crew dash' H run-shell '{{index .Paths.Scripts "tmux-crew-dash"}} #{q:pane_id}'
-bind -N 'Toggle crew dash side panel' h run-shell '{{index .Paths.Scripts "tmux-crew-dash"}} --side --toggle #{q:pane_id}'
+# (#{q:pane_id}, as in the carousel bind above). tmux-sidebar owns the mirror
+# branch: in a mirror window it asks the bridge daemon, locally it fills the slot.
+bind -N 'Sidebar: crew dash' H run-shell '{{index .Paths.Scripts "tmux-sidebar"}} dash #{q:pane_id}'
+bind -N 'Toggle crew dash float' h run-shell '{{index .Paths.Scripts "tmux-crew-dash"}} #{q:pane_id}'
+bind -N 'Toggle sidebar' B run-shell '{{index .Paths.Scripts "tmux-sidebar"}} toggle #{q:pane_id}'
 bind -N 'Toggle floating pane group' G run-shell '{{index .Paths.Scripts "tmux-float-group"}} toggle crew #{q:pane_id}'
 
 # Yank pane's current working directory to system clipboard
@@ -407,6 +409,9 @@ set -g @remote_auth_persist "{{.Config.Remote.AuthPersistSeconds}}"
 # @crew_* on a window has to kick a reflow for the badge to render, and
 # reflow is never on PATH. The option is the only handle it can reach.
 set -g @reflow_bin "{{index .Paths.Scripts "tmux-reflow-windows"}}"
+# Same frozen-PATH reasoning, for the bridge daemon's sidebar verb: it resolves
+# tmux-sidebar on the remote through this option, not the frozen server PATH.
+set -g @sidebar_bin "{{index .Paths.Scripts "tmux-sidebar"}}"
 {{if .Paths.CarouselToggle}}# Same frozen-PATH reasoning, for the bridge's carousel ctl verb: it
 # resolves the toggle on the remote via `command -v`, which reads the
 # server environment frozen at its start — a nix switch + reload leaves
