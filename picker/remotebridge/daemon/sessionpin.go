@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/noamsto/tmux-og/picker/remotebridge/controlmode"
+	"github.com/noamsto/tmux-og/controlmode"
 )
 
 // sessionIDRe matches a tmux session id. The id is interpolated into a command

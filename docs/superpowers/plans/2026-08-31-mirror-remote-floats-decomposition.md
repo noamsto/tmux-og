@@ -18,7 +18,7 @@ create/resize/move and the `@float_geom` outer-cell stamp value.
 - boundaries:
   - may-touch: `picker/remotebridge/daemon/floatgeom.go` (new),
     `picker/remotebridge/daemon/floatgeom_test.go` (new).
-  - must-not-touch: `picker/remotebridge/controlmode/layout.go`,
+  - must-not-touch: `controlmode/layout.go`,
     `scripts/tmux-float-refit.sh`, `config/tmux.conf.nix`, `flake.nix`,
     `picker/remotebridge/daemon/reconcile.go`,
     `picker/remotebridge/daemon/ctl.go`.
@@ -39,7 +39,7 @@ calls, no I/O.
   - must-not-touch: `picker/remotebridge/daemon/panediff.go` (`planPaneOps`
     stays tiled-only), `picker/remotebridge/daemon/localpanes.go` (the
     tiled-only meaning of `localPanes`), `picker/remotebridge/daemon/mirror.go`,
-    `picker/remotebridge/controlmode/layout.go`.
+    `controlmode/layout.go`.
 - risk: low
 
 ### ctl-float-verbs
@@ -89,7 +89,7 @@ float set (`L.Raw` and the zoom flag are float-blind by construction).
     them), `picker/remotebridge/daemon/seed.go`,
     `picker/remotebridge/daemon/router.go`, `picker/remotebridge/wire/`,
     `picker/remotebridge/render/`, `picker/remotebridge/graphics/`,
-    `picker/remotebridge/controlmode/layout.go`,
+    `controlmode/layout.go`,
     `picker/remotebridge/daemon/panediff.go`.
 - risk: high
 
@@ -111,7 +111,7 @@ issuing a doomed `select-layout`).
     read CLAUDE.md "Zoom crosses the bridge as a ctl verb" first),
     `focusLocalPane`'s `structural` gate for tiled ops,
     `picker/remotebridge/daemon/mirror.go` (`PlanWindow`/`FitWindowCmd`),
-    `picker/remotebridge/controlmode/`.
+    `controlmode/`.
 - risk: high (depends on float-reconcile's Remove/Add being callable as
   primitives; ordering vs FitWindowCmd, the tiled re-seed, and #233/#417 rules
   is where regressions live)

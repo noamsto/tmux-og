@@ -1,0 +1,12 @@
+[
+  {
+    "kind": "Error",
+    "pane": "",
+    "args": [
+      "5"
+    ],
+    "data": "parse error: unknown command: foo",
+    "flags": 1,
+    "err": ""
+  }
+]

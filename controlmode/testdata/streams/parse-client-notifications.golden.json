@@ -1,0 +1,45 @@
+[
+  {
+    "kind": "ClientDetached",
+    "pane": "",
+    "args": [
+      "/dev/ttys004"
+    ],
+    "data": "",
+    "flags": 0,
+    "err": ""
+  },
+  {
+    "kind": "ClientSessionChanged",
+    "pane": "",
+    "args": [
+      "/dev/ttys004",
+      "$3"
+    ],
+    "data": "work",
+    "flags": 0,
+    "err": ""
+  },
+  {
+    "kind": "ClientSessionChanged",
+    "pane": "",
+    "args": [
+      "/dev/ttys004",
+      "$3"
+    ],
+    "data": "my proj",
+    "flags": 0,
+    "err": ""
+  },
+  {
+    "kind": "ClientSessionChanged",
+    "pane": "",
+    "args": [
+      "/dev/ttys004",
+      ""
+    ],
+    "data": "",
+    "flags": 0,
+    "err": ""
+  }
+]

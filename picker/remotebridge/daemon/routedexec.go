@@ -1,6 +1,6 @@
 package daemon
 
-import "github.com/noamsto/tmux-og/picker/remotebridge/controlmode"
+import "github.com/noamsto/tmux-og/controlmode"
 
 // routeWhile runs fn on a helper goroutine and keeps consuming the control
 // stream until it returns, so a slow local exec no longer holds the remote's

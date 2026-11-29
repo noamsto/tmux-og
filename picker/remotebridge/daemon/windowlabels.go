@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/noamsto/tmux-og/picker/remotebridge/controlmode"
+	"github.com/noamsto/tmux-og/controlmode"
 )
 
 // windowLabelPollInterval is the floor between two polls while this shipper is

@@ -18,7 +18,7 @@ guards; never read `.env*`, credentials or keys, never print a secret.
 
 ## Step 1 — control-mode notifications (`implement: haiku`)
 
-Files: `picker/remotebridge/controlmode/parse.go`, its `_test.go`.
+Files: `controlmode/parse.go`, its `_test.go`.
 
 - Add `ClientDetached` and `ClientSessionChanged` to the `Kind` enum (append
   after `SubscriptionChanged`, so existing values keep their numbers).

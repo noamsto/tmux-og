@@ -115,7 +115,7 @@ closed pane's cell still needs the pre-close tree.
 - **`tmux-dwindle`, a new Go binary** (`picker/dwindle`, `subPackages` +
   `postInstall` rename in `picker/default.nix`, a `bin.tmux-dwindle` path in
   `paths.toml`/`generator/paths`). The pure tree work is a new exported
-  function in `picker/remotebridge/controlmode` (`rebalance.go`), beside the
+  function in `controlmode` (`rebalance.go`), beside the
   unexported tree type, parser, `pruneFloats`, `writeCell` and
   `layoutChecksum` it needs; it reads both v1 and v2 and prunes floats.
   `picker/dwindle` only does tmux I/O:
@@ -265,7 +265,7 @@ unchanged.
 
 ## Testing
 
-- **Go unit tests** (`picker/remotebridge/controlmode`, `rebalance_test.go`):
+- **Go unit tests** (`controlmode`, `rebalance_test.go`):
   the cell diff and rebalance on layout strings, both v1 and v2: three columns minus the middle; a nested cell where
   a hand-sized sibling group must be byte-identical afterwards; `k == 2`
   collapse → no change; a cell whose children are all containers; floats in a

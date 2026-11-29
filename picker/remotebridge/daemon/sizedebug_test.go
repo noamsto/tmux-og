@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/noamsto/tmux-og/picker/remotebridge/controlmode"
+	"github.com/noamsto/tmux-og/controlmode"
 )
 
 // armSizeDebug swaps the trace sink for buf and arms the switch, restoring both

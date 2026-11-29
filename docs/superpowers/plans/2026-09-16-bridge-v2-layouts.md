@@ -3,7 +3,7 @@
 Spec: `docs/superpowers/specs/2026-09-16-bridge-v2-layouts-design.md` (read it
 first; D-numbers below refer to it). Issue #645.
 
-Scope: `picker/remotebridge/controlmode/**`, `picker/remotebridge/daemon/**`
+Scope: `controlmode/**`, `picker/remotebridge/daemon/**`
 (layout/reconcile/attach only), `tests/remote-m2-integration.bats`,
 `CLAUDE.md`. Do **not** touch `graphics/relay.go` or `watchLocalClient`
 (parallel worker #649), nor `healDeadRenderers` (#657).
@@ -19,7 +19,7 @@ Order: Task 1 ∥ Task 2 ∥ Task 3 → Task 4 → Task 5 → Task 6 → gates.
 
 ## Task 1 — `ParseLayout` understands v2 JSON (D2)
 
-Files: `picker/remotebridge/controlmode/layout.go`, `layout_test.go`.
+Files: `controlmode/layout.go`, `layout_test.go`.
 
 - [ ] **Step 1.1: capture fixtures.** On a scratch server (100x30), build each
   window below and record, for each, the CLI `display -p '#{window_layout}'`

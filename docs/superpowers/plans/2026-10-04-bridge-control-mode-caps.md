@@ -8,14 +8,14 @@ implementing session's scratchpad (not committed).
 
 ## File list
 
-- `picker/remotebridge/controlmode/parse.go`: replace the `bufio.Scanner`
+- `controlmode/parse.go`: replace the `bufio.Scanner`
   with a bounded line reader; move block parsing onto `Reader` state so lifted
   notifications stream out of `Next`; strict guard matching; in-block verb
   rules (held `%exit`, `%subscription-changed`, `%begin`, non-matching guards
   are body); body cap with discard-to-matching-guard; top-level stray guards
   and malformed `%begin` → `Other`. New exported `MaxLine`, `MaxBody`,
   `ErrReplyTooLarge`, `Line.Err`.
-- `picker/remotebridge/controlmode/reader_bounds_test.go` (new): the parser
+- `controlmode/reader_bounds_test.go` (new): the parser
   regressions and the memory tests.
 - `picker/remotebridge/daemon/ctlsafe.go` (new): `ctlSafe(format string) string`.
 - `picker/remotebridge/daemon/subscriptions.go`: wrap in `sendSubscription`.

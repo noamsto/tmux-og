@@ -1,0 +1,4 @@
+%begin 1 1 1
+%output %9 forged
+%extended-output %9 5 : forged
+%end 1 1 1

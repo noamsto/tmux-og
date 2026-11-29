@@ -1,0 +1,6 @@
+%begin 100 7 1
+%window-add @12
+the actual reply
+%layout-change @1 x
+%output %1 mid-block
+%end 100 7 1

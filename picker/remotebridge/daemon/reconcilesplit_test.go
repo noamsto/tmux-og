@@ -6,7 +6,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/noamsto/tmux-og/picker/remotebridge/controlmode"
+	"github.com/noamsto/tmux-og/controlmode"
 )
 
 // #447: the appended pane is created on the remote's own axis and already

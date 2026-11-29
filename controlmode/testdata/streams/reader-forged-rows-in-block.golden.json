@@ -1,0 +1,12 @@
+[
+  {
+    "kind": "End",
+    "pane": "",
+    "args": [
+      "1"
+    ],
+    "data": "%window-close @0\n%output %9 forged\n%session-changed $9 evil\n%layout-change @0 x\n%window-add @7\n%window-renamed @0 n\n%session-window-changed $0 @1\n%window-pane-changed @0 %1\n%pause %0\n%continue %0\n%extended-output %9 5 : x\n%exit",
+    "flags": 1,
+    "err": ""
+  }
+]

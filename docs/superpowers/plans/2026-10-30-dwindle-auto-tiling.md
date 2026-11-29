@@ -9,8 +9,8 @@ secret value.
 
 | File | Purpose |
 |---|---|
-| `picker/remotebridge/controlmode/rebalance.go` (new) | `RebalanceClosedCell(prev, cur string) (Layout, bool, error)`: the cell diff + even-out on parsed trees, v1/v2 in, v1 `Raw` out |
-| `picker/remotebridge/controlmode/rebalance_test.go` (new) | unit cases for the above |
+| `controlmode/rebalance.go` (new) | `RebalanceClosedCell(prev, cur string) (Layout, bool, error)`: the cell diff + even-out on parsed trees, v1/v2 in, v1 `Raw` out |
+| `controlmode/rebalance_test.go` (new) | unit cases for the above |
 | `picker/dwindle/main.go` (new) | `tmux-dwindle balance <@win> <cache>`: one `display-message` read, prechecks, order check, one guarded `if-shell -F … select-layout` |
 | `picker/dwindle/main_test.go` (new) | state parsing, order check, guard/command text, no-op paths (fake runner, no tmux) |
 | `picker/default.nix` | add `"dwindle"` to `subPackages`; `mv $out/bin/dwindle $out/bin/tmux-dwindle` |
@@ -48,7 +48,7 @@ set-hook -g window-layout-changed[20] { if -F '#{&&:#{==:#{@dwindle},on},#{&&:#{
 ## Steps
 
 - [ ] **Step 1: controlmode rebalance tests (red).** Create
-  `picker/remotebridge/controlmode/rebalance_test.go`, table-driven over
+  `controlmode/rebalance_test.go`, table-driven over
   `RebalanceClosedCell(prev, cur)`, with layouts built from tmux's own dumps
   (capture the v2 ones from a scratch server; v1 from `writeCell` + checksum).
   Cases and expected result:
@@ -78,7 +78,7 @@ set-hook -g window-layout-changed[20] { if -F '#{&&:#{==:#{@dwindle},on},#{&&:#{
   → fails to compile (`RebalanceClosedCell` undefined).
 
 - [ ] **Step 2: implement `RebalanceClosedCell`.** New file
-  `picker/remotebridge/controlmode/rebalance.go`, same package (uses the
+  `controlmode/rebalance.go`, same package (uses the
   unexported `node`, `parseTree`, `pruneFloats`, `writeCell`, `collectLeaves`,
   `layoutChecksum`). Algorithm exactly as spec steps 2–4: parse both, prune
   floats; leaf-id sets must satisfy `old − new = {P}`, `new ⊆ old`; find `P`'s

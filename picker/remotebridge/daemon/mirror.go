@@ -3,7 +3,7 @@ package daemon
 import (
 	"strconv"
 
-	"github.com/noamsto/tmux-og/picker/remotebridge/controlmode"
+	"github.com/noamsto/tmux-og/controlmode"
 )
 
 // FitWindowCmd returns the tmux argv that pins target to L's exact geometry.

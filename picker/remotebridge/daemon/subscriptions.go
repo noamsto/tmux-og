@@ -3,7 +3,7 @@ package daemon
 import (
 	"time"
 
-	"github.com/noamsto/tmux-og/picker/remotebridge/controlmode"
+	"github.com/noamsto/tmux-og/controlmode"
 )
 
 // Every shipper here carries state the remote holds in OPTIONS (window, pane,

@@ -22,9 +22,9 @@
 
 ## File Structure
 
-- `picker/remotebridge/controlmode/parse.go` — pure control-line parser + octal unescape (no I/O).
-- `picker/remotebridge/controlmode/encode.go` — input → `send-keys -H` hex, chunked.
-- `picker/remotebridge/controlmode/parse_test.go`, `encode_test.go` — unit tests.
+- `controlmode/parse.go` — pure control-line parser + octal unescape (no I/O).
+- `controlmode/encode.go` — input → `send-keys -H` hex, chunked.
+- `controlmode/parse_test.go`, `encode_test.go` — unit tests.
 - `picker/remotebridge/render/snapshot.go` — build the seed byte stream from `capture-pane -e` output + cursor + mode flags.
 - `picker/remotebridge/render/snapshot_test.go` — unit tests.
 - `picker/remotebridge/render/tty.go` — raw-mode setup/restore + byte pump (thin; exercised by integration test).
@@ -38,8 +38,8 @@
 ### Task 1: `controlmode` — byte-oriented octal unescape
 
 **Files:**
-- Create: `picker/remotebridge/controlmode/parse.go`
-- Test: `picker/remotebridge/controlmode/parse_test.go`
+- Create: `controlmode/parse.go`
+- Test: `controlmode/parse_test.go`
 
 **Interfaces:**
 - Produces: `func Unescape(data string) []byte` — decodes tmux `%output` escaping (bytes `< 0x20` and `\` are emitted as three-digit octal `\NNN`; everything else literal) back to raw bytes.
@@ -115,7 +115,7 @@ Expected: PASS.
 - [ ] **Step 5: Commit**
 
 ```bash
-git add picker/remotebridge/controlmode/parse.go picker/remotebridge/controlmode/parse_test.go
+git add controlmode/parse.go controlmode/parse_test.go
 git commit -m "feat(remotebridge): byte-oriented octal unescape for %output"
 ```
 
@@ -124,8 +124,8 @@ git commit -m "feat(remotebridge): byte-oriented octal unescape for %output"
 ### Task 2: `controlmode` — parse control lines
 
 **Files:**
-- Modify: `picker/remotebridge/controlmode/parse.go`
-- Test: `picker/remotebridge/controlmode/parse_test.go`
+- Modify: `controlmode/parse.go`
+- Test: `controlmode/parse_test.go`
 
 **Interfaces:**
 - Consumes: `Unescape` (Task 1).
@@ -228,7 +228,7 @@ Expected: PASS.
 - [ ] **Step 5: Commit**
 
 ```bash
-git add picker/remotebridge/controlmode/parse.go picker/remotebridge/controlmode/parse_test.go
+git add controlmode/parse.go controlmode/parse_test.go
 git commit -m "feat(remotebridge): parse control-mode lines"
 ```
 
@@ -237,8 +237,8 @@ git commit -m "feat(remotebridge): parse control-mode lines"
 ### Task 3: `controlmode` — encode input as chunked `send-keys -H`
 
 **Files:**
-- Create: `picker/remotebridge/controlmode/encode.go`
-- Test: `picker/remotebridge/controlmode/encode_test.go`
+- Create: `controlmode/encode.go`
+- Test: `controlmode/encode_test.go`
 
 **Interfaces:**
 - Produces: `func SendKeysArgs(pane string, b []byte, maxHexPerCmd int) [][]string` — returns one arg-slice per `send-keys` command (e.g. `{"send-keys","-H","-t","%3","61","62"}`), chunked so no command exceeds `maxHexPerCmd` hex tokens. Empty input → empty slice.
@@ -311,7 +311,7 @@ Expected: PASS.
 - [ ] **Step 5: Commit**
 
 ```bash
-git add picker/remotebridge/controlmode/encode.go picker/remotebridge/controlmode/encode_test.go
+git add controlmode/encode.go controlmode/encode_test.go
 git commit -m "feat(remotebridge): chunked send-keys -H input encoder"
 ```
 
@@ -320,8 +320,8 @@ git commit -m "feat(remotebridge): chunked send-keys -H input encoder"
 ### Task 4: `controlmode` — reply-block reader (correlate `%begin`/`%end`)
 
 **Files:**
-- Modify: `picker/remotebridge/controlmode/parse.go` (add `Reader`)
-- Test: `picker/remotebridge/controlmode/reader_test.go`
+- Modify: `controlmode/parse.go` (add `Reader`)
+- Test: `controlmode/reader_test.go`
 
 **Interfaces:**
 - Consumes: `ParseLine` (Task 2).
@@ -421,7 +421,7 @@ Expected: PASS (all controlmode tests).
 - [ ] **Step 5: Commit**
 
 ```bash
-git add picker/remotebridge/controlmode/parse.go picker/remotebridge/controlmode/reader_test.go
+git add controlmode/parse.go controlmode/reader_test.go
 git commit -m "feat(remotebridge): reply-block reader correlating begin/end"
 ```
 
@@ -623,7 +623,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/noamsto/lazytmux/picker/remotebridge/controlmode"
+	"github.com/noamsto/lazytmux/controlmode"
 	"github.com/noamsto/lazytmux/picker/remotebridge/render"
 )
 

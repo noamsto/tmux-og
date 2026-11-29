@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/noamsto/tmux-og/picker/remotebridge/controlmode"
+	"github.com/noamsto/tmux-og/controlmode"
 )
 
 // Clipboard image paste (#361). A local ctrl+v reaches an agent as the single

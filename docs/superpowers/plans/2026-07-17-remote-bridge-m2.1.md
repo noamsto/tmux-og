@@ -59,8 +59,8 @@ Layout grammar (tmux `layout-custom.c`): `<checksum>,<cell>` where a cell is
 (left-right split) / `WxH,X,Y[<cell>,<cell>,...]` (top-bottom split). Leaf trailing number is the pane id (the `%N` number, without `%`).
 
 **Files:**
-- Create: `picker/remotebridge/controlmode/layout.go`
-- Test: `picker/remotebridge/controlmode/layout_test.go`
+- Create: `controlmode/layout.go`
+- Test: `controlmode/layout_test.go`
 
 **Interfaces:**
 - Consumes: nothing.
@@ -320,7 +320,7 @@ Expected: PASS (all subtests).
 - [ ] **Step 5: Commit**
 
 ```bash
-git add picker/remotebridge/controlmode/layout.go picker/remotebridge/controlmode/layout_test.go
+git add controlmode/layout.go controlmode/layout_test.go
 git commit -m "feat(remote): tmux layout-string parser for the M2 mirror [#167]"
 ```
 
@@ -825,7 +825,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/noamsto/lazytmux/picker/remotebridge/controlmode"
+	"github.com/noamsto/lazytmux/controlmode"
 )
 
 func TestPaneSeed(t *testing.T) {
@@ -870,7 +870,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/noamsto/lazytmux/picker/remotebridge/controlmode"
+	"github.com/noamsto/lazytmux/controlmode"
 	"github.com/noamsto/lazytmux/picker/remotebridge/render"
 )
 
@@ -977,7 +977,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/noamsto/lazytmux/picker/remotebridge/controlmode"
+	"github.com/noamsto/lazytmux/controlmode"
 )
 
 func TestPlanWindow(t *testing.T) {
@@ -1022,7 +1022,7 @@ Expected: FAIL — undefined.
 ```go
 package daemon
 
-import "github.com/noamsto/lazytmux/picker/remotebridge/controlmode"
+import "github.com/noamsto/lazytmux/controlmode"
 
 func PlanWindow(target string, L controlmode.Layout) [][]string {
 	var cmds [][]string
@@ -1057,7 +1057,7 @@ Expected: PASS (layout + mirror).
 - [ ] **Step 5: Commit**
 
 ```bash
-git add picker/remotebridge/daemon/mirror.go picker/remotebridge/daemon/mirror_test.go picker/remotebridge/controlmode/layout.go picker/remotebridge/controlmode/layout_test.go
+git add picker/remotebridge/daemon/mirror.go picker/remotebridge/daemon/mirror_test.go controlmode/layout.go controlmode/layout_test.go
 git commit -m "feat(remote): mirror layout->local-window command planner [#167]"
 ```
 

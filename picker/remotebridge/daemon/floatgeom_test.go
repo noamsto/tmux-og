@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/noamsto/tmux-og/picker/remotebridge/controlmode"
+	"github.com/noamsto/tmux-og/controlmode"
 )
 
 // TestFloatOuterFromCellProbeRoundTrip pins the measured tmux next-3.8 probe:

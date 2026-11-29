@@ -5,7 +5,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/noamsto/tmux-og/picker/remotebridge/controlmode"
+	"github.com/noamsto/tmux-og/controlmode"
 )
 
 // themeProbeRetries and themeProbeInterval bound themeToggleAvailable's wait

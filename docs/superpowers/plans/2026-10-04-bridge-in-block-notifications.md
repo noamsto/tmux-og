@@ -11,7 +11,7 @@ Gate commands (run from the worktree root inside the devshell):
 - `bats tests/remote-m2-integration.bats -f '<name>'`. This needs `DAEMON`, `RENDERER` and `CTL` unset, so it builds them, and the pinned tmux first on PATH (`nix build .#default` → `./result/bin/tmux`).
 - Final: `nix flake check` and `nix build .#lint`.
 
-## Step 1: Reader in-block policy (`picker/remotebridge/controlmode/parse.go`)
+## Step 1: Reader in-block policy (`controlmode/parse.go`)
 
 - Add `bodyInBlock atomic.Bool` to `Reader`. Its zero value means lift, which keeps today's default.
 - Add `func (rd *Reader) SetLiftInBlock(lift bool)`, which stores `!lift`. Its doc comment says it is safe to call from another goroutine and takes effect from the next line read.

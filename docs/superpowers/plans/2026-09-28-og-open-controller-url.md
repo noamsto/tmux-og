@@ -31,7 +31,7 @@ Spec: `docs/superpowers/specs/2026-09-28-og-open-controller-url-design.md`
 
 Nothing else. Explicitly untouched (owned by other workers): `scripts/lib-claude.sh`,
 `claude-status-update.sh`, agent-usage scripts, `picker/statusline/usage.go`,
-`picker/remote.go`, `picker/remotebridge/controlmode/layout.go`.
+`picker/remote.go`, `controlmode/layout.go`.
 
 ## Steps
 

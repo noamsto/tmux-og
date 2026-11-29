@@ -17,7 +17,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/noamsto/tmux-og/picker/remotebridge/controlmode"
+	"github.com/noamsto/tmux-og/controlmode"
 )
 
 // A remote og-open appends " <nonce>[@<client>]|<url>" records to the session

@@ -16,7 +16,7 @@ the same `window_layout` string:
 
 tmux 3.7b has neither: no floats in the tree, no trailing section.
 
-`picker/remotebridge/controlmode/layout.go`'s `cell()` parser handled only `,`, `{` and `[`. The
+`controlmode/layout.go`'s `cell()` parser handled only `,`, `{` and `[`. The
 trailing `<...>` was never consumed, so `ParseLayout` failed its trailing-data check and
 `readLayout`/`reconcileLayout` (`daemon/reconcile.go:30`) logged to stderr and returned — the
 moment a bridged remote window opened any floating pane, that mirror window stopped reconciling

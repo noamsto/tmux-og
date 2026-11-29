@@ -1,0 +1,5 @@
+%begin 1 1 1
+%pause %0
+%window-add @7
+%continue %0
+%end 1 1 1

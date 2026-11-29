@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/noamsto/tmux-og/picker/remotebridge/controlmode"
+	"github.com/noamsto/tmux-og/controlmode"
 )
 
 func TestParseLocalPaneList(t *testing.T) {

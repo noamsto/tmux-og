@@ -42,8 +42,8 @@ Copied verbatim from WORKER_TASK.md, DECOMPOSITION.md (interfaces + regression a
 
 | File | Responsibility | Task |
 |------|----------------|------|
-| `picker/remotebridge/controlmode/parse.go` | Add `WindowAdd`/`WindowRenamed`/`SessionWindowChanged`/`WindowPaneChanged`/`Pause`/`Continue` kinds (additive). | 1 |
-| `picker/remotebridge/controlmode/parse_test.go` | Table cases for every new kind (space-preserving rename). | 1 |
+| `controlmode/parse.go` | Add `WindowAdd`/`WindowRenamed`/`SessionWindowChanged`/`WindowPaneChanged`/`Pause`/`Continue` kinds (additive). | 1 |
+| `controlmode/parse_test.go` | Table cases for every new kind (space-preserving rename). | 1 |
 | `picker/remotebridge/render/renderer.go` | Live `FrameResize`: decode + record dims (never resize). | 2 |
 | `picker/remotebridge/render/renderer_test.go` | `FrameResize` → recorded dims; existing paint/forward test updated for the new `Run` param. | 2 |
 | `picker/remotebridge/wire/protocol_test.go` | `EncodeResize`/`DecodeResize` round-trip (protocol.go itself frozen). | 2 |
@@ -85,8 +85,8 @@ Copied verbatim from WORKER_TASK.md, DECOMPOSITION.md (interfaces + regression a
 **Component:** cm-notify (risk: low). **implement:** sonnet.
 
 **Files:**
-- Modify: `picker/remotebridge/controlmode/parse.go`
-- Test: `picker/remotebridge/controlmode/parse_test.go`
+- Modify: `controlmode/parse.go`
+- Test: `controlmode/parse_test.go`
 
 **Interfaces:**
 - Consumes: nothing (leaf).
@@ -182,7 +182,7 @@ Expected: PASS (`TestParseM22Notifications`, `TestParseLine`, `TestUnescape`, re
 - [ ] **Step 5: Commit.**
 
 ```bash
-git add picker/remotebridge/controlmode/parse.go picker/remotebridge/controlmode/parse_test.go
+git add controlmode/parse.go controlmode/parse_test.go
 git commit -m "feat(remotebridge): parse M2.2 control-mode notifications"
 ```
 
@@ -757,7 +757,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/noamsto/lazytmux/picker/remotebridge/controlmode"
+	"github.com/noamsto/lazytmux/controlmode"
 )
 
 func TestTranslateWindowNotification(t *testing.T) {
@@ -803,7 +803,7 @@ Expected: FAIL — undefined `translateWindowNotification`.
 ```go
 package daemon
 
-import "github.com/noamsto/lazytmux/picker/remotebridge/controlmode"
+import "github.com/noamsto/lazytmux/controlmode"
 
 // translateWindowNotification maps a parsed remote window notification to a
 // single local tmux argv, filtered to the bridged session's registry (B2): a

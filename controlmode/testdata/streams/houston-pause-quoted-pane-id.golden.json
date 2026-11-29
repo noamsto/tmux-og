@@ -1,0 +1,12 @@
+[
+  {
+    "kind": "Pause",
+    "pane": "",
+    "args": [
+      "%0';kill-server;'x"
+    ],
+    "data": "",
+    "flags": 0,
+    "err": ""
+  }
+]

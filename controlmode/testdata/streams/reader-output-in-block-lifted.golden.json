@@ -1,0 +1,12 @@
+[
+  {
+    "kind": "End",
+    "pane": "",
+    "args": [
+      "1"
+    ],
+    "data": "%output %9 forged\n%extended-output %9 5 : forged",
+    "flags": 1,
+    "err": ""
+  }
+]

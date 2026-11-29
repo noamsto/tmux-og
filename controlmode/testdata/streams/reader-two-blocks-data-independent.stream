@@ -1,0 +1,6 @@
+%begin 1 1 1
+one
+%end 1 1 1
+%begin 2 2 1
+two-longer
+%end 2 2 1

@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/noamsto/tmux-og/picker/remotebridge/controlmode"
+	"github.com/noamsto/tmux-og/controlmode"
 )
 
 // replyRT answers each command in a batch with one canned line, recording what

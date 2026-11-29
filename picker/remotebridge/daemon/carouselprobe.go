@@ -6,7 +6,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/noamsto/tmux-og/picker/remotebridge/controlmode"
+	"github.com/noamsto/tmux-og/controlmode"
 )
 
 // The carousel and dwindle-toggle verbs' outcome has to travel from the remote

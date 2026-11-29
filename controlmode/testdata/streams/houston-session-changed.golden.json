@@ -1,0 +1,12 @@
+[
+  {
+    "kind": "SessionChanged",
+    "pane": "",
+    "args": [
+      "$1"
+    ],
+    "data": "mysession",
+    "flags": 0,
+    "err": ""
+  }
+]
