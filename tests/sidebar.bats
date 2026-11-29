@@ -336,6 +336,7 @@ float_pane() { tmux new-pane -d -t "$WIN" -P -F '#{pane_id}' 'sleep 3600'; }
 	tmux set-option -p -t "$other" @pane_label crew-dash-side
 	f="$(float_pane)"
 	manifest "$OWNER"
+	manifest "$f"
 	sb images "$f"
 	[ "$(tiled_panes)" -eq 2 ]
 	local s
