@@ -73,7 +73,7 @@ func TestUnescape(t *testing.T) {
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `cd picker && go test ./remotebridge/controlmode/ -run TestUnescape -v`
+Run: `cd controlmode && go test . -run TestUnescape -v`
 Expected: FAIL — `undefined: Unescape`.
 
 - [ ] **Step 3: Write minimal implementation**
@@ -109,7 +109,7 @@ func isOctal(b byte) bool { return b >= '0' && b <= '7' }
 - [ ] **Step 4: Simplify the stray guard, re-run to verify it passes**
 
 Remove the dead `if data[i] == '\\' && i+3 < len(data)+1 …{}` block (scaffolding). Then:
-Run: `cd picker && go test ./remotebridge/controlmode/ -run TestUnescape -v`
+Run: `cd controlmode && go test . -run TestUnescape -v`
 Expected: PASS.
 
 - [ ] **Step 5: Commit**
@@ -165,7 +165,7 @@ func TestParseLine(t *testing.T) {
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `cd picker && go test ./remotebridge/controlmode/ -run TestParseLine -v`
+Run: `cd controlmode && go test . -run TestParseLine -v`
 Expected: FAIL — `undefined: ParseLine` / `undefined: Output`.
 
 - [ ] **Step 3: Write minimal implementation** (append to `parse.go`)
@@ -222,7 +222,7 @@ func ParseLine(raw string) Line {
 
 - [ ] **Step 4: Run test to verify it passes**
 
-Run: `cd picker && go test ./remotebridge/controlmode/ -run TestParseLine -v`
+Run: `cd controlmode && go test . -run TestParseLine -v`
 Expected: PASS.
 
 - [ ] **Step 5: Commit**
@@ -270,7 +270,7 @@ func TestSendKeysArgs(t *testing.T) {
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `cd picker && go test ./remotebridge/controlmode/ -run TestSendKeysArgs -v`
+Run: `cd controlmode && go test . -run TestSendKeysArgs -v`
 Expected: FAIL — `undefined: SendKeysArgs`.
 
 - [ ] **Step 3: Write minimal implementation**
@@ -305,7 +305,7 @@ func SendKeysArgs(pane string, b []byte, maxHexPerCmd int) [][]string {
 
 - [ ] **Step 4: Run test to verify it passes**
 
-Run: `cd picker && go test ./remotebridge/controlmode/ -run TestSendKeysArgs -v`
+Run: `cd controlmode && go test . -run TestSendKeysArgs -v`
 Expected: PASS.
 
 - [ ] **Step 5: Commit**
@@ -370,7 +370,7 @@ func TestReaderInterleavesReplyAndOutput(t *testing.T) {
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `cd picker && go test ./remotebridge/controlmode/ -run TestReader -v`
+Run: `cd controlmode && go test . -run TestReader -v`
 Expected: FAIL — `undefined: NewReader`.
 
 - [ ] **Step 3: Write minimal implementation** (append to `parse.go`)
@@ -415,7 +415,7 @@ func (rd *Reader) Next() (Line, bool) {
 
 - [ ] **Step 4: Run test to verify it passes**
 
-Run: `cd picker && go test ./remotebridge/controlmode/ -v`
+Run: `cd controlmode && go test . -v`
 Expected: PASS (all controlmode tests).
 
 - [ ] **Step 5: Commit**
@@ -623,7 +623,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/noamsto/lazytmux/controlmode"
+	"github.com/noamsto/tmux-og/controlmode"
 	"github.com/noamsto/lazytmux/picker/remotebridge/render"
 )
 

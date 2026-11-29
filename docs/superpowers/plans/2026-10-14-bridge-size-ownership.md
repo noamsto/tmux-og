@@ -34,7 +34,7 @@ Files: `controlmode/parse.go`, its `_test.go`.
   End, Error`; add the two new kinds to that no-op case for now — Step 4.6 gives
   them bodies). `grep -rn 'case controlmode.Other' picker/` to find them.
 
-Done when: `go test ./remotebridge/controlmode/...` passes.
+Done when: `go test ./controlmode/...` passes.
 
 ## Step 2 — pure ownership module (`implement: sonnet`)
 

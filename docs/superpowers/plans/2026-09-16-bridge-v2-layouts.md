@@ -68,8 +68,8 @@ Files: `controlmode/layout.go`, `layout_test.go`.
   formats; `Raw` is always v1 tiled-only; why v1 (spec Consequence 2/3, one
   short paragraph — local select-layout keeps floats for a v1 string, a v2 one
   must name every local pane). Keep comment density like the file.
-- [ ] **Step 1.4:** `cd picker && go test ./remotebridge/controlmode/...`
-  green; `go vet ./remotebridge/controlmode/...`.
+- [ ] **Step 1.4:** `cd controlmode && go test ....`
+  green; `go vet ./controlmode/...`.
 
 ## Task 2 — `%layout-change` notice accepts v2 fields (D1b)
 

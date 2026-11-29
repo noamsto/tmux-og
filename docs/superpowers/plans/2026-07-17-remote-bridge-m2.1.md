@@ -155,7 +155,7 @@ func TestParseLayoutError(t *testing.T) {
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `cd picker && go test ./remotebridge/controlmode/ -run TestParseLayout -v`
+Run: `cd controlmode && go test . -run TestParseLayout -v`
 Expected: FAIL — `undefined: ParseLayout` / `undefined: PaneCell`.
 
 - [ ] **Step 3: Write minimal implementation**
@@ -314,7 +314,7 @@ func collectLeaves(n *node, out *[]PaneCell) {
 
 - [ ] **Step 4: Run test to verify it passes**
 
-Run: `cd picker && go test ./remotebridge/controlmode/ -run TestParseLayout -v`
+Run: `cd controlmode && go test . -run TestParseLayout -v`
 Expected: PASS (all subtests).
 
 - [ ] **Step 5: Commit**
@@ -825,7 +825,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/noamsto/lazytmux/controlmode"
+	"github.com/noamsto/tmux-og/controlmode"
 )
 
 func TestPaneSeed(t *testing.T) {
@@ -870,7 +870,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/noamsto/lazytmux/controlmode"
+	"github.com/noamsto/tmux-og/controlmode"
 	"github.com/noamsto/lazytmux/picker/remotebridge/render"
 )
 
@@ -977,7 +977,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/noamsto/lazytmux/controlmode"
+	"github.com/noamsto/tmux-og/controlmode"
 )
 
 func TestPlanWindow(t *testing.T) {
@@ -1022,7 +1022,7 @@ Expected: FAIL — undefined.
 ```go
 package daemon
 
-import "github.com/noamsto/lazytmux/controlmode"
+import "github.com/noamsto/tmux-og/controlmode"
 
 func PlanWindow(target string, L controlmode.Layout) [][]string {
 	var cmds [][]string

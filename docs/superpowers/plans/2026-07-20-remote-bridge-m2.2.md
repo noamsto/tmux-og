@@ -130,7 +130,7 @@ func TestParseM22Notifications(t *testing.T) {
 
 - [ ] **Step 2: Run the test to verify it fails.**
 
-Run: `cd picker && go test ./remotebridge/controlmode/ -run TestParseM22Notifications -v`
+Run: `cd controlmode && go test . -run TestParseM22Notifications -v`
 Expected: FAIL — `undefined: WindowAdd` (compile error).
 
 - [ ] **Step 3: Add the kinds and parse cases.** In `parse.go`, append to the `Kind` const block (after `LayoutChange`, preserving existing values):
@@ -176,7 +176,7 @@ Add cases to the `switch verb` in `ParseLine` (before `default`):
 
 - [ ] **Step 4: Run the tests to verify they pass.**
 
-Run: `cd picker && go test ./remotebridge/controlmode/ -v`
+Run: `cd controlmode && go test . -v`
 Expected: PASS (`TestParseM22Notifications`, `TestParseLine`, `TestUnescape`, reader/layout/encode tests all green).
 
 - [ ] **Step 5: Commit.**
@@ -757,7 +757,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/noamsto/lazytmux/controlmode"
+	"github.com/noamsto/tmux-og/controlmode"
 )
 
 func TestTranslateWindowNotification(t *testing.T) {
@@ -803,7 +803,7 @@ Expected: FAIL — undefined `translateWindowNotification`.
 ```go
 package daemon
 
-import "github.com/noamsto/lazytmux/controlmode"
+import "github.com/noamsto/tmux-og/controlmode"
 
 // translateWindowNotification maps a parsed remote window notification to a
 // single local tmux argv, filtered to the bridged session's registry (B2): a

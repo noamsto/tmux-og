@@ -74,7 +74,7 @@ set-hook -g window-layout-changed[20] { if -F '#{&&:#{==:#{@dwindle},on},#{&&:#{
   9. Cached tree differs from live at equal geometry
      (`{[A/B] | [C/D]}` cached as `[{A|C} / {B|D}]`), kill `D` → `false`
      (the cached parent of `D` is `{B|D}` with `k == 2`, a collapse).
-  Command: `cd picker && go test ./remotebridge/controlmode/ -run Rebalance`
+  Command: `cd controlmode && go test . -run Rebalance`
   → fails to compile (`RebalanceClosedCell` undefined).
 
 - [ ] **Step 2: implement `RebalanceClosedCell`.** New file
@@ -91,7 +91,7 @@ set-hook -g window-layout-changed[20] { if -F '#{&&:#{==:#{@dwindle},on},#{&&:#{
   offsets inside `Q` from `Q.x/Q.y` (+size+1 per sibling); return
   `Layout{W,H,Panes (DFS), Raw: "%04x,"+body}`. Doc comment states the
   contract in one paragraph. Command: `cd picker && go test
-  ./remotebridge/controlmode/` → all pass.
+  ./controlmode/` → all pass.
 
 - [ ] **Step 3: `picker/dwindle` tests (red).** Create
   `picker/dwindle/main_test.go` against a `run(args []string, tmux runner)`
@@ -257,7 +257,7 @@ set-hook -g window-layout-changed[20] { if -F '#{&&:#{==:#{@dwindle},on},#{&&:#{
 
 - [ ] **Step 11: full local gate.** Inside the devshell: `nix build
   .#default`, `nix flake check`, `nix build .#lint` → all three succeed;
-  `cd picker && golangci-lint run ./dwindle/ ./remotebridge/controlmode/` →
+  `cd picker && golangci-lint run ./dwindle/ ./controlmode/` →
   clean (also run by `picker-go-lint`).
 
 ## Acceptance

@@ -18,11 +18,18 @@ never the live server:
 
 ```fish
 set d (mktemp -d)
-TMUX_TMPDIR=$d tmux -L rec new-session -d -s rec
-TMUX_TMPDIR=$d tmux -L rec -C attach -t rec | tee $d/out.stream
-# in another shell, drive it: TMUX_TMPDIR=$d tmux -L rec split-window -t rec
-TMUX_TMPDIR=$d tmux -L rec kill-server
+set -lx TMUX_TMPDIR $d
+set -lx CLAUDE_STATUS_DIR $d/status
+set -lx XDG_DATA_HOME $d/data
+tmux -L rec -f /dev/null new-session -d -s rec
+tmux -L rec -C attach -t rec | tee $d/out.stream
+# in another shell with the same three variables: tmux -L rec split-window -t rec
+tmux -L rec kill-server
 ```
+
+The three variables keep a wrapped tmux-og binary from reaping the shared
+status dir or writing into the real data dir; `-f /dev/null` keeps its hooks
+and subscriptions out of the recorded stream.
 
 (`script -qc 'tmux -C ...' out.stream` also works if tmux needs a tty.)
 

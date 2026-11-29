@@ -9,7 +9,7 @@
     cp -r ${lib.cleanSource ./.} $out/picker
     cp -r ${lib.cleanSource ../controlmode} $out/controlmode
     chmod -R u+w $out
-    rm -f $out/picker/default.nix
+    rm -f $out/picker/default.nix $out/controlmode/default.nix
   '';
 in
   pkgs.buildGoModule {

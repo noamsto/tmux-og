@@ -43,8 +43,9 @@ var kindNames = map[Kind]string{
 	ClientSessionChanged: "ClientSessionChanged",
 }
 
-// TestCorpusKindNamesComplete fails when a Kind is added without a name here,
-// so a golden never records a bare number.
+// TestCorpusKindNamesComplete fails when a Kind is inserted before
+// ClientSessionChanged without a name here. A Kind appended after it is only
+// caught by replay, when a stream produces it, so add a stream with it.
 func TestCorpusKindNamesComplete(t *testing.T) {
 	if got, want := len(kindNames), int(ClientSessionChanged)+1; got != want {
 		t.Fatalf("kindNames has %d entries, want %d: add the new Kind", got, want)

@@ -9,6 +9,6 @@ pkgs.buildGoModule {
   src = lib.cleanSource ./.;
   # stdlib-only: nothing to vendor.
   vendorHash = null;
-  # A library: no binaries. checks.controlmode-go-tests runs the suite.
+  # A library: no binaries. checks.controlmode-go-lint runs the suite (with -race).
   doCheck = false;
 }
