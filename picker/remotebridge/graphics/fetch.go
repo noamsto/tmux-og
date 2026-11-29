@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -29,6 +30,10 @@ printf '%s\n' "$s"
 sz=${s#* }
 [ "$sz" -gt "$m" ] && exit 3
 exec cat -- "$p"`
+
+// errUnfetchable marks a failure that repeating the same fetch cannot fix: the
+// remote file is gone or unreadable, over the cap, or the reply is malformed.
+var errUnfetchable = errors.New("remote file cannot be fetched")
 
 // cachePrune is the total-bytes ceiling for the fetch cache, and how often
 // (in fetches) it is enforced.
@@ -193,25 +198,32 @@ func (f *SSHFetcher) fetch(ctx context.Context, remote, key string) (string, err
 
 	out, err := f.Run(ctx, args...)
 	if err != nil {
+		// Exit 1 is stat/cat failing on the remote, 3 is over MaxBytes; 255
+		// (ssh itself), a signal kill and context errors are worth retrying.
+		var ec interface{ ExitCode() int }
+		if errors.As(err, &ec) && (ec.ExitCode() == 1 || ec.ExitCode() == 3) {
+			return "", fmt.Errorf("fetch %s: %w: %w", remote, errUnfetchable, err)
+		}
 		return "", fmt.Errorf("fetch %s: %w", remote, err)
 	}
 	hdrLine, body, ok := bytes.Cut(out, []byte{'\n'})
 	if !ok {
-		return "", fmt.Errorf("fetch %s: no header in reply", remote)
+		return "", fmt.Errorf("fetch %s: %w: no header in reply", remote, errUnfetchable)
 	}
 	hdr := strings.TrimSpace(string(hdrLine))
 	if len(strings.Fields(hdr)) != 2 {
-		return "", fmt.Errorf("fetch %s: bad header %q", remote, hdr)
+		return "", fmt.Errorf("fetch %s: %w: bad header %q", remote, errUnfetchable, hdr)
 	}
 
 	ck := remote + "\x00" + hdr
 	if len(body) == 0 {
 		// The remote skipped the transfer because our cached key matched.
 		f.mu.Lock()
-		defer f.mu.Unlock()
-		if local, ok := f.locals[ck]; ok {
+		local, have := f.locals[ck]
+		if have {
 			if _, statErr := os.Stat(local); statErr == nil {
 				f.keys[remote] = hdr
+				f.mu.Unlock()
 				return local, nil
 			}
 		}
@@ -219,7 +231,13 @@ func (f *SSHFetcher) fetch(ctx context.Context, remote, key string) (string, err
 		// Forget the key, or every later call would keep asking for the same
 		// no-op transfer and this path would never recover.
 		delete(f.keys, remote)
-		return "", fmt.Errorf("fetch %s: cached copy is gone, refetching next time", remote)
+		f.mu.Unlock()
+		if key != "" {
+			return f.fetch(ctx, remote, "")
+		}
+		// An empty key never matches, so an empty body means a zero-byte file,
+		// most likely caught mid-rewrite. Retrying would recurse forever.
+		return "", fmt.Errorf("fetch %s: empty reply for an empty key, refetching next time", remote)
 	}
 
 	sum := sha256.Sum256([]byte(ck))
