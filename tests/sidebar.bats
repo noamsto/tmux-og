@@ -327,6 +327,41 @@ hand_carousel() { # <owner> <axis>
 	msg_logged "no pane beside the sidebar to hold the other view"
 }
 
+# float_pane: a floating pane in the window, printed by id.
+float_pane() { tmux new-pane -d -t "$WIN" -P -F '#{pane_id}' 'sleep 3600'; }
+
+@test "a float pressed beside an adopted dash does not own the slot: images open tiled" {
+	local other f
+	other="$(tmux split-window -h -d -t "$OWNER" -P -F '#{pane_id}' 'sleep 3600')"
+	tmux set-option -p -t "$other" @pane_label crew-dash-side
+	f="$(float_pane)"
+	manifest "$OWNER"
+	sb images "$f"
+	[ "$(tiled_panes)" -eq 2 ]
+	local s
+	s="$(slot_id)"
+	[ "$(opt "$s" @og_sidebar)" = images ]
+	[ "$(opt "$s" pane_floating_flag)" -eq 0 ]
+	[ "$(opt "$s" @og_sidebar_owner)" = "$OWNER" ]
+	[ "$s" != "$other" ]
+	[ "$(opt "$other" @og_sidebar)" = "" ]
+}
+
+@test "a switch pressed in a float with no tiled pane beside the slot leaves the window alone" {
+	sb dash "$OWNER"
+	local s f
+	s="$(slot_id)"
+	tmux kill-pane -t "$OWNER"
+	f="$(float_pane)"
+	manifest "$f"
+	: >"$OG_SHIM_LOG"
+	sb images "$f"
+	[ "$(tiled_panes)" -eq 1 ]
+	[ "$(slot_id)" = "$s" ]
+	[ "$(opt "$s" @og_sidebar)" = dash ]
+	msg_logged "no pane beside the sidebar to hold the other view"
+}
+
 @test "adoption: a hand-made side dash becomes the images slot" {
 	manifest "$OWNER"
 	hand_dash "$OWNER" >/dev/null

@@ -166,14 +166,15 @@ else
 fi
 
 # The owner: the slot's recorded one while it still exists, else the pressed pane,
-# else (pressed inside the slot) the first other tiled pane.
+# else (pressed inside the slot) the first other tiled pane. A float never owns an
+# existing slot: it cannot hold the view a switch re-splits.
 owner=""
 if [[ -n $slot_owner && $slot_owner != "$slot" ]]; then
 	for id in "${tiled[@]}"; do
 		[[ $id == "$slot_owner" ]] && owner=$id
 	done
 fi
-if [[ -z $owner && $pane != "$slot" ]]; then
+if [[ -z $owner && $pane != "$slot" && ! ($pfl == 1 && -n $slot) ]]; then
 	owner=$pane
 fi
 if [[ -z $owner ]]; then
@@ -316,7 +317,7 @@ if [[ -n $slot && ($view == toggle || $slot_view == "$view") ]]; then
 fi
 
 # A switch kills the slot first: with no other pane to hold the new view that would close the window.
-if [[ -n $slot && $owner == "$slot" ]]; then
+if [[ -n $slot && ($owner == "$slot" || $owner_pfl == 1) ]]; then
 	report noslot "no pane beside the sidebar to hold the other view"
 	exit 0
 fi
