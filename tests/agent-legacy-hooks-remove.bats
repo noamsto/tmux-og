@@ -288,6 +288,31 @@ run_remove() {
 	cmp "$CODEX" "$BATS_TEST_TMPDIR/before"
 }
 
+@test "a quoted-key header after the block is refused" {
+	{
+		user_content
+		printf '\n'
+		status_block
+		printf '\n[[hooks."SessionStart".hooks]]\ntype = "command"\n'
+	} >"$CODEX"
+	cp "$CODEX" "$BATS_TEST_TMPDIR/before"
+	run_remove
+	[ "$status" -eq 1 ]
+	cmp "$CODEX" "$BATS_TEST_TMPDIR/before"
+}
+
+@test "an unreadable codex config is refused and the cursor file is still processed" {
+	[ "$(id -u)" -ne 0 ] || skip "root reads everything"
+	printf 'x = 1\n' >"$CODEX"
+	chmod 000 "$CODEX"
+	printf '{"hooks":{"stop":[{"command":"/x/bin/cursor-status-hook done"}]}}' >"$CURSOR"
+	run bash "$REMOVE" --codex-config "$CODEX" --cursor-hooks "$CURSOR"
+	chmod 600 "$CODEX"
+	[ "$status" -eq 1 ]
+	[[ $output == *"unreadable"* ]]
+	[ "$(jq -c '.hooks' "$CURSOR")" = '{}' ]
+}
+
 @test "a symlinked config is refused" {
 	{
 		user_content
@@ -389,4 +414,26 @@ EOS
 	[ "$status" -eq 1 ]
 	[ -L "$CURSOR" ]
 	[ "$(jq -c '.hooks.stop | length' "$BATS_TEST_TMPDIR/real.json")" = 1 ]
+}
+
+@test "cursor: look-alike executables survive" {
+	printf '{"hooks":{"stop":[{"command":"/home/u/bin/cursor-status-hook-mine done"},{"command":"/home/u/bin/cursor-relaunch-stamp.sh"},{"command":"/x/bin/cursor-status-hook done"}]}}' >"$CURSOR"
+	run bash "$REMOVE" --codex-config "$BATS_TEST_TMPDIR/none.toml" --cursor-hooks "$CURSOR"
+	[ "$status" -eq 0 ]
+	[ "$(jq -c '.hooks.stop | map(.command)' "$CURSOR")" = '["/home/u/bin/cursor-status-hook-mine done","/home/u/bin/cursor-relaunch-stamp.sh"]' ]
+}
+
+@test "cursor: a failing jq on render leaves hooks.json untouched" {
+	printf '{"hooks":{"stop":[{"command":"/x/bin/cursor-status-hook done"}]}}' >"$CURSOR"
+	cp "$CURSOR" "$BATS_TEST_TMPDIR/before"
+	real=$(command -v jq)
+	cat >"$BATS_TEST_TMPDIR/jq-stub" <<EOS
+#!/usr/bin/env bash
+[[ \$1 == .doc ]] && exit 1
+exec "$real" "\$@"
+EOS
+	chmod +x "$BATS_TEST_TMPDIR/jq-stub"
+	TMUX_OG_JQ="$BATS_TEST_TMPDIR/jq-stub" run bash "$REMOVE" --codex-config "$BATS_TEST_TMPDIR/none.toml" --cursor-hooks "$CURSOR"
+	[ "$status" -eq 1 ]
+	cmp "$CURSOR" "$BATS_TEST_TMPDIR/before"
 }

@@ -64,9 +64,13 @@ resume_block() {
 }
 
 remove_codex() {
-	local file=$1 text
+	local file=$1 text=""
 	if [[ ! -e $file && ! -L $file ]]; then
 		echo "codex: $file absent, nothing to do"
+		return
+	fi
+	if [[ ! -f $file || ! -r $file ]]; then
+		refuse "$file" "unreadable"
 		return
 	fi
 	IFS= read -r -d '' text <"$file" || true
@@ -164,7 +168,7 @@ remove_codex() {
 				continue
 			fi
 			meaningful=1
-			if [[ $norm == *"$bs"* ]]; then
+			if [[ $norm == *"$bs"* || $norm == *'"'* || $norm == *"'"* ]]; then
 				refuse "$file" "header '$norm' after a tmux-og block is not understood"
 				return
 			fi
@@ -188,7 +192,7 @@ remove_codex() {
 }
 
 remove_cursor() {
-	local file=$1 jq_bin out count
+	local file=$1 jq_bin out count doc
 	if [[ ! -e $file && ! -L $file ]]; then
 		echo "cursor: $file absent, nothing to do"
 		return
@@ -208,7 +212,7 @@ remove_cursor() {
 	local prog='
 		def mine: (if type == "object" then .command else null end) as $c
 			| ($c | type) == "string"
-			and ($c | (contains("/bin/cursor-status-hook") or contains("/bin/cursor-relaunch-stamp")));
+			and ($c | test("^\\s*\\S*/bin/(cursor-status-hook|cursor-relaunch-stamp)(\\s|$)"));
 		def pruned: if type == "array" then map(select(mine | not)) else . end;
 		([(.hooks // {})[] | select(type == "array") | .[] | select(mine)] | length) as $n
 		| if $n == 0 then {n: 0}
@@ -230,7 +234,12 @@ remove_cursor() {
 		refuse "$file" "is a symlink"
 		return
 	fi
-	if ! write_atomic "$file" "$("$jq_bin" '.doc' <<<"$out")"$'\n'; then
+	doc=$("$jq_bin" '.doc' <<<"$out" 2>/dev/null) || doc=""
+	if [[ -z $doc ]]; then
+		refuse "$file" "could not render the updated document"
+		return
+	fi
+	if ! write_atomic "$file" "$doc"$'\n'; then
 		refuse "$file" "could not write"
 		return
 	fi

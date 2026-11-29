@@ -496,8 +496,8 @@ and entries to `~/.cursor/hooks.json`; left in place they fire beside hookyard's
 runs `agent-legacy-hooks-remove` on every switch when hookyard is active; others run
 `agent-legacy-hooks-remove` once by hand (`scripts/agent-legacy-hooks-remove.sh`, with
 `--codex-config` / `--cursor-hooks` to point at other files). It removes only tmux-og's own
-entries (the exact marker-tagged Codex blocks, Cursor commands ending in `/bin/cursor-status-hook`
-or `/bin/cursor-relaunch-stamp`) and refuses, naming the file, anything it cannot prove
+entries (the exact marker-tagged Codex blocks, Cursor commands whose executable is `…/bin/cursor-status-hook`
+or `…/bin/cursor-relaunch-stamp`) and refuses, naming the file, anything it cannot prove
 is tmux-og's. tmux-remux's own hookyard manifest also stamps Codex relaunch; the duplicate
 writes the same value.
 

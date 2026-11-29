@@ -1152,7 +1152,7 @@ in {
           if hookyardDeclared
           then "disabled (programs.hookyard.enable = false)"
           else "not available (import hookyard's Home Manager module)"
-        }, so no Codex or Cursor hook is written.
+        }, so no Codex or Cursor hook is written. Entries an older tmux-og wrote to ~/.codex/config.toml and ~/.cursor/hooks.json keep working only for Codex; the stale Cursor entries now point at a removed cursor-status-hook, so remove them with `agent-legacy-hooks-remove --cursor-hooks ~/.cursor/hooks.json` (run it once hookyard handles them, or just to drop them).
       '';
 
       assertions =
@@ -1191,7 +1191,7 @@ in {
             tmuxConfig.script.claude-status-update
             tmuxConfig.script.claude-status
           ]
-          ++ lib.optional hookyardActive tmuxConfig.script.agent-legacy-hooks-remove
+          ++ lib.optional (agentHooks.handlers != []) tmuxConfig.script.agent-legacy-hooks-remove
           ++ lib.optionals resumeCodexEnable [tmuxConfig.script.codex-relaunch-stamp]
           ++ lib.optionals resumeCursorEnable [tmuxConfig.script.cursor-relaunch-stamp]
           ++ lib.optionals resumeCarouselEnable [tmuxConfig.script.tmux-carousel-restore]
@@ -1325,7 +1325,7 @@ in {
 
           # Not a hookyard-owned file: only tmux-og's own pre-hookyard entries go,
           # and a refusal (hand-edited block) warns without failing the switch.
-          removeLegacyAgentHooks = lib.mkIf hookyardActive (lib.hm.dag.entryAfter ["writeBoundary"] ''
+          removeLegacyAgentHooks = lib.mkIf hookyardActive (lib.hm.dag.entryAfter ["writeBoundary" "hookyardInstall"] ''
             run env PATH="${lib.makeBinPath [pkgs.jq pkgs.coreutils]}:$PATH" \
               ${tmuxConfig.script.agent-legacy-hooks-remove}/bin/agent-legacy-hooks-remove \
               || warnEcho "tmux-og: agent-legacy-hooks-remove refused a file; see its message above."
