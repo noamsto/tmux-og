@@ -6,6 +6,29 @@ import (
 	"testing"
 )
 
+func TestPRCLI(t *testing.T) {
+	cases := []struct {
+		name     string
+		binaries []string
+		wantBin  string
+		wantOK   bool
+	}{
+		{"forged present", []string{"forged", "gh"}, "forged", true},
+		{"forged only", []string{"forged"}, "forged", true},
+		{"gh only", []string{"gh"}, "gh", true},
+		{"neither", nil, "", false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			e := testEnricher(t, newFakeRunner(c.binaries...), opts{})
+			bin, ok := e.prCLI()
+			if bin != c.wantBin || ok != c.wantOK {
+				t.Errorf("prCLI() = (%q, %v), want (%q, %v)", bin, ok, c.wantBin, c.wantOK)
+			}
+		})
+	}
+}
+
 func TestPRURLWellformed(t *testing.T) {
 	cases := []struct {
 		in   string

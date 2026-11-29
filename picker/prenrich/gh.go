@@ -9,6 +9,18 @@ var prURLRe = regexp.MustCompile(`^https://github\.com/[^/]+/[^/]+/pull/[0-9]+$`
 
 func prURLWellformed(u string) bool { return prURLRe.MatchString(u) }
 
+// prCLI names the binary that reads PR state: forged when installed (it takes
+// gh's argv and serves it from the daemon cache), else gh.
+func (e *enricher) prCLI() (string, bool) {
+	if e.r.lookPath("forged") {
+		return "forged", true
+	}
+	if e.r.lookPath("gh") {
+		return "gh", true
+	}
+	return "", false
+}
+
 // sameRepoPR keeps the first PR that is not from a fork, as a one-element
 // array without the isCrossRepository flag, or "[]".
 func sameRepoPR(raw []byte) []byte {

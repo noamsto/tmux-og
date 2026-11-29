@@ -753,3 +753,27 @@ func TestPass_GlyphSyncCoversWindowsPastCap(t *testing.T) {
 		t.Errorf("capped window glyph writes = %q, want [%q]", got, want)
 	}
 }
+
+func TestPRReaders_UseForgedWhenPresent(t *testing.T) {
+	f := newFakeRunner("forged", "gh")
+	e := testEnricher(t, f, opts{})
+	e.enrichRepoGroup("/repo", "r", []string{"feat"}, nil, false, true)
+	e.refreshRepoChecks("/repo", "r", []string{"feat"})
+	e.refreshURLPR("https://github.com/a/b/pull/7", nil)
+	if n := len(f.byName("gh")); n != 0 {
+		t.Fatalf("gh calls = %d, want 0", n)
+	}
+	joined := map[string]bool{}
+	for _, c := range f.byName("forged") {
+		joined[c.joined()] = true
+	}
+	for _, want := range []string{
+		"forged pr list --state open --limit 100 --json " + identityBatchField,
+		"forged pr list --state open --limit 100 --json " + checksBatchFields,
+		"forged pr view https://github.com/a/b/pull/7 --json " + prFields + ",statusCheckRollup",
+	} {
+		if !joined[want] {
+			t.Errorf("missing forged call %q; got %v", want, f.byName("forged"))
+		}
+	}
+}

@@ -27,14 +27,18 @@ type enricher struct {
 	sentinel string
 }
 
-// fetchPRCached returns the identity cache path, refreshing it via gh when the
+// fetchPRCached returns the identity cache path, refreshing it via the PR reader when the
 // cache decision says fetch. states is "open+all" (open PR first, then
 // merged/closed) or "all". A dir that is not a directory fails every gh call
 // (cmd.Dir). A failed fetch never touches the cache, so the last-known PR keeps
 // showing instead of wiping to "none".
 func (e *enricher) fetchPRCached(dir, branch, key, states string, noneTTL int64) string {
 	cache := filepath.Join(e.cacheDir, key+".json")
-	if e.serveCache(cache, noneTTL) || !e.r.lookPath("gh") {
+	if e.serveCache(cache, noneTTL) {
+		return cache
+	}
+	bin, found := e.prCLI()
+	if !found {
 		return cache
 	}
 	release, ok := acquireLock(filepath.Join(e.cacheDir, key+".lock"))
@@ -50,13 +54,13 @@ func (e *enricher) fetchPRCached(dir, branch, key, states string, noneTTL int64)
 	var list []byte
 	if states == "open+all" {
 		var ok bool
-		if list, ok = e.listPRs(dir, branch, "open", fields); !ok {
+		if list, ok = e.listPRs(bin, dir, branch, "open", fields); !ok {
 			return cache
 		}
 	}
 	if len(list) == 0 || string(list) == "[]" {
 		var ok bool
-		if list, ok = e.listPRs(dir, branch, "all", fields); !ok {
+		if list, ok = e.listPRs(bin, dir, branch, "all", fields); !ok {
 			return cache
 		}
 	}
@@ -76,11 +80,11 @@ func (e *enricher) serveCache(cache string, noneTTL int64) bool {
 	return cacheDecision(e.o.force, exists, content, age, ttl, noneTTL, ttlTerminal) == "serve"
 }
 
-// listPRs asks gh for isCrossRepository too and drops fork PRs: --head matches
+// listPRs asks the PR reader for isCrossRepository too and drops fork PRs: --head matches
 // the branch name across forks, and the limit must exceed the fork PRs that
 // could share the name or they would crowd the repo's own PR out of the page.
-func (e *enricher) listPRs(dir, branch, state, fields string) ([]byte, bool) {
-	out, err := e.r.output(dir, "gh", "pr", "list", "--head", branch, "--state", state, "--limit", "100", "--json", fields)
+func (e *enricher) listPRs(bin, dir, branch, state, fields string) ([]byte, bool) {
+	out, err := e.r.output(dir, bin, "pr", "list", "--head", branch, "--state", state, "--limit", "100", "--json", fields)
 	if err != nil {
 		return nil, false
 	}

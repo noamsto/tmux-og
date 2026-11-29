@@ -112,6 +112,29 @@ func TestFetchOpenAll_FallsBackToAll(t *testing.T) {
 	}
 }
 
+func TestFetchOpenAll_UsesForgedWhenPresent(t *testing.T) {
+	f := newFakeRunner("forged", "gh")
+	f.on("forged pr list --head feat --state open ", openPRList, nil)
+	e := testEnricher(t, f, opts{})
+	e.fetchPRCached("/repo", "feat", "k1", "open+all", ttlNone)
+	if n := len(f.byName("gh")); n != 0 {
+		t.Errorf("gh calls = %d, want 0", n)
+	}
+	calls := f.byName("forged")
+	if len(calls) != 1 || !reflect.DeepEqual(calls[0].args, ghArgs("open", false)) {
+		t.Fatalf("forged calls = %v", calls)
+	}
+}
+
+func TestFetchOpenAll_SkippedWithoutPRCLI(t *testing.T) {
+	f := newFakeRunner()
+	e := testEnricher(t, f, opts{})
+	e.fetchPRCached("/repo", "feat", "k1", "open+all", ttlNone)
+	if n := len(f.snapshot()); n != 0 {
+		t.Errorf("calls = %v, want none", f.snapshot())
+	}
+}
+
 func TestFetchStatesAll_OnlyAllCall(t *testing.T) {
 	f := newFakeRunner("gh")
 	f.on(ghPrefix("all"), openPRList, nil)
