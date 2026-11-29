@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -64,7 +65,7 @@ const okConfig = "platform = \"linux\"\n\n[tmux]\nprefix = \"b\"\n"
 
 func TestRunWritesOnlyTmuxConf(t *testing.T) {
 	f := newFixture(t, okConfig, "set -g prefix {{.Config.Tmux.Prefix}}\n")
-	if err := run(f.args()); err != nil {
+	if err := run(f.args(), io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	entries, err := os.ReadDir(f.out)
@@ -144,7 +145,7 @@ func TestRunErrors(t *testing.T) {
 			if tt.args != nil {
 				args = tt.args(f)
 			}
-			err := run(args)
+			err := run(args, io.Discard)
 			if err == nil {
 				t.Fatalf("want an error containing %q, got nil", tt.wantContains)
 			}
@@ -162,7 +163,7 @@ func TestRunPrefixMode(t *testing.T) {
 	f := newFixture(t, okConfig, "sh: {{.Paths.Bash}}\n")
 	prefix := t.TempDir()
 	args := []string{"--config", f.config, "--prefix", prefix, "--template", f.template, "--out", f.out}
-	if err := run(args); err != nil {
+	if err := run(args, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	got, err := os.ReadFile(filepath.Join(f.out, "tmux.conf"))
@@ -179,7 +180,7 @@ func TestRunPrefixMode(t *testing.T) {
 // add a prefix or a second newline when it prints one.
 func TestVS16MessagePrintsVerbatim(t *testing.T) {
 	f := newFixture(t, okConfig+"\n[process_icons]\nzed = \"⚡️\"\n", "x\n")
-	err := run(f.args())
+	err := run(f.args(), io.Discard)
 	if err == nil {
 		t.Fatal("want an error, got nil")
 	}
@@ -188,5 +189,16 @@ func TestVS16MessagePrintsVerbatim(t *testing.T) {
 		"See: charmbracelet/lipgloss#55\n"
 	if err.Error() != want {
 		t.Fatalf("message = %q, want %q", err.Error(), want)
+	}
+}
+
+func TestRunWarnsOnDeprecatedAgentUsage(t *testing.T) {
+	f := newFixture(t, okConfig+"\n[agent_usage]\nenable = true\n", "x\n")
+	var stderr strings.Builder
+	if err := run(f.args(), &stderr); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Count(stderr.String(), "[agent_usage] is deprecated"); got != 1 || strings.Count(stderr.String(), "\n") != 1 {
+		t.Fatalf("stderr = %q, want exactly one agent_usage deprecation line", stderr.String())
 	}
 }

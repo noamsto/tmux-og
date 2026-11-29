@@ -5,6 +5,7 @@ package main
 import (
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,12 +16,12 @@ import (
 )
 
 func main() {
-	if err := run(os.Args[1:]); err != nil {
+	if err := run(os.Args[1:], os.Stderr); err != nil {
 		fail(err)
 	}
 }
 
-func run(args []string) error {
+func run(args []string, stderr io.Writer) error {
 	fs := flag.NewFlagSet("og-generate", flag.ContinueOnError)
 	fs.Usage = func() {
 		_, _ = fmt.Fprintln(fs.Output(), "usage: og-generate --config FILE (--paths FILE | --prefix DIR) --out DIR --template FILE")
@@ -52,7 +53,7 @@ func run(args []string) error {
 	}
 
 	for _, w := range cfg.Warnings {
-		_, _ = fmt.Fprintln(os.Stderr, w)
+		_, _ = fmt.Fprintln(stderr, w)
 	}
 
 	var resolved *paths.Paths

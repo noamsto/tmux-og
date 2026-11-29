@@ -1497,11 +1497,11 @@
                 # same bytes whether its plumbing is right or entirely dead, and a
                 # wrong hard-coded Go default is invisible.
                 #
-                # Four of the eleven are carried for the Nix->TOML key spelling
+                # Five of the eleven are carried for the Nix->TOML key spelling
                 # only and reach no tmux.conf byte: enrichProviders, the two
-                # enrich refresh seconds and
-                # claudeStatusAssumeDeadAfter are baked into scripts on the Nix
-                # side, so no render diff can witness them.
+                # enrich refresh seconds, claudeStatusAssumeDeadAfter and
+                # extraProcessIcons are baked into scripts on the Nix side (the
+                # last into their icon maps), so no render diff can witness them.
                 {
                   name = "13-leaf-values";
                   args = {

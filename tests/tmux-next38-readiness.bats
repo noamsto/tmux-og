@@ -517,9 +517,7 @@ wait_for_client() {
 	run t show-hooks -g -B
 	[ "$status" -eq 0 ]
 	local stored_monitors="$output" monitor_name
-	# @og-usage-tick is retired: the config only clears it, so the loop skips it.
-	# It stays listed in case a setter returns.
-	for monitor_name in @og-pr-tick @og-backfill-tick @og-usage-tick @og-sweep-tick @og-res-tick; do
+	for monitor_name in @og-pr-tick @og-backfill-tick @og-sweep-tick @og-res-tick; do
 		grep -qF "'${monitor_name}::" "$conf" || continue
 		if [[ $stored_monitors != *"$monitor_name"* ]]; then
 			printf 'monitor hook %s registered in config but not stored by tmux (show-hooks -g -B)\n' "$monitor_name" >&2

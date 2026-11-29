@@ -2,8 +2,10 @@ package main
 
 import (
 	"bytes"
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -35,7 +37,21 @@ func TestExplicitConfigSkipsDefaultPath(t *testing.T) {
 	// an unrelated, environment-dependent local-check result) — the fix
 	// under test is that no *error* comes back from a missing $HOME.
 	var stdout bytes.Buffer
-	if _, err := run([]string{"--config", cfgPath}, &stdout); err != nil {
+	if _, err := run([]string{"--config", cfgPath}, &stdout, io.Discard); err != nil {
 		t.Fatalf("run with explicit --config should not need $HOME: %v", err)
+	}
+}
+
+func TestWarnsOnDeprecatedAgentUsage(t *testing.T) {
+	cfgPath := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.WriteFile(cfgPath, []byte("[agent_usage]\nenable = true\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	if _, err := run([]string{"--config", cfgPath}, &stdout, &stderr); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Count(stderr.String(), "[agent_usage] is deprecated"); got != 1 || strings.Count(stderr.String(), "\n") != 1 {
+		t.Fatalf("stderr = %q, want exactly one agent_usage deprecation line", stderr.String())
 	}
 }
