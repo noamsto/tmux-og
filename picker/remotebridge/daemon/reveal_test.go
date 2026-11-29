@@ -1,8 +1,13 @@
 package daemon
 
 import (
+	"bytes"
+	"context"
+	"encoding/base64"
 	"errors"
 	"net"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"sync"
@@ -480,6 +485,85 @@ func TestReseedRevealedReplaysBeforeSeed(t *testing.T) {
 		replay, seed := replayThenSeedFrames(t, peer)
 		if replay.Type != wire.FrameOutput || !strings.Contains(string(replay.Payload), kittyLocalisedMarker) {
 			t.Fatalf("replay = %v %q, want retained localised store", replay.Type, replay.Payload)
+		}
+		if seed.Type != wire.FrameSeed || !strings.Contains(string(seed.Payload), "FRESH-CAPTURE") {
+			t.Fatalf("seed = %v %q", seed.Type, seed.Payload)
+		}
+	})
+
+	t.Run("a retained store whose cache file vanished while hidden replays an existing file", func(t *testing.T) {
+		local, peer := net.Pipe()
+		defer func() { _ = local.Close() }()
+		defer func() { _ = peer.Close() }()
+
+		png := []byte("\x89PNG fake")
+		cache := t.TempDir()
+		f := &graphics.SSHFetcher{
+			Host: "fake", CacheDir: cache, MaxBytes: 1 << 20,
+			Run: func(_ context.Context, args ...string) ([]byte, error) {
+				hdr := []byte("1700000000 9\n")
+				if args[len(args)-2] == "''" {
+					return append(hdr, png...), nil
+				}
+				return hdr, nil
+			},
+		}
+		sink := newOutputSink(local, graphics.New(f, nil))
+		_, _ = sink.Write(testKittyStore("9"))
+		if _, err := wire.ReadFrame(peer); err != nil {
+			t.Fatalf("read store: %v", err)
+		}
+
+		entries, err := os.ReadDir(cache)
+		if err != nil || len(entries) == 0 {
+			t.Fatalf("cache dir after store: %v, %d entries", err, len(entries))
+		}
+		for _, e := range entries {
+			if err := os.RemoveAll(filepath.Join(cache, e.Name())); err != nil {
+				t.Fatalf("clear cache: %v", err)
+			}
+		}
+
+		router := NewRouter()
+		router.Register("%1", sink)
+
+		reg := newRegistry()
+		mw := reg.add("@1", "@7")
+		mw.remotePanes = []string{"%1"}
+
+		reveals := &revealQueue{}
+		reveals.add("@7")
+
+		rt, _ := scriptedRT(strings.Join([]string{
+			"%begin 1 1 1", "0 0 0 0 0 0 0 0 0", "%end 1 1 1",
+			"%begin 1 2 1", "FRESH-CAPTURE", "%end 1 2 1",
+		}, "\n") + "\n")
+
+		reseedRevealed(reg, router, rt, reveals)
+
+		_ = peer.SetDeadline(time.Now().Add(5 * time.Second))
+		replay, seed := replayThenSeedFrames(t, peer)
+
+		var path string
+		for _, c := range graphics.NewScanner().Feed(replay.Payload) {
+			if c.Seq == nil {
+				continue
+			}
+			raw, err := base64.StdEncoding.DecodeString(string(c.Seq.Payload))
+			if err != nil {
+				t.Fatalf("decode replayed path: %v", err)
+			}
+			path = string(raw)
+		}
+		if path == "" {
+			t.Fatalf("replay carries no store: %q", replay.Payload)
+		}
+		got, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("replayed path %s is not readable: %v", path, err)
+		}
+		if !bytes.Equal(got, png) {
+			t.Fatalf("replayed file = %q, want %q", got, png)
 		}
 		if seed.Type != wire.FrameSeed || !strings.Contains(string(seed.Payload), "FRESH-CAPTURE") {
 			t.Fatalf("seed = %v %q", seed.Type, seed.Payload)
