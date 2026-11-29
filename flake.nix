@@ -2083,7 +2083,7 @@
                 BACKFILL_CLEAR_B = "set-hook -g -u -B '@og-backfill-tick'";
                 BACKFILL_CLEAR_OPT = "set -gu '@og-backfill-tick'";
                 # Retired monitor: only the clear stays, so a reloaded resident
-                # server stops firing the old tmux-agent-usage --tick.
+                # server stops firing the old usage poller.
                 USAGE_CLEAR_B = "set-hook -g -u -B '@og-usage-tick'";
                 USAGE_CLEAR_OPT = "set -gu '@og-usage-tick'";
                 SWEEP_CLEAR_B = "set-hook -g -u -B '@og-sweep-tick'";
@@ -2240,7 +2240,7 @@
                 BACKFILL_CLEAR_B = "set-hook -g -u -B '@og-backfill-tick'";
                 BACKFILL_CLEAR_OPT = "set -gu '@og-backfill-tick'";
                 # Retired monitor: only the clear stays, so a reloaded resident
-                # server stops firing the old tmux-agent-usage --tick.
+                # server stops firing the old usage poller.
                 USAGE_CLEAR_B = "set-hook -g -u -B '@og-usage-tick'";
                 USAGE_CLEAR_OPT = "set -gu '@og-usage-tick'";
                 SWEEP_CLEAR_B = "set-hook -g -u -B '@og-sweep-tick'";
