@@ -398,7 +398,6 @@ func reattach(cfg Config, router *Router, hold *connHolder, want remoteIdentity,
 	// at the source, so the picker's freshness rule gets its "not disconnected"
 	// condition from the absent stamp rather than from reading a second option.
 	clearBridgeRes(cfg)
-	clearBridgeUsage(cfg)
 	bo := cfg.retrySchedule()
 	restoring := false
 	for {
@@ -851,13 +850,6 @@ func clearBridgeRes(cfg Config) {
 		return
 	}
 	_ = cfg.LocalTmux("set-option", "-u", "-t", cfg.LocalSess, "@bridge_res")
-}
-
-func clearBridgeUsage(cfg Config) {
-	if cfg.LocalSess == "" {
-		return
-	}
-	cfg.opts.unset(cfg, "@bridge_usage")
 }
 
 // stopped reports whether the user has asked the daemon to shut down. A nil

@@ -12,7 +12,7 @@ This file holds only what every task needs. The measured evidence, invariants an
 | `$CLAUDE_STATUS_DIR/*` files, `read_pane_state`, agent-detect, interrupt/dead-agent detection, `@window_has_agent` naming reset, self-report files | `docs/agents/agent-state.md` |
 | Status bar lines, `tmux-reflow-windows`, grid column widths, icon variables | `docs/agents/status-bar.md` |
 | `picker/` TUI layout, header/pinned line, key input, which-key ranking | `docs/agents/picker.md` |
-| `@issue_*`/`@pr_*`, `tmux-pr-enrich`, agent usage segment, `@window_cwd_seen` | `docs/agents/enrichment.md` |
+| `@issue_*`/`@pr_*`, `tmux-pr-enrich`, `@window_cwd_seen` | `docs/agents/enrichment.md` |
 | Anything a mirror window *displays* about the remote: `@bridge_*` labels, remote agent status, `@bridge_res` CPU/Mem, the enrich card in a mirror; URL opens forwarded to the controller (`og-open`, `@og_open_url`) | `docs/agents/bridge-shipped-state.md` |
 | `picker/remotebridge/daemon` and `picker/remoteopen` (the `og-remote-open` launcher; its behaviour is in `scripts.md`, `rg og-remote-open`): reconnect, session pinning, renderers, reseed, zoom, float mirroring, reply ordinals/barriers, `get-clipboard`; what a remote host needs on PATH | `docs/agents/bridge-daemon.md` |
 | Kitty/sixel graphics across the bridge, `prefix + I` carousel, `ctrl+v` image paste | `docs/agents/bridge-graphics-paste.md` |
@@ -57,7 +57,7 @@ Reload a running tmux with `prefix + r`. `./tests/test-display.sh` is a manual d
 4. **Config**: the full tmux.conf is a generated store file with interpolated store paths (`generator/` renders parts of it in Go).
 5. **Wrapper**: `symlinkJoin` + `wrapProgram` produce a `tmux` that loads the config via `-f` with all scripts on PATH.
 
-`modules/home-manager.nix` provides `programs.tmux-og` (`enable`, `worktrunk`, `skills`, `startupSession`, `persist`, `enrich`, `agentUsage`, `splash`, `remote`, …); its activation script reloads the config and reflows every session.
+`modules/home-manager.nix` provides `programs.tmux-og` (`enable`, `worktrunk`, `skills`, `startupSession`, `persist`, `enrich`, `splash`, `remote`, …); its activation script reloads the config and reflows every session.
 
 ### Shared libraries
 
@@ -74,7 +74,7 @@ Hot-path functions set `REPLY` instead of echoing, to avoid a subshell fork.
 Three drivers, and picking the wrong one is a recurring bug:
 
 - **`#()` in `status-format[0]`, every 1s** — `tmux-update-icons`, `claude-status`, `tmux-branch-display`, `tmux-dir-display`. Runs only for a client that draws a status line.
-- **`-B` monitor hooks, every 5s, client-independent** — `@og-sweep-tick` (`tmux-update-icons` sweep), `@og-pr-tick` (`tmux-pr-enrich`), `@og-backfill-tick` (`tmux-issue-stamp --backfill`), `@og-usage-tick` (`tmux-agent-usage`), `@og-res-tick` (`tmux-session-resources`).
+- **`-B` monitor hooks, every 5s, client-independent** — `@og-sweep-tick` (`tmux-update-icons` sweep), `@og-pr-tick` (`tmux-pr-enrich`), `@og-backfill-tick` (`tmux-issue-stamp --backfill`), `@og-res-tick` (`tmux-session-resources`).
 - **tmux hooks / keybinds / external callers** — `tmux-reflow-windows` (window add/remove/resize), `tmux-status-fold` (`prefix + Z`), `tmux-reap-pane` (`pane-exited`/`pane-died`), `tmux-shell-prompt` (`pane-shell-prompt`, OSC 133), `tmux-float-refit` (`window-resized`), `tmux-grid-refit` (`window-resized[10]`/`window-layout-changed`), `tmux-dwindle` (`window-layout-changed[20]`), `tmux-client-theme` (`client-*-theme`), `tmux-splash-maybe` (`client-attached`), `claude-status-update` (Claude Code plugin hooks), `tmux-worktree-match` + `tmux-issue-stamp` (worktrunk `post-switch`), the pickers (`prefix + s`/`w`/`W`), the `og-remote-*` launchers.
 
 ### Claude Code plugin

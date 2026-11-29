@@ -102,15 +102,6 @@
   # instead of a bare shell. Exposed as the @resume_carousel global, read by
   # update-icons each tick.
   resumeCarouselEnable ? false,
-  # Coding-agent usage-limit stats on line 0 (threaded from the module).
-  # Polled by tmux-agent-usage into
-  # $XDG_RUNTIME_DIR/og-agent-usage-<uid>/<agent>.json (else $TMPDIR or /tmp;
-  # OG_AGENT_USAGE_DIR overrides), owner-checked and 0700, with each CLI's own
-  # stored token; rendered by tmux-statusline while any agent pane exists. The
-  # monthly window shows only at/above the threshold percent.
-  agentUsageEnable ? true,
-  agentUsageRefreshSeconds ? 120,
-  agentUsageMonthlyThreshold ? 50,
   # Seconds a pane may go without looking like an agent before a stale agent
   # state on it is withdrawn instead of faded (0 = off). Baked into lib-claude as
   # CLAUDE_ASSUME_DEAD_AFTER, which also gates the presence sweep that feeds it.
@@ -363,11 +354,6 @@
     "og-notify"
     "og-notify-center"
     "tmux-agent-repaint"
-    "tmux-agent-usage"
-    "tmux-agent-usage-claude"
-    "tmux-agent-usage-codex"
-    "tmux-agent-usage-cursor"
-    "tmux-agent-usage-pi"
     "tmux-carousel-restore"
   ];
 
@@ -462,38 +448,6 @@
   enrich-linear-bin = mkScriptEnrich "tmux-issue-stamp-linear";
   enrich-github-bin = mkScriptEnrich "tmux-issue-stamp-github";
   enrich-pr-bin = mkScriptEnrich "tmux-pr-enrich";
-
-  # Agent-usage providers are plain scripts except cursor, which pins its own
-  # tools via @cursor_path@ (its --print runs outside tmux); the dispatcher needs
-  # substitution (lib-log, the agent-command gate list, provider store paths —
-  # the daemonized pass must not resolve providers against the tmux server's
-  # frozen PATH).
-  agent-usage-provider-bins =
-    lib.genAttrs ["claude" "codex" "pi"] (p: mkScript "tmux-agent-usage-${p}")
-    // {
-      cursor = pkgs.writeShellScriptBin "tmux-agent-usage-cursor" (
-        builtins.replaceStrings
-        ["@cursor_path@"]
-        [(lib.makeBinPath [pkgs.jq pkgs.curl pkgs.coreutils])]
-        (builtins.readFile ../scripts/tmux-agent-usage-cursor.sh)
-      );
-    };
-
-  mkScriptAgentUsage = name:
-    pkgs.writeShellScriptBin name (
-      builtins.replaceStrings
-      ["@lib_log@" "@refresh_seconds@" "@AGENT_COMMANDS@" "@usage_claude@" "@usage_codex@" "@usage_cursor@" "@usage_pi@"]
-      [
-        "${lib-log}"
-        (toString agentUsageRefreshSeconds)
-        agentCommands
-        "${agent-usage-provider-bins.claude}/bin/tmux-agent-usage-claude"
-        "${agent-usage-provider-bins.codex}/bin/tmux-agent-usage-codex"
-        "${agent-usage-provider-bins.cursor}/bin/tmux-agent-usage-cursor"
-        "${agent-usage-provider-bins.pi}/bin/tmux-agent-usage-pi"
-      ]
-      (builtins.readFile ../scripts/${name}.sh)
-    );
 
   # Scripts that source lib-remote get its store path substituted, plus the Go
   # launcher binary (og-remote-open is a shim that execs it) and the bridge
@@ -684,10 +638,6 @@
     then enrich-github-bin
     else if name == "tmux-pr-enrich"
     then enrich-pr-bin
-    else if name == "tmux-agent-usage"
-    then mkScriptAgentUsage name
-    else if lib.hasPrefix "tmux-agent-usage-" name
-    then agent-usage-provider-bins.${lib.removePrefix "tmux-agent-usage-" name}
     else if builtins.elem name scriptsWithEnrich
     then mkScriptEnrich name
     else if name == "tmux-update-icons"
@@ -867,16 +817,10 @@
 
   # Scripts reached only by store-path interpolation from this file, a parent
   # script, or a respawn-pane argv -- no human runs one standalone, so none
-  # gets a verb (tmux-agent-usage-cursor --print is for other tools, not
-  # humans). Recorded here, not just in the design doc, so ogPartitionOk can
+  # gets a verb. Recorded here, not just in the design doc, so ogPartitionOk can
   # check the partition.
   ogInternal = [
     "tmux-agent-repaint"
-    "tmux-agent-usage"
-    "tmux-agent-usage-claude"
-    "tmux-agent-usage-codex"
-    "tmux-agent-usage-cursor"
-    "tmux-agent-usage-pi"
     "tmux-apply-theme-colors"
     "tmux-branch-display"
     "tmux-client-theme"
@@ -1022,11 +966,6 @@
       icons = enrichIcons;
     };
     notifications.enable = notifyEnable;
-    agent_usage = {
-      enable = agentUsageEnable;
-      refresh_seconds = agentUsageRefreshSeconds;
-      monthly_threshold = agentUsageMonthlyThreshold;
-    };
     claude_status.assume_dead_after = claudeStatusAssumeDeadAfter;
     splash = {
       enable = splashEnable;
@@ -1132,11 +1071,10 @@
     inherit zoxideExclude pickerListRatio pickerLayout;
     inherit remoteBridgeHosts remoteAuthPersistSeconds;
     inherit splashEnable enrichEnable notifyEnable;
-    inherit agentUsageEnable agentUsageMonthlyThreshold;
     inherit aiNamingEnable dwindleEnable resumeClaudeEnable resumeCarouselEnable;
     inherit extraConfText persistWireScript;
     inherit carousel-toggle prdash wrapperBinDir;
-    inherit processIcons script;
+    inherit script;
     inherit picker-bridge-ctl-bin picker-card-bin picker-splash-bin picker-statusline-bin;
     inherit picker-session-res-bin picker-dwindle-bin;
     inherit enrichIconsDoubled enrichIconsRaw;
@@ -1160,7 +1098,7 @@
   wrapperBinPkgs =
     [tmuxPkg]
     ++ scripts
-    ++ [picker-generate pkgs.bash pkgs.lazygit pkgs.yazi pkgs.btop pkgs.zoxide pkgs.jq pkgs.curl pkgs.util-linux pkgs.coreutils pkgs.xdg-utils pkgs.chafa pkgs.socat]
+    ++ [picker-generate pkgs.bash pkgs.lazygit pkgs.yazi pkgs.btop pkgs.zoxide pkgs.jq pkgs.util-linux pkgs.coreutils pkgs.xdg-utils pkgs.chafa pkgs.socat]
     ++ lib.optional (carousel-toggle != null) carousel-toggle
     ++ lib.optional (prdash != null) prdash;
 

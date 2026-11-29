@@ -56,6 +56,10 @@ func run(args []string, stdout io.Writer) (int, error) {
 		return 1, err
 	}
 
+	for _, w := range cfg.Warnings {
+		_, _ = fmt.Fprintln(os.Stderr, w)
+	}
+
 	ok := true
 
 	_, _ = fmt.Fprintln(stdout, "Local:")

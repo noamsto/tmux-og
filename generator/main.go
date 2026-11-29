@@ -51,6 +51,10 @@ func run(args []string) error {
 		return err
 	}
 
+	for _, w := range cfg.Warnings {
+		_, _ = fmt.Fprintln(os.Stderr, w)
+	}
+
 	var resolved *paths.Paths
 	if *pathsPath != "" {
 		resolved, err = paths.Load(*pathsPath)

@@ -22,9 +22,6 @@ export TMUX_TMPDIR=$work/t
 # A private TMUX_TMPDIR does not isolate agent state: CLAUDE_STATUS_DIR
 # defaults to /tmp/claude-status-<uid>, shared with every tmux server of this uid.
 export CLAUDE_STATUS_DIR=$work/cs
-# Same story for the usage cache: $XDG_RUNTIME_DIR/og-agent-usage-<uid> holds
-# the user's real rate-limit numbers.
-export OG_AGENT_USAGE_DIR=$work/usage
 # Keeps the user's shell rc, zoxide db, gh/agent credentials and theme state out
 # of the frame.
 export HOME=$work/home
@@ -34,7 +31,7 @@ export GIT_CONFIG_GLOBAL=$HOME/.gitconfig
 export SHELL=$OG_DEMO_SHELL
 unset TMUX TMUX_PANE
 mkdir -p "$TMUX_TMPDIR" "$work/bin" "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_STATE_HOME" "$XDG_CACHE_HOME"
-mkdir -m 700 "$CLAUDE_STATUS_DIR" "$OG_AGENT_USAGE_DIR"
+mkdir -m 700 "$CLAUDE_STATUS_DIR"
 
 cleanup() {
 	"$OG_DEMO_TMUX_RAW" -L ogd-outer kill-server 2>/dev/null || true
@@ -113,11 +110,6 @@ cat >"$work/transcripts/docs" <<'EOF'
 
   Done. Added a "Retries" section covering max_attempts,
   base_delay and jitter, with an example config.
-EOF
-
-# The poller finds no credentials under the private HOME and keeps this as is.
-cat >"$OG_AGENT_USAGE_DIR/claude.json" <<'EOF'
-{"windows":[{"label":"5h","pct":34},{"label":"7d","pct":12}]}
 EOF
 
 cat >"$HOME/.bash_profile" <<'EOF'

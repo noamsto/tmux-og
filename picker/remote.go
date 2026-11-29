@@ -653,8 +653,7 @@ func filterThrowawaySessions(sessions []manifest.Session) []manifest.Session {
 }
 
 // formatSnapshotAge renders how long ago a snapshot was saved, coarsening
-// units the further back it is (mirrors usageResetSuffix's granularity in
-// picker/statusline/usage.go). A stale manifest is worse than no row, so its
+// units the further back it is. A stale manifest is worse than no row, so its
 // age has to be legible at a glance, not buried in a tooltip.
 func formatSnapshotAge(savedAtMillis int64, now time.Time) string {
 	age := now.Sub(time.UnixMilli(savedAtMillis))

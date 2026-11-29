@@ -31,7 +31,6 @@ setup() {
 	# sweep reaches two functions that delete files under these dirs (#603).
 	export CLAUDE_STATUS_DIR="$BATS_TEST_TMPDIR/claude-status"
 	export OG_ENRICH_CACHE_DIR="$BATS_TEST_TMPDIR/og-pr"
-	export OG_AGENT_USAGE_DIR="$BATS_TEST_TMPDIR/og-agent-usage"
 	export OG_ENRICH_LOCK_DIR="$BATS_TEST_TMPDIR/og-enrich-lock"
 
 	# The binding branches on `ps -o comm= -t <pane tty>`, so the pane's process

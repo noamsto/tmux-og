@@ -24,7 +24,6 @@ type Config struct {
 	Remote        Remote        `toml:"remote"`
 	Enrich        Enrich        `toml:"enrich"`
 	Notifications Notifications `toml:"notifications"`
-	AgentUsage    AgentUsage    `toml:"agent_usage"`
 	ClaudeStatus  ClaudeStatus  `toml:"claude_status"`
 	Splash        Splash        `toml:"splash"`
 	AINaming      AINaming      `toml:"ai_naming"`
@@ -34,6 +33,9 @@ type Config struct {
 	// The merged map (process-icons.nix // extraProcessIcons), never the
 	// overrides alone — the defaults have exactly one home, on the Nix side.
 	ProcessIcons map[string]string `toml:"process_icons"`
+
+	// Warnings are non-fatal findings from Load for the caller to print.
+	Warnings []string `toml:"-"`
 }
 
 type Tmux struct {
@@ -70,12 +72,6 @@ type Enrich struct {
 
 type Notifications struct {
 	Enable bool `toml:"enable"`
-}
-
-type AgentUsage struct {
-	Enable           bool `toml:"enable"`
-	RefreshSeconds   int  `toml:"refresh_seconds"`
-	MonthlyThreshold int  `toml:"monthly_threshold"`
 }
 
 type ClaudeStatus struct {
@@ -123,11 +119,19 @@ func Load(path string) (*Config, error) {
 	if err != nil {
 		return nil, fmt.Errorf("config: %w", err)
 	}
-	if undecoded := md.Undecoded(); len(undecoded) > 0 {
-		names := make([]string, 0, len(undecoded))
-		for _, k := range undecoded {
-			names = append(names, k.String())
+	var names []string
+	for _, k := range md.Undecoded() {
+		// The usage segment is gone, but a config.toml written by an older
+		// og init still carries the table; failing on it would break upgrades.
+		if k[0] == "agent_usage" {
+			if len(c.Warnings) == 0 {
+				c.Warnings = append(c.Warnings, "config: [agent_usage] is deprecated and ignored; usage now comes from the dispatcher (`refresh-budget` / `crew dash`)")
+			}
+			continue
 		}
+		names = append(names, k.String())
+	}
+	if len(names) > 0 {
 		sort.Strings(names)
 		return nil, fmt.Errorf("config: unknown key(s): %s", strings.Join(names, ", "))
 	}

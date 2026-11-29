@@ -65,11 +65,6 @@ var fieldDocs = map[string]string{
 
 	"notifications.enable": "Whether to wire up desktop notifications for tmux bell and activity events.",
 
-	"agent_usage.enable": "Whether to show per-agent (Claude/Codex/Cursor) rate-limit utilization on the status line.",
-	"agent_usage.refresh_seconds": "How often to poll each agent CLI's own usage endpoint, in seconds. " +
-		"Not yet wired into og generate's output off-Nix (Nix path bakes these into scripts directly) — editing this here currently has no effect.",
-	"agent_usage.monthly_threshold": "Utilization percentage at or above which the monthly usage window is shown.",
-
 	"claude_status.assume_dead_after": "Seconds of no activity from an agent pane before its last-known state is withdrawn as stale; 0 disables this. " +
 		"Not yet wired into og generate's output off-Nix (Nix path bakes these into scripts directly) — editing this here currently has no effect.",
 
@@ -147,12 +142,6 @@ func Render() (string, error) {
 
 	b.WriteString("[notifications]\n")
 	writeCommented(&b, "enable", boolLit(d.Notifications.Enable), "notifications.enable")
-	b.WriteString("\n")
-
-	b.WriteString("[agent_usage]\n")
-	writeCommented(&b, "enable", boolLit(d.AgentUsage.Enable), "agent_usage.enable")
-	writeCommented(&b, "refresh_seconds", intLit(d.AgentUsage.RefreshSeconds), "agent_usage.refresh_seconds")
-	writeCommented(&b, "monthly_threshold", intLit(d.AgentUsage.MonthlyThreshold), "agent_usage.monthly_threshold")
 	b.WriteString("\n")
 
 	b.WriteString("[claude_status]\n")

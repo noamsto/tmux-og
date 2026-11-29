@@ -58,7 +58,6 @@ var volatileFields = []string{
 	"#{@bridge_label_id}", "#{@bridge_label_rest_long}",
 	underModal("#{@bridge_proc}"),
 	"#{@window_has_agent}",
-	"#{@bridge_usage}",
 	"#{@og_dispatchers}",
 	"#{E:@session_host_marker}", "#{s/[|]/ /:@remote_bridge_hosts}",
 	"#{host_short}",
@@ -91,10 +90,9 @@ func (a *args) fetchVolatile() (prefixActive, ok bool) {
 	a.bridgeLabelID, a.bridgeLabelRestLong = f[18], f[19]
 	a.bridgeProc = f[20]
 	a.windowHasAgent = f[21]
-	a.bridgeUsage = f[22]
-	a.dispatchers = f[23]
-	a.hostMarker, a.remoteBridgeHosts = f[24], f[25]
-	a.localHost = f[26]
+	a.dispatchers = f[22]
+	a.hostMarker, a.remoteBridgeHosts = f[23], f[24]
+	a.localHost = f[25]
 	return f[0] == "1", true
 }
 
@@ -169,7 +167,7 @@ type args struct {
 	bridgeWin, bridgeHost, bridgeState              string
 	bridgeCrewName, bridgeCrewColor                 string
 	bridgeLabelID, bridgeLabelRestLong              string
-	bridgeUsage, dispatchers                        string
+	dispatchers                                     string
 	hostMarker, remoteBridgeHosts, localHost        string
 
 	// theme palette (passed pre-expanded from tmux @thm_* options)
@@ -182,10 +180,6 @@ type args struct {
 	iconSession, iconBranch, iconDir string
 	iconLinear, iconGitHub           string
 	iconRemote                       string
-
-	// coding-agent usage segment (feature off when usageMonthlyThreshold == 0)
-	iconUsageClaude, iconUsageCodex, iconUsageCursor, iconUsagePi string
-	usageMonthlyThreshold                                         int
 }
 
 // branchDisplay mirrors tmux-branch-display.sh: prefer the cached @branch,
@@ -327,9 +321,7 @@ var wrappedRe = regexp.MustCompile(`^\.(.*)-wrapped$`)
 // paneCmdDisplay names the command beside the pane icon. bridgeProc wins when
 // set: a mirror pane runs the bridge renderer, so pane_current_command names
 // that rather than the remote command on screen — the same preference the icon
-// beside it takes (tmux-update-icons) (#590). The usage gate in usage.go
-// deliberately does not: a remote agent on a mirror doesn't open its local
-// usage column.
+// beside it takes (tmux-update-icons) (#590).
 func paneCmdDisplay(cmd, bridgeProc string) string {
 	if bridgeProc != "" {
 		cmd = bridgeProc
@@ -353,8 +345,7 @@ var cmdAliases = map[string]string{
 
 // paneSlotKeep/paneSlotPad pin the trailing "<icon> <command>" unit to a fixed
 // display width. #[align=right] anchors the END of the tail, so any width change
-// here slides the whole right-hand block — including the usage segment —
-// sideways (#260).
+// here slides the whole right-hand block sideways (#260).
 //
 // tmux does the measuring, not Go: #{=/N/…:} truncates to N display cells and
 // appends a 1-cell ellipsis, and #{p-N:}/#{pN:} pad to N cells with the same
@@ -398,7 +389,7 @@ func slotSafe(s string) string {
 // literal text would vanish entirely.
 //
 // It right-pads (#575): the slack lands after the command, so a short command
-// sits flush against the usage segment emitted just before the slot.
+// sits flush against the left edge of the slot.
 func paneSlot(icon, cmd string) string {
 	return fmt.Sprintf("#{p%d:#{=/%d/…:#{l:%s %s}}}",
 		paneSlotPad, paneSlotKeep, slotSafe(icon), slotSafe(cmd))
@@ -422,7 +413,7 @@ func themeFromFlavor(flavor string) string {
 // hostBoxWidth is the fixed width of the host segment: the longest of the local
 // host and every configured bridge host (hostnames are ASCII, so runes are
 // cells), capped at hostSegmentRunes. Fixed so switching between a local and a
-// mirror window never slides the pane slot or usage (#260).
+// mirror window never slides the pane slot (#260).
 func hostBoxWidth(a args) int {
 	w := len([]rune(a.localHost))
 	for _, h := range hostcolor.ParseHosts(a.remoteBridgeHosts) {
@@ -453,7 +444,7 @@ func hostSegment(a args) string {
 
 const hostSegmentRunes = 16
 
-func renderLine(a args, claudeDir string, claudeTrusted bool, theme string, prefixActive bool, now int64, usage string, liveIDs map[string]bool) string {
+func renderLine(a args, claudeDir string, claudeTrusted bool, theme string, prefixActive bool, now int64, liveIDs map[string]bool) string {
 	var b strings.Builder
 	b.WriteString("#[align=left,bg=" + a.thmBg + "]")
 	b.WriteString(sessionSegment(a, prefixActive))
@@ -475,9 +466,6 @@ func renderLine(a args, claudeDir string, claudeTrusted bool, theme string, pref
 		b.WriteString("  " + a.hostMarker)
 	}
 	b.WriteString(" #[align=right]") // literal space mirrors `#(claude) #[align=right]` in the old format
-	// Variable-width usage stays left of the fixed-width slot and host boxes,
-	// so nothing right of it moves when it changes (#260).
-	b.WriteString(usage)
 	b.WriteString("#[fg=" + a.thmSubtext0 + "]" + paneSlot(a.paneIcon, paneCmdDisplay(a.paneCmd, a.bridgeProc)))
 	if host := hostSegment(a); host != "" {
 		b.WriteString("  " + host)
@@ -512,11 +500,6 @@ func main() {
 	flag.StringVar(&a.iconLinear, "icon-linear", "", "")
 	flag.StringVar(&a.iconGitHub, "icon-github", "", "")
 	flag.StringVar(&a.iconRemote, "icon-remote", "", "")
-	flag.StringVar(&a.iconUsageClaude, "icon-usage-claude", "", "")
-	flag.StringVar(&a.iconUsageCodex, "icon-usage-codex", "", "")
-	flag.StringVar(&a.iconUsageCursor, "icon-usage-cursor", "", "")
-	flag.StringVar(&a.iconUsagePi, "icon-usage-pi", "", "")
-	flag.IntVar(&a.usageMonthlyThreshold, "agent-usage-monthly-threshold", 0, "")
 	flag.Parse()
 
 	// Land a complete line before the slow work below (display-message, git,
@@ -555,20 +538,12 @@ func main() {
 		return
 	}
 
-	// Usage segment: only on a successful volatile fetch — a failed fetch with
-	// no last-good frame (cold start) leaves the bridge fields empty, and a
-	// mirror would otherwise fall into the local path for that frame.
-	usage := ""
-	if a.usageMonthlyThreshold > 0 && ok {
-		usage = usageFor(a, usageCacheDir(), openAgents, time.Now().Unix())
-	}
-
 	// One job-output line is one status frame, and tmux publishes only the LAST
 	// complete one — so an embedded newline (reachable through a path component)
 	// would leave just the fragment after it on line 0. Collapse before this
 	// escapes to stdout or the cache.
 	line := strings.ReplaceAll(
-		renderLine(a, claudeDir, claudeTrusted, themeFromFlavor(a.flavor), prefixActive, time.Now().Unix(), usage, liveIDs), "\n", " ")
+		renderLine(a, claudeDir, claudeTrusted, themeFromFlavor(a.flavor), prefixActive, time.Now().Unix(), liveIDs), "\n", " ")
 	if ok && panesOK {
 		writeLastGood(statuslineCacheDir(), a.session, line)
 	}

@@ -1,8 +1,7 @@
 // Command tmux-session-resources stamps each local session's own CPU/memory
 // totals onto the session option @og_session_res, so a remote bridge can
 // subscribe to them instead of paying an `ssh ps` round-trip per host (#693),
-// and each pane's tree agent on @og_pane_agent, which the local usage segment
-// also reads (#969).
+// and each pane's tree agent on @og_pane_agent.
 // It runs on every tmux-og host, armed by the @og-res-tick monitor hook: a
 // control client renders no status line, so nothing driven from
 // status-format[0] ever runs on a host whose only clients are bridges.
@@ -57,8 +56,7 @@ func main() {
 	// Every failure below exits 0 in silence: this is a 5s background poller
 	// with no terminal of its own, so a complaint lands in whatever pane the
 	// monitor hook happens to run under.
-	bridged, usage := stampGates()
-	if !bridged && !usage {
+	if !controlClientAttached() {
 		return
 	}
 
@@ -88,10 +86,8 @@ func main() {
 	cores := runtime.NumCPU()
 	now := time.Now().Unix()
 	rows := make(map[string]string)
-	if bridged {
-		for sess, t := range proctree.Aggregate(sessionRoots, string(ps)) {
-			rows[sess] = stampValue(t, cores, now)
-		}
+	for sess, t := range proctree.Aggregate(sessionRoots, string(ps)) {
+		rows[sess] = stampValue(t, cores, now)
 	}
 	// Per-pane tree agents from the same ps table; the session rows above keep
 	// their exact meaning.
@@ -108,33 +104,12 @@ func main() {
 	_ = exec.Command("tmux", argv...).Run() //nolint:gosec // argv is fixed or config-derived and exec'd directly, no shell
 }
 
-// stampGates decides what a pass writes: the session rows only while a control
-// client is bridged (their sole reader), the per-pane agent stamp also while
-// the usage poller is armed (#969) — the poller's gate and the local status
-// line both read @og_pane_agent, so a local-only host with agent usage enabled
-// needs it though nobody mirrors it. Hooks are read only when no control client
-// is attached, so a bridged host pays no extra fork.
-func stampGates() (bridged, usage bool) {
+// controlClientAttached reports whether a control client (a remote bridge) is
+// attached; only then does a pass stamp anything.
+func controlClientAttached() bool {
 	clients, err := exec.Command("tmux", "list-clients", "-F", "#{client_control_mode}").Output()
-	if err == nil && parseControlClients(string(clients)) {
-		return true, true
-	}
-	hooks, err := exec.Command("tmux", "show-hooks", "-g").Output()
-	return false, err == nil && usagePollerArmed(string(hooks))
+	return err == nil && parseControlClients(string(clients))
 }
-
-// usagePollerArmed reports whether `show-hooks -g` lists the @og-usage-tick
-// monitor hook, which the config arms only when agent usage is enabled.
-func usagePollerArmed(out string) bool {
-	for line := range strings.SplitSeq(out, "\n") {
-		if strings.HasPrefix(line, usageTickHook+" ") {
-			return true
-		}
-	}
-	return false
-}
-
-const usageTickHook = "@og-usage-tick"
 
 // parseControlClients reports whether a control-mode client (a remote bridge)
 // is attached — the sole reader of the session rows. Anything that is not a

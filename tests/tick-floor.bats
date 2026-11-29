@@ -20,7 +20,6 @@ setup() {
 	# the developer's real /tmp trees.
 	export CLAUDE_STATUS_DIR="$BATS_TEST_TMPDIR/claude-status"
 	export OG_ENRICH_CACHE_DIR="$BATS_TEST_TMPDIR/og-pr"
-	export OG_AGENT_USAGE_DIR="$BATS_TEST_TMPDIR/og-agent-usage"
 	export OG_ENRICH_LOCK_DIR="$BATS_TEST_TMPDIR/og-enrich-lock"
 	# shellcheck disable=SC2174  # only the root itself must be owner-only
 	mkdir -p -m 700 "$CLAUDE_STATUS_DIR"
@@ -103,15 +102,18 @@ pane_pipe_armed() { [ "$(t display-message -p -t "$1" '#{pane_pipe}')" = 1 ]; }
 pane_agent_is() { [ "$(t display-message -p -t "$1" '#{@og_pane_agent}')" = "$2" ]; }
 pane_agent_absent() { [ -z "$(t display-message -p -t "$1" '#{@og_pane_agent}')" ]; }
 
-@test "all five tick hooks register via show-hooks -g -B" {
+@test "all four tick hooks register via show-hooks -g -B" {
 	# show-hooks -g alone prints a monitor's COMMAND with no indication it is
 	# a monitor at all (tests/tmux-next38-readiness.bats); -B is the one
 	# listing form that reports the subscription itself.
 	run t show-hooks -g -B
 	[ "$status" -eq 0 ]
-	for name in @og-pr-tick @og-backfill-tick @og-usage-tick @og-sweep-tick @og-res-tick; do
+	for name in @og-pr-tick @og-backfill-tick @og-sweep-tick @og-res-tick; do
 		[[ $output == *"$name::"* ]]
 	done
+	# Retired monitor: the config still clears it so a reloaded resident
+	# server stops firing the old command.
+	[[ $output != *"@og-usage-tick::"* ]]
 }
 
 @test "pr and backfill tick stamps appear with zero clients attached" {
@@ -230,27 +232,6 @@ pane_agent_absent() { [ -z "$(t display-message -p -t "$1" '#{@og_pane_agent}')"
 	# Stop the agent, keep the shell: the stamp must clear.
 	touch "$stop"
 	wait_for 20 pane_agent_absent "$pane"
-}
-
-@test "pane agent stamp lands on a local-only host while agent usage is armed, session rows stay unstamped" {
-	# #969: the local status line and the usage poller read @og_pane_agent, so a
-	# host with no control client still needs the per-pane stamp. The session
-	# rows keep their bridged-only gate.
-	cp -L "$(command -v bash)" "$BATS_TEST_TMPDIR/claude"
-	chmod +x "$BATS_TEST_TMPDIR/claude"
-	cat >"$BATS_TEST_TMPDIR/wrap" <<-EOF
-		#!/bin/sh
-		"$BATS_TEST_TMPDIR/claude" -c 'while :; do sleep 0.5; done'
-		read x
-	EOF
-	chmod +x "$BATS_TEST_TMPDIR/wrap"
-	t new-window -t s:97 -c "$PWD" -- sh "$BATS_TEST_TMPDIR/wrap"
-
-	local pane
-	pane=$(t list-panes -t s:97 -F '#{pane_id}')
-	[[ $(t display-message -p -t "$pane" '#{pane_current_command}') != claude ]]
-	wait_for 20 pane_agent_is "$pane" claude
-	[ -z "$(t display-message -p -t s '#{@og_session_res}')" ]
 }
 
 @test "upstream assumption: a status-format #() job never expands for a control-mode client, only for a real one" {

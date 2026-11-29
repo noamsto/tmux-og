@@ -801,7 +801,7 @@ in `docs/superpowers/specs/2026-11-02-event-hooks-design.md`. The kept sites:
 
 | Site | Why it stays |
 | --- | --- |
-| `-B` ticks (`@og-sweep-tick`, `-pr-`, `-backfill-`, `-usage-`, `-res-`) | The client-independent floor a control-only bridge host needs (#603). Their "anything to do?" tests read disk state a monitor format cannot see. |
+| `-B` ticks (`@og-sweep-tick`, `-pr-`, `-backfill-`, `-res-`) | The client-independent floor a control-only bridge host needs (#603). Their "anything to do?" tests read disk state a monitor format cannot see. |
 | `status-format[0]` `#()` jobs | Their cadence is the redraw. Pushing the same text from hooks costs an option write per event, and each write runs `recalculate_sizes()` plus a redraw of every client (#1026). |
 | Bridge resize watcher | Already event-driven (hook-touched `@bridge_nudge`); steady state is a `stat`. |
 | Bridge reveal watcher | Also samples `#{client_activity}` each tick for controller ownership, which no event reports. |

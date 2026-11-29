@@ -92,32 +92,10 @@ func bridgeOpts() map[string]string {
 // in bridgeOpts: the style commas are '#,'-escaped, the conditional's are not.
 const crewRepoTag = "#{?#{&&:#{@crew_repo},#{&&:#{!:#{@bridge_placed}},#{!=:#{@crew_repo},#{b:session_path}}}},#[fg=#{?#{@window_repo_color},#{E:@window_repo_color},#{@og_c_host_peach}}#,bg=#{@thm_bg}]#{@crew_repo} #{?window_active,#[fg=#{@thm_mauve}#,bg=#{@thm_bg}#,bold],#[fg=#{@thm_subtext_0}#,bg=#{@thm_bg}]},}"
 
-// processIcon reads the merged process-icon map, falling back to the emoji the
-// usage segment uses when no glyph is configured for that agent.
-func processIcon(cfg *config.Config, name, fallback string) string {
-	if v, ok := cfg.ProcessIcons[name]; ok {
-		return v
-	}
-	return fallback
-}
-
-// agentUsageArgs is the statusline argument group the usage segment needs, empty
-// when the segment is off. It is spliced mid-line, so it carries its own leading
-// space rather than one the template would emit unconditionally.
-func agentUsageArgs(cfg *config.Config) string {
-	if !cfg.AgentUsage.Enable {
-		return ""
-	}
-	return fmt.Sprintf(" --icon-usage-claude '%s' --icon-usage-codex '%s' --icon-usage-cursor '%s' --icon-usage-pi '%s' --agent-usage-monthly-threshold '%d'",
-		processIcon(cfg, "claude", "🧠"),
-		processIcon(cfg, "codex", "🤖"),
-		processIcon(cfg, "cursor-agent", "🧊"),
-		processIcon(cfg, "pi", "🥧"),
-		cfg.AgentUsage.MonthlyThreshold)
-}
-
 // tickHookNames is the CLEAR list, not the set list — the setters below carry
 // their names inline, so the two lists are deliberately different lengths.
+// "@og-usage-tick" has no setter any more: it stays so a reloaded resident
+// server drops the old generation's monitor instead of firing a dead script.
 //
 // Emission order is load-bearing — every clear precedes the first setter,
 // which tick-floor-conf-assertions measures.
@@ -156,13 +134,12 @@ func tickHookIfShell(cfg *config.Config, p *paths.Paths) string {
 			fmt.Sprintf("set-hook -g -u -B '%s'", n),
 			fmt.Sprintf("set -gu '%s'", n))
 	}
+	// Published by the removed usage poller; a resident server keeps them.
+	parts = append(parts, "set -gu '@og_agent_usage'", "set -gu '@og_usage_short'")
 	if cfg.Enrich.Enable {
 		parts = append(parts,
 			setHook("@og-pr-tick", p.Scripts["tmux-pr-enrich"]+" --tick"),
 			setHook("@og-backfill-tick", p.Scripts["tmux-issue-stamp"]+" --backfill"))
-	}
-	if cfg.AgentUsage.Enable {
-		parts = append(parts, setHook("@og-usage-tick", p.Scripts["tmux-agent-usage"]+" --tick"))
 	}
 	// Unconditional, and arming only. OG_TICK_SWEEP=1 rather than a --sweep
 	// argv flag: $1 is a session name at every other callsite, so a session
@@ -175,5 +152,5 @@ func tickHookIfShell(cfg *config.Config, p *paths.Paths) string {
 	parts = append(parts, setHook("@og-res-tick", p.Bin["tmux-session-resources"]+" --tick"))
 
 	body := strings.ReplaceAll(strings.Join(parts, " \\; "), `"`, `\"`)
-	return fmt.Sprintf(`if-shell "tmux list-commands set-hook | grep -q -- -B" "%s" "display-message 'tmux-og: tmux predates 3.8 -B session monitors -- PR/backfill/usage polling and the agent sweep only run while a real client has this session attached, and remote session resources are not stamped at all'"`, body)
+	return fmt.Sprintf(`if-shell "tmux list-commands set-hook | grep -q -- -B" "%s" "display-message 'tmux-og: tmux predates 3.8 -B session monitors -- PR/backfill polling and the agent sweep only run while a real client has this session attached, and remote session resources are not stamped at all'"`, body)
 }
