@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/noamsto/tmux-og/picker/remotebridge/controlmode"
+	"github.com/noamsto/tmux-og/controlmode"
 )
 
 // Of the control clients on one remote session, the one whose user was last

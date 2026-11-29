@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/noamsto/tmux-og/picker/remotebridge/controlmode"
+	"github.com/noamsto/tmux-og/controlmode"
 )
 
 // reseedOwed repaints every tiled pane the remote window shows, for a reshape

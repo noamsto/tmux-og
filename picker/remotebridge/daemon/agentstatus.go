@@ -9,9 +9,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/noamsto/tmux-og/controlmode"
 	"github.com/noamsto/tmux-og/picker/claudestatus"
 	"github.com/noamsto/tmux-og/picker/proctree"
-	"github.com/noamsto/tmux-og/picker/remotebridge/controlmode"
 )
 
 // agentStatusPollInterval is the floor between two polls while this shipper is

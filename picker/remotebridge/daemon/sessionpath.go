@@ -5,7 +5,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/noamsto/tmux-og/picker/remotebridge/controlmode"
+	"github.com/noamsto/tmux-og/controlmode"
 )
 
 // sessionPathRe excludes '|' where dirRe excludes whitespace: the picker reads

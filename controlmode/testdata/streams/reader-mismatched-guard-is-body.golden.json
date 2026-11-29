@@ -1,0 +1,12 @@
+[
+  {
+    "kind": "End",
+    "pane": "",
+    "args": [
+      "5"
+    ],
+    "data": "row\n%end 5 4 1\nmore",
+    "flags": 1,
+    "err": ""
+  }
+]

@@ -1,0 +1,6 @@
+%output %1 hi
+%begin 100 7 0
+captured line one
+captured line two
+%end 100 7 0
+%output %1 bye

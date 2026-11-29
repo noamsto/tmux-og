@@ -1,0 +1,5 @@
+%output %1 ls /\015\015\012
+%output %1 a\134b
+%output %1 \033[0m
+%output %1 \342\230\203
+%output %1 \09x \1

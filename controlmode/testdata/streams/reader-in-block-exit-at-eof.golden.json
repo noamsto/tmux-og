@@ -1,0 +1,20 @@
+[
+  {
+    "kind": "Exit",
+    "pane": "",
+    "args": [],
+    "data": "",
+    "flags": 0,
+    "err": ""
+  },
+  {
+    "kind": "End",
+    "pane": "",
+    "args": [
+      "100"
+    ],
+    "data": "partial",
+    "flags": 1,
+    "err": ""
+  }
+]

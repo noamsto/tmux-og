@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/noamsto/tmux-og/picker/remotebridge/controlmode"
+	"github.com/noamsto/tmux-og/controlmode"
 )
 
 // Pins the ordering #408 fixed: the appended pane's geometry is applied before

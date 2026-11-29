@@ -1,0 +1,52 @@
+[
+  {
+    "kind": "SessionChanged",
+    "pane": "",
+    "args": [
+      "$0"
+    ],
+    "data": "s",
+    "flags": 0,
+    "err": ""
+  },
+  {
+    "kind": "End",
+    "pane": "",
+    "args": [
+      "1791110832"
+    ],
+    "data": "",
+    "flags": 0,
+    "err": ""
+  },
+  {
+    "kind": "End",
+    "pane": "",
+    "args": [
+      "1791110832"
+    ],
+    "data": "next-3.8",
+    "flags": 1,
+    "err": ""
+  },
+  {
+    "kind": "WindowAdd",
+    "pane": "",
+    "args": [
+      "@1"
+    ],
+    "data": "",
+    "flags": 0,
+    "err": ""
+  },
+  {
+    "kind": "End",
+    "pane": "",
+    "args": [
+      "1791110832"
+    ],
+    "data": "",
+    "flags": 1,
+    "err": ""
+  }
+]

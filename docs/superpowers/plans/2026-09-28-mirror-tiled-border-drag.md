@@ -6,8 +6,8 @@ Spec: `docs/superpowers/specs/2026-09-28-mirror-tiled-border-drag-design.md`.
 
 | file | purpose |
 |---|---|
-| `picker/remotebridge/controlmode/layout.go` | extract one both-format parse helper; add `TiledLayout(s, id)` |
-| `picker/remotebridge/controlmode/layout_test.go` | `TiledLayout` tests; `ParseLayout` pinned unchanged |
+| `controlmode/layout.go` | extract one both-format parse helper; add `TiledLayout(s, id)` |
+| `controlmode/layout_test.go` | `TiledLayout` tests; `ParseLayout` pinned unchanged |
 | `picker/remotebridge/daemon/ctl.go` | `tile-layout` verb + `tileLayoutCommand`; `ctlRequest.sentLayout`; `wantLayout map[string]string`; `submit`/`takeIntents`/`forgetWindow` |
 | `picker/remotebridge/daemon/ctl_test.go` | verb, command text, rejection, intent coalescing; the one existing `c.wantLayout["@1"]` read adapts to the string map |
 | `picker/remotebridge/daemon/windows.go` | `(*mirrorWindow).noteLocalLayout(sent)` — clear `layout` only when stale |
@@ -30,7 +30,7 @@ Spec: `docs/superpowers/specs/2026-09-28-mirror-tiled-border-drag-design.md`.
 
 All Go commands run from `picker/` (or `generator/`) inside the devshell.
 
-- [ ] **Step 1: failing `TiledLayout` tests** — `picker/remotebridge/controlmode/layout_test.go`, new `TestTiledLayout` (table) and `TestTiledLayoutErrors`:
+- [ ] **Step 1: failing `TiledLayout` tests** — `controlmode/layout_test.go`, new `TestTiledLayout` (table) and `TestTiledLayoutErrors`:
   - v2 two tiled panes + a float leaf *between* them (`{"t":"h",…,"c":[p %0, p %2 z:0, p %1]}`), map `%0→%10, %1→%11`: `Raw == "<csum>,100x30,0,0{50x30,0,0,10,49x30,51,0,11}"`, `Panes` ids `%10 %11`, `W,H == 100,30`, `Floats == nil`.
   - v1 with a trailing float section (`…{…,…}<20x8,5,3,2>`), same mapping: float pruned, ids mapped.
   - 3+ pane nested: v2 `h[ p%0, v[ p%1, p%2 ] ]` and v1 `100x30,0,0{50x30,0,0,0,49x30,51,0[49x15,51,0,1,49x14,51,16,2]}` with map `%0→%5 %1→%6 %2→%7`: Raw body `100x30,0,0{50x30,0,0,5,49x30,51,0[49x15,51,0,6,49x14,51,16,7]}`, Panes `%5 %6 %7` in tree order.
@@ -38,8 +38,8 @@ All Go commands run from `picker/` (or `generator/`) inside the devshell.
   - hostile checksum prefix: v1 input `x'; kill-server,100x30,0,0,1` with identity map → `Raw` is `<fresh csum>,100x30,0,0,1`, never containing `kill`.
   - byte equality §5 relies on: for the v2 fixtures, `TiledLayout(s, identity).Raw == ParseLayout(s).Raw`.
   - errors: a tiled leaf the map does not know; a map value `%x`, `""`, `5`; malformed input (`garbage`, v2 `{"V":2}` without `L`); a layout whose only leaves are floats.
-  - Run `cd picker && go test ./remotebridge/controlmode/` → **fails to compile** (`undefined: TiledLayout`). Record it.
-- [ ] **Step 2: implement** — `layout.go`: `parseTree(s string) (root *node, floats []PaneCell, err error)` holding today's both-format parse (v2 decode/trailing/version/`buildV2Node`; v1 checksum cut/`cell`/`floatSection`/trailing check). `ParseLayout` = `parseTree` + today's prune/Raw/collect logic, keeping `Raw = s` exactly for a v1 input with no floats. `TiledLayout(s string, id func(string) (string, bool)) (Layout, error)`: `parseTree`, `pruneFloats` (error "no tiled panes" on nil), walk leaves replacing `n.id` with `id(n.id)` — error unless `ok && validPaneID(mapped)` — then `writeCell` + `layoutChecksum` into `Raw`, `collectLeaves` into `Panes`, `W/H` from the unpruned root. Doc comment says `Raw` is always rebuilt, never `s`. Run `go test ./remotebridge/controlmode/` → PASS (all old + new); `go test -run xxx -bench . -benchtime 1x ./remotebridge/controlmode/` compiles and runs.
+  - Run `cd controlmode && go test .` → **fails to compile** (`undefined: TiledLayout`). Record it.
+- [ ] **Step 2: implement** — `layout.go`: `parseTree(s string) (root *node, floats []PaneCell, err error)` holding today's both-format parse (v2 decode/trailing/version/`buildV2Node`; v1 checksum cut/`cell`/`floatSection`/trailing check). `ParseLayout` = `parseTree` + today's prune/Raw/collect logic, keeping `Raw = s` exactly for a v1 input with no floats. `TiledLayout(s string, id func(string) (string, bool)) (Layout, error)`: `parseTree`, `pruneFloats` (error "no tiled panes" on nil), walk leaves replacing `n.id` with `id(n.id)` — error unless `ok && validPaneID(mapped)` — then `writeCell` + `layoutChecksum` into `Raw`, `collectLeaves` into `Panes`, `W/H` from the unpruned root. Doc comment says `Raw` is always rebuilt, never `s`. Run `go test ./controlmode/` → PASS (all old + new); `go test -run xxx -bench . -benchtime 1x ./controlmode/` compiles and runs.
 - [ ] **Step 3: failing daemon tests** — `ctl_test.go`:
   - `wantTileLayout(pane, order []string, w, h int, raw string) string` built from literals (independent of production), pinning `if-shell -t <pane> -F '<cond with #{P/i:…}>' 'select-layout -t <pane> '\''<raw>'\'''`.
   - `parseCtl([v, "tile-layout", "%3", <v1 raw with ids %3 %4>])` on `newCtlStateWith("@1", "%3", "%4")`: `cmds == [wantTileLayout("%3", ["%3","%4"], 100, 30, rebuiltRaw)]`, `wantLayout == "@1"`, `sentLayout == rebuiltRaw`, `invalidate == ""`.

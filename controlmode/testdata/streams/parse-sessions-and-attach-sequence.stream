@@ -1,0 +1,4 @@
+%session-changed $0 s
+%layout-change @1 b25d,80x24,0,0,0 b25d,80x24,0,0,0 *
+%output %0 $ 
+%window-add @2

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/noamsto/tmux-og/picker/remotebridge/controlmode"
+	"github.com/noamsto/tmux-og/controlmode"
 )
 
 // holdWait bounds the barrier before a reshape; holdPoll spaces its probes.

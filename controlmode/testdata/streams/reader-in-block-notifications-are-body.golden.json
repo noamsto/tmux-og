@@ -1,0 +1,12 @@
+[
+  {
+    "kind": "End",
+    "pane": "",
+    "args": [
+      "100"
+    ],
+    "data": "%window-add @12\nthe actual reply\n%layout-change @1 x\n%output %1 mid-block",
+    "flags": 1,
+    "err": ""
+  }
+]

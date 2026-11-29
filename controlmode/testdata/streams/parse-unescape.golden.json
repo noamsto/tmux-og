@@ -1,0 +1,42 @@
+[
+  {
+    "kind": "Output",
+    "pane": "%1",
+    "args": [],
+    "data": "ls /\r\r\n",
+    "flags": 0,
+    "err": ""
+  },
+  {
+    "kind": "Output",
+    "pane": "%1",
+    "args": [],
+    "data": "a\\b",
+    "flags": 0,
+    "err": ""
+  },
+  {
+    "kind": "Output",
+    "pane": "%1",
+    "args": [],
+    "data": "\u001b[0m",
+    "flags": 0,
+    "err": ""
+  },
+  {
+    "kind": "Output",
+    "pane": "%1",
+    "args": [],
+    "data": "☃",
+    "flags": 0,
+    "err": ""
+  },
+  {
+    "kind": "Output",
+    "pane": "%1",
+    "args": [],
+    "data": "\\09x \\1",
+    "flags": 0,
+    "err": ""
+  }
+]

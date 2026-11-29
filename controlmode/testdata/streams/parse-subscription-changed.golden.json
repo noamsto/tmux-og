@@ -1,0 +1,66 @@
+[
+  {
+    "kind": "SubscriptionChanged",
+    "pane": "",
+    "args": [
+      "og_labels",
+      "$0",
+      "@3",
+      "2",
+      "-"
+    ],
+    "data": "@3|nova|#89b4fa|fix: a:b",
+    "flags": 0,
+    "err": ""
+  },
+  {
+    "kind": "SubscriptionChanged",
+    "pane": "",
+    "args": [
+      "og_agents",
+      "$0",
+      "@3",
+      "2",
+      "%9"
+    ],
+    "data": "%9|claude|waiting 1700000000 1||",
+    "flags": 0,
+    "err": ""
+  },
+  {
+    "kind": "SubscriptionChanged",
+    "pane": "",
+    "args": [
+      "og_labels",
+      "$0",
+      "@3",
+      "2",
+      "-"
+    ],
+    "data": "",
+    "flags": 0,
+    "err": ""
+  },
+  {
+    "kind": "SubscriptionChanged",
+    "pane": "",
+    "args": [
+      "s",
+      "$0",
+      "-",
+      "-",
+      "-"
+    ],
+    "data": "v",
+    "flags": 0,
+    "err": ""
+  },
+  {
+    "kind": "Other",
+    "pane": "",
+    "args": [],
+    "data": "",
+    "flags": 0,
+    "err": ""
+  }
+]

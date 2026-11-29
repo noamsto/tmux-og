@@ -14,6 +14,7 @@ require (
 	github.com/jotaen/kong-completion v0.0.15
 	github.com/mattn/go-runewidth v0.0.31
 	github.com/noamsto/themestate v0.1.0
+	github.com/noamsto/tmux-og/controlmode v0.0.0
 	github.com/noamsto/tmux-remux v0.9.0
 	golang.org/x/term v0.45.0
 )
@@ -37,3 +38,5 @@ require (
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
 )
+
+replace github.com/noamsto/tmux-og/controlmode => ../controlmode

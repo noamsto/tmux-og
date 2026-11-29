@@ -23,7 +23,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/noamsto/tmux-og/picker/remotebridge/controlmode"
+	"github.com/noamsto/tmux-og/controlmode"
 	"github.com/noamsto/tmux-og/picker/remotebridge/graphics"
 	"github.com/noamsto/tmux-og/picker/remotebridge/keyneg"
 	"github.com/noamsto/tmux-og/picker/remotebridge/wire"

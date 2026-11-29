@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/noamsto/tmux-og/picker/remotebridge/controlmode"
+	"github.com/noamsto/tmux-og/controlmode"
 )
 
 func TestParseWindowSelector(t *testing.T) {

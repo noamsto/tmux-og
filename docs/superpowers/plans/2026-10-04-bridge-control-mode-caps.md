@@ -8,14 +8,14 @@ implementing session's scratchpad (not committed).
 
 ## File list
 
-- `picker/remotebridge/controlmode/parse.go`: replace the `bufio.Scanner`
+- `controlmode/parse.go`: replace the `bufio.Scanner`
   with a bounded line reader; move block parsing onto `Reader` state so lifted
   notifications stream out of `Next`; strict guard matching; in-block verb
   rules (held `%exit`, `%subscription-changed`, `%begin`, non-matching guards
   are body); body cap with discard-to-matching-guard; top-level stray guards
   and malformed `%begin` → `Other`. New exported `MaxLine`, `MaxBody`,
   `ErrReplyTooLarge`, `Line.Err`.
-- `picker/remotebridge/controlmode/reader_bounds_test.go` (new): the parser
+- `controlmode/reader_bounds_test.go` (new): the parser
   regressions and the memory tests.
 - `picker/remotebridge/daemon/ctlsafe.go` (new): `ctlSafe(format string) string`.
 - `picker/remotebridge/daemon/subscriptions.go`: wrap in `sendSubscription`.
@@ -96,7 +96,7 @@ implementing session's scratchpad (not committed).
     `Output` lines then the `End`. Sized at 64, not 256: `Unescape` walks every
     byte under `-race`, and 64 MiB already sits far above the bound the old
     reader cannot meet (it holds all 64 lines until `%end`).
-  Run: `go test ./remotebridge/controlmode/ -run 'TestReader' -count=1` →
+  Run: `go test ./controlmode/ -run 'TestReader' -count=1` →
   expected **red**: every new test except the two characterization pins fails on
   an assertion (overlong → stream ends; forged → `Exit`/early close; memory →
   over bound; streaming → timeout; EOF overflow → `End`); the four existing
@@ -132,10 +132,10 @@ implementing session's scratchpad (not committed).
   - Body append: if `!overflow` and `body.Len()+len(raw)+1 > MaxBody` →
     `overflow = true`, `body.Reset()`; else append (newline-joined).
   - Keep `ParseLine`/`parseLine` and the `%output` hot path untouched.
-  Run: `go test ./remotebridge/controlmode/ -count=1` → **green**, all tests.
-  `go test -race ./remotebridge/controlmode/ -count=1` → green.
+  Run: `go test ./controlmode/ -count=1` → **green**, all tests.
+  `go test -race ./controlmode/ -count=1` → green.
 
-- [ ] **Step 3: hot-path check** — `go test ./remotebridge/controlmode/ -run
+- [ ] **Step 3: hot-path check** — `go test ./controlmode/ -run
   '^$' -bench . -benchmem -count=5` on `main` (scratch worktree copy) and the
   branch; save both to `$SP/bench-{old,new}.txt` and compare with
   `benchstat` if present. Expected: `%output` benchmarks within noise.

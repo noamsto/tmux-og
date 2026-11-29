@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/noamsto/tmux-og/picker/remotebridge/controlmode"
+	"github.com/noamsto/tmux-og/controlmode"
 )
 
 // noticeUnchangedLayout is a one-pane window, matching reconcilededup_test.go's

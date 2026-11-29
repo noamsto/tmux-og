@@ -9,8 +9,8 @@ secret value.
 
 | File | Purpose |
 |---|---|
-| `picker/remotebridge/controlmode/rebalance.go` (new) | `RebalanceClosedCell(prev, cur string) (Layout, bool, error)`: the cell diff + even-out on parsed trees, v1/v2 in, v1 `Raw` out |
-| `picker/remotebridge/controlmode/rebalance_test.go` (new) | unit cases for the above |
+| `controlmode/rebalance.go` (new) | `RebalanceClosedCell(prev, cur string) (Layout, bool, error)`: the cell diff + even-out on parsed trees, v1/v2 in, v1 `Raw` out |
+| `controlmode/rebalance_test.go` (new) | unit cases for the above |
 | `picker/dwindle/main.go` (new) | `tmux-dwindle balance <@win> <cache>`: one `display-message` read, prechecks, order check, one guarded `if-shell -F … select-layout` |
 | `picker/dwindle/main_test.go` (new) | state parsing, order check, guard/command text, no-op paths (fake runner, no tmux) |
 | `picker/default.nix` | add `"dwindle"` to `subPackages`; `mv $out/bin/dwindle $out/bin/tmux-dwindle` |
@@ -48,7 +48,7 @@ set-hook -g window-layout-changed[20] { if -F '#{&&:#{==:#{@dwindle},on},#{&&:#{
 ## Steps
 
 - [ ] **Step 1: controlmode rebalance tests (red).** Create
-  `picker/remotebridge/controlmode/rebalance_test.go`, table-driven over
+  `controlmode/rebalance_test.go`, table-driven over
   `RebalanceClosedCell(prev, cur)`, with layouts built from tmux's own dumps
   (capture the v2 ones from a scratch server; v1 from `writeCell` + checksum).
   Cases and expected result:
@@ -74,11 +74,11 @@ set-hook -g window-layout-changed[20] { if -F '#{&&:#{==:#{@dwindle},on},#{&&:#{
   9. Cached tree differs from live at equal geometry
      (`{[A/B] | [C/D]}` cached as `[{A|C} / {B|D}]`), kill `D` → `false`
      (the cached parent of `D` is `{B|D}` with `k == 2`, a collapse).
-  Command: `cd picker && go test ./remotebridge/controlmode/ -run Rebalance`
+  Command: `cd controlmode && go test . -run Rebalance`
   → fails to compile (`RebalanceClosedCell` undefined).
 
 - [ ] **Step 2: implement `RebalanceClosedCell`.** New file
-  `picker/remotebridge/controlmode/rebalance.go`, same package (uses the
+  `controlmode/rebalance.go`, same package (uses the
   unexported `node`, `parseTree`, `pruneFloats`, `writeCell`, `collectLeaves`,
   `layoutChecksum`). Algorithm exactly as spec steps 2–4: parse both, prune
   floats; leaf-id sets must satisfy `old − new = {P}`, `new ⊆ old`; find `P`'s
@@ -91,7 +91,7 @@ set-hook -g window-layout-changed[20] { if -F '#{&&:#{==:#{@dwindle},on},#{&&:#{
   offsets inside `Q` from `Q.x/Q.y` (+size+1 per sibling); return
   `Layout{W,H,Panes (DFS), Raw: "%04x,"+body}`. Doc comment states the
   contract in one paragraph. Command: `cd picker && go test
-  ./remotebridge/controlmode/` → all pass.
+  ./controlmode/` → all pass.
 
 - [ ] **Step 3: `picker/dwindle` tests (red).** Create
   `picker/dwindle/main_test.go` against a `run(args []string, tmux runner)`
@@ -257,7 +257,7 @@ set-hook -g window-layout-changed[20] { if -F '#{&&:#{==:#{@dwindle},on},#{&&:#{
 
 - [ ] **Step 11: full local gate.** Inside the devshell: `nix build
   .#default`, `nix flake check`, `nix build .#lint` → all three succeed;
-  `cd picker && golangci-lint run ./dwindle/ ./remotebridge/controlmode/` →
+  `cd picker && golangci-lint run ./dwindle/ ./controlmode/` →
   clean (also run by `picker-go-lint`).
 
 ## Acceptance

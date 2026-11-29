@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/noamsto/tmux-og/picker/remotebridge/controlmode"
+	"github.com/noamsto/tmux-og/controlmode"
 )
 
 type scriptedReply struct {

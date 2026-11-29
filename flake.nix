@@ -104,7 +104,7 @@
         # buildGoModule's checkPhase only runs `go test ./<pkg>` per subPackage
         # (non-recursive), so the default `picker` derivation never exercises the
         # nested packages under agentdetect/ (debounce/manifest/screen/statefile)
-        # or remotebridge/ (daemon/wire/controlmode/render) — where the mirror
+        # or remotebridge/ (daemon/wire/render) — where the mirror
         # engine, the pane diff, the ctl verb table and the focus state machine
         # live. Both run here in one derivation: as two, all nine subPackages got
         # compiled twice over the same source, the most expensive thing in a CI
@@ -444,7 +444,12 @@
           # General
           typos.enable = true;
           check-merge-conflicts.enable = true;
-          trim-trailing-whitespace.enable = true;
+          trim-trailing-whitespace = {
+            enable = true;
+            # Recorded protocol bytes: a trailing space is data (an emptied
+            # %subscription-changed value arrives as one).
+            excludes = ["^controlmode/testdata/streams/"];
+          };
         };
 
         devShells.default = pkgs.mkShell {
@@ -2803,6 +2808,11 @@
             picker-go-tests = pickerChecked;
 
             picker-go-lint = goLintGate {} pickerChecked;
+
+            # controlmode/ is its own stdlib-only module (imported by picker/ via a
+            # replace): linted and race-tested alone (goLintGate with race), and its
+            # own stdlib_test.go fails when a non-test file imports outside the stdlib.
+            controlmode-go-lint = goLintGate {race = true;} (pkgs.callPackage ./controlmode {});
             # tmux: TestCrewRepoTagEvaluates (#1165) evaluates the tab format on a
             # scratch server. Scoped to this check, on the shipped binary, like
             # pickerChecked; OG_REQUIRE_TMUX makes a dropped dependency fail.

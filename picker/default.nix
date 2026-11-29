@@ -2,20 +2,28 @@
   pkgs,
   lib,
 }: let
+  # go.mod replaces the controlmode module with ../controlmode, so the source
+  # tree holds both directories side by side and the build runs in picker/.
   src = pkgs.runCommand "picker-src" {} ''
-    cp -r ${lib.cleanSource ./.} $out
+    mkdir $out
+    cp -r ${lib.cleanSource ./.} $out/picker
+    cp -r ${lib.cleanSource ../controlmode} $out/controlmode
     chmod -R u+w $out
-    rm -f $out/default.nix
+    rm -f $out/picker/default.nix $out/controlmode/default.nix
   '';
 in
   pkgs.buildGoModule {
     pname = "tmux-og-go-tools";
     version = "0.1.0";
     inherit src;
+    modRoot = "picker";
+    # A local replace is read from the source tree, not vendored, so editing
+    # controlmode does not change vendorHash.
+    proxyVendor = true;
     # checks.picker-go-tests runs the suite (with -race and a real tmux);
     # repeating it here would rerun timing-sensitive tests on every cache miss.
     doCheck = false;
-    vendorHash = "sha256-CBfqie1sydG2MRjppEDpBDXVSXJx//EF2w0KAbfQvjM=";
+    vendorHash = "sha256-xwXT0YbvR/+detBIRbi6dEjmTIHY/YtYTgA2UUSkbAk=";
     subPackages = ["." "splash" "statusline" "enrichcard" "agentdetect" "sessionres" "remotebridge" "remotebridge/cmd/daemon" "remotebridge/cmd/renderer" "remotebridge/cmd/ctl" "remoteopen/cmd/launcher" "project/cmd/project" "dwindle" "prenrich"];
     # -s -w strip debug info for a smaller binary + faster startup. psBin pins
     # tmux-session-resources' ps: it runs from a monitor hook, whose PATH is the

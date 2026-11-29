@@ -16,7 +16,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/noamsto/tmux-og/picker/remotebridge/controlmode"
+	"github.com/noamsto/tmux-og/controlmode"
 )
 
 const usage = "usage: tmux-dwindle balance <@window> <cache>"

@@ -1,0 +1,22 @@
+[
+  {
+    "kind": "WindowAdd",
+    "pane": "",
+    "args": [
+      "@7"
+    ],
+    "data": "",
+    "flags": 0,
+    "err": ""
+  },
+  {
+    "kind": "End",
+    "pane": "",
+    "args": [
+      "1"
+    ],
+    "data": "%pause %0\n%continue %0",
+    "flags": 1,
+    "err": ""
+  }
+]

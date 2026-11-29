@@ -276,7 +276,7 @@ pre-fix runs had poisoned.
   latency, without the `after-new-window` hooks #283 blames for the
   interleaving. `tests/remote-m2-integration.bats:290–296` still carries the
   `select-window` workaround.
-- **Body-lifting in `picker/remotebridge/controlmode/parse.go` `readBlock`.**
+- **Body-lifting in `controlmode/parse.go` `readBlock`.**
   This is a separate hazard, unrelated to this repro. `readBlock` lifts any body
   line that parses as a known verb, `%window-close` included. M2.3 design D5
   rejected exactly that, because pane content can reach a block body

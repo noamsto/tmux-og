@@ -1,0 +1,33 @@
+[
+  {
+    "kind": "WindowAdd",
+    "pane": "",
+    "args": [
+      "@12"
+    ],
+    "data": "",
+    "flags": 0,
+    "err": ""
+  },
+  {
+    "kind": "LayoutChange",
+    "pane": "",
+    "args": [
+      "@1",
+      "x"
+    ],
+    "data": "",
+    "flags": 0,
+    "err": ""
+  },
+  {
+    "kind": "End",
+    "pane": "",
+    "args": [
+      "100"
+    ],
+    "data": "the actual reply\n%output %1 mid-block",
+    "flags": 1,
+    "err": ""
+  }
+]

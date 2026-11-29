@@ -1,0 +1,4 @@
+%client-detached /dev/ttys004
+%client-session-changed /dev/ttys004 $3 work
+%client-session-changed /dev/ttys004 $3 my proj
+%client-session-changed /dev/ttys004

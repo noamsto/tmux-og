@@ -1,0 +1,28 @@
+[
+  {
+    "kind": "Output",
+    "pane": "%1",
+    "args": [],
+    "data": "hi",
+    "flags": 0,
+    "err": ""
+  },
+  {
+    "kind": "End",
+    "pane": "",
+    "args": [
+      "100"
+    ],
+    "data": "captured line one\ncaptured line two",
+    "flags": 0,
+    "err": ""
+  },
+  {
+    "kind": "Output",
+    "pane": "%1",
+    "args": [],
+    "data": "bye",
+    "flags": 0,
+    "err": ""
+  }
+]

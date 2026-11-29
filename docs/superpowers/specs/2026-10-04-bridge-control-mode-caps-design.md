@@ -75,7 +75,7 @@ cannot cover a socket holder who replaces a subscription format
 differently, and the reader cannot tell a forged top-level line from a real one
 after the fact.
 
-### 1. Reader framing (`picker/remotebridge/controlmode`)
+### 1. Reader framing (`controlmode`)
 
 **Bounded line reading.** Replace `bufio.Scanner` with a `bufio.Reader` loop
 (`ReadSlice('\n')`) that keeps `ScanLines`' semantics (strip one trailing

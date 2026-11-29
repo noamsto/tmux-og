@@ -1,0 +1,12 @@
+[
+  {
+    "kind": "Pause",
+    "pane": "",
+    "args": [
+      "abc"
+    ],
+    "data": "",
+    "flags": 0,
+    "err": ""
+  }
+]

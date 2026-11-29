@@ -1,0 +1,12 @@
+[
+  {
+    "kind": "Continue",
+    "pane": "",
+    "args": [
+      "%0;kill-server"
+    ],
+    "data": "",
+    "flags": 0,
+    "err": ""
+  }
+]

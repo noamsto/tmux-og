@@ -1,0 +1,10 @@
+[
+  {
+    "kind": "Output",
+    "pane": "%0",
+    "args": [],
+    "data": "a : b",
+    "flags": 0,
+    "err": ""
+  }
+]

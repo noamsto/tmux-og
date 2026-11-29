@@ -1,0 +1,18 @@
+[
+  {
+    "kind": "Output",
+    "pane": "%1",
+    "args": [],
+    "data": "a",
+    "flags": 0,
+    "err": ""
+  },
+  {
+    "kind": "Output",
+    "pane": "%1",
+    "args": [],
+    "data": "b",
+    "flags": 0,
+    "err": ""
+  }
+]
