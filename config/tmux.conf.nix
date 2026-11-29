@@ -339,10 +339,9 @@
     "og-debug"
     "codex-relaunch-stamp"
     "pi-relaunch-stamp"
-    "cursor-status-hook"
-    "cursor-hooks-install"
     "cursor-relaunch-stamp"
-    "cursor-relaunch-hooks-install"
+    "agent-status-hook"
+    "agent-legacy-hooks-remove"
     "og-remote-open"
     "og-remote-loading"
     "og-remote-picker"
@@ -758,21 +757,17 @@
       script = "tmux-pr-enrich";
       summary = "PR enrichment poller (--tick background job, not interactive)";
     };
-    "cursor hooks" = {
-      script = "cursor-hooks-install";
-      summary = "Install Cursor CLI status hooks";
-    };
-    "cursor relaunch" = {
-      script = "cursor-relaunch-hooks-install";
-      summary = "Install Cursor's relaunch-hooks managed config";
+    "agent legacy-hooks-remove" = {
+      script = "agent-legacy-hooks-remove";
+      summary = "Remove tmux-og's pre-hookyard Codex and Cursor hook entries";
     };
     "cursor stamp" = {
       script = "cursor-relaunch-stamp";
       summary = "Stamp Cursor relaunch state";
     };
-    "cursor status-hook" = {
-      script = "cursor-status-hook";
-      summary = "Cursor CLI status hook entry point";
+    "agent status-hook" = {
+      script = "agent-status-hook";
+      summary = "Codex and Cursor status hook entry point (run by hookyard, not interactive)";
     };
     "carousel restore" = {
       script = "tmux-carousel-restore";

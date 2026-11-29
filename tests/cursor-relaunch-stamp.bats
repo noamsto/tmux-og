@@ -110,3 +110,28 @@ EOF
 	grep -qF -- '--resume aaaaaaaa-1111-1111-1111-111111111111' "$TMUX_LOG"
 	run ! grep -qF -- 'bbbbbbbb-2222-2222-2222-222222222222' "$TMUX_LOG"
 }
+
+@test "hookyard envelope: stamps the native conversation_id" {
+	run bash "$STAMP" <<'EOF2'
+{"engine":"cursor","native_event":"sessionStart","session_id":"top11111-1111-1111-1111-111111111111","native":{"conversation_id":"aaaaaaaa-1111-1111-1111-111111111111","session_id":"bbbbbbbb-2222-2222-2222-222222222222","hook_event_name":"sessionStart"}}
+EOF2
+	[ "$status" -eq 0 ]
+	grep -qF -- '--resume aaaaaaaa-1111-1111-1111-111111111111' "$TMUX_LOG"
+	run ! grep -qF -- 'top11111' "$TMUX_LOG"
+}
+
+@test "hookyard envelope: native session_id beats the top-level one" {
+	run bash "$STAMP" <<'EOF2'
+{"engine":"cursor","session_id":"top11111-1111-1111-1111-111111111111","native":{"session_id":"bbbbbbbb-2222-2222-2222-222222222222"}}
+EOF2
+	[ "$status" -eq 0 ]
+	grep -qF -- '--resume bbbbbbbb-2222-2222-2222-222222222222' "$TMUX_LOG"
+}
+
+@test "hookyard envelope: falls back to the top-level session_id" {
+	run bash "$STAMP" <<'EOF2'
+{"engine":"cursor","session_id":"top11111-1111-1111-1111-111111111111","native":{"hook_event_name":"sessionStart"}}
+EOF2
+	[ "$status" -eq 0 ]
+	grep -qF -- '--resume top11111-1111-1111-1111-111111111111' "$TMUX_LOG"
+}

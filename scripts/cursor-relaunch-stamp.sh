@@ -11,11 +11,17 @@ set -euo pipefail
 command -v tmux >/dev/null 2>&1 || exit 0
 
 # Fork-free slurp + regex (no jq dependency), mirroring codex-relaunch-stamp.sh.
+# stdin is either the raw payload or a hookyard envelope; the envelope carries
+# the payload under "native", so that scope is searched first.
 input=""
 IFS= read -r -d '' input || true
+scope=$input
+[[ $input == *'"native"'* ]] && scope=${input#*'"native"'}
 
 chat_id=""
-if [[ $input =~ \"conversation_id\"[[:space:]]*:[[:space:]]*\"([^\"]*)\" ]] && [[ -n ${BASH_REMATCH[1]} ]]; then
+if [[ $scope =~ \"conversation_id\"[[:space:]]*:[[:space:]]*\"([^\"]*)\" ]] && [[ -n ${BASH_REMATCH[1]} ]]; then
+	chat_id="${BASH_REMATCH[1]}"
+elif [[ $scope =~ \"session_id\"[[:space:]]*:[[:space:]]*\"([^\"]*)\" ]] && [[ -n ${BASH_REMATCH[1]} ]]; then
 	chat_id="${BASH_REMATCH[1]}"
 elif [[ $input =~ \"session_id\"[[:space:]]*:[[:space:]]*\"([^\"]*)\" ]] && [[ -n ${BASH_REMATCH[1]} ]]; then
 	chat_id="${BASH_REMATCH[1]}"
@@ -27,7 +33,7 @@ fi
 # must never reach it. Cursor's own ids are UUIDs in practice; reject anything
 # else rather than stamp an exploitable command.
 [[ $chat_id =~ ^[A-Za-z0-9._-]+$ ]] || exit 0
-# Cursor hooks have a stdout contract (see cursor-status-hook.sh) and the pane
+# Cursor injects hook stdout into the model's context and the pane
 # can vanish between hook-fire and this call, so both output and exit status
 # must be suppressed.
 tmux set-option -p -t "$TMUX_PANE" @remux_relaunch "cursor-agent --resume $chat_id" >/dev/null 2>&1 || true

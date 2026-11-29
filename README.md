@@ -453,49 +453,57 @@ the canonical definitions in
 | `ElicitationResult`                         | processing             |
 | `SessionEnd`                                | clear                  |
 
-### Codex Hooks (Home Manager)
+### Codex and Cursor Hooks (hookyard)
 
-Enable native Codex status hooks alongside the agent-integration binaries:
+Codex and Cursor hooks install through [hookyard](https://github.com/noamsto/hookyard);
+tmux-og no longer writes `~/.codex/config.toml` or `~/.cursor/hooks.json` itself.
+The manifest is [`hookyard-agents.json`](hookyard-agents.json). It holds four handlers:
+Codex status, Cursor status, Codex relaunch stamp and Cursor relaunch stamp. The status
+handlers write processing, waiting (Codex only), done, compacting and idle state for the
+current `$TMUX_PANE` through `claude-status-update`. The screen scraper stays the fallback,
+and Cursor's `waiting` still comes from it. A Cursor `postToolUseFailure` maps to
+`processing`, not `error`: it fires on any tool that exits non-zero, and `error` is
+protected until the next prompt.
+
+**Nix / Home Manager.** Import hookyard's module next to tmux-og's and turn the features on:
 
 ```nix
+imports = [inputs.hookyard.homeModules.default inputs.tmux-og.homeManagerModules.default];
+programs.hookyard.enable = true;
 programs.tmux-og = {
-  agentIntegration.enable = true;
-  codexStatus.enable = true;
+  codexStatus.enable = true;   # Codex status hooks
+  cursorStatus.enable = true;  # Cursor status hooks
+  persist.resumeCodex = true;  # Codex relaunch stamp
+  persist.resumeCursor = true; # Cursor relaunch stamp
 };
 ```
 
-Home Manager appends tmux-og hook definitions to `~/.codex/config.toml`.
-They write processing, waiting, done, compacting, and idle state for the current
-`$TMUX_PANE`; the screen scraper remains a fallback when a hook state is absent
-or stale. The hook commands use the stable profile path to
-`claude-status-update`, so ordinary tmux-og rebuilds do not change the hook
-definition and re-trigger Codex's trust review.
+tmux-og contributes its manifest, with store-path execs, to `programs.hookyard.manifests`;
+hookyard's own activation step is the only `hookyard install`. Without hookyard's module (or
+with `programs.hookyard.enable = false`) these four options warn and install nothing.
 
-Codex requires a one-time local approval before these non-managed hooks run:
-start `codex`, open `/hooks`, then choose **Trust all**. Native hooks cannot
-currently provide error, denied, or interrupted state, and this integration does
-not parse prompt payloads for task labels or AI window names.
+**Without Nix.** Install the [release binary](https://github.com/noamsto/hookyard/releases)
+(v1.0.0 or later), then copy `hookyard-agents.json`, replace the placeholder execs with
+absolute paths to this repo's scripts (`/TMUX_OG_AGENT_STATUS_HOOK` →
+`scripts/agent-status-hook.sh`, `/TMUX_OG_CODEX_RELAUNCH_STAMP` →
+`scripts/codex-relaunch-stamp.sh`, `/TMUX_OG_CURSOR_RELAUNCH_STAMP` →
+`scripts/cursor-relaunch-stamp.sh`; `claude-status-update`, `jq` and `tmux` must be on the
+agent's `PATH`), drop the handlers you don't want, and run
+`hookyard install --manifest <path>`.
 
-### Cursor Hooks (Home Manager)
+**Legacy cleanup.** Earlier tmux-og versions appended hook blocks to `~/.codex/config.toml`
+and entries to `~/.cursor/hooks.json`; left in place they fire beside hookyard's. Home Manager
+runs `agent-legacy-hooks-remove` on every switch when hookyard is active; others run
+`agent-legacy-hooks-remove` once by hand (`scripts/agent-legacy-hooks-remove.sh`, with
+`--codex-config` / `--cursor-hooks` to point at other files). It removes only tmux-og's own
+entries (the exact marker-tagged Codex blocks, Cursor commands ending in `/bin/cursor-status-hook`
+or `/bin/cursor-relaunch-stamp`) and refuses, naming the file, anything it cannot prove
+is tmux-og's. tmux-remux's own hookyard manifest also stamps Codex relaunch; the duplicate
+writes the same value.
 
-Enable Cursor Agent CLI status hooks alongside the agent-integration binaries:
-
-```nix
-programs.tmux-og = {
-  agentIntegration.enable = true;
-  cursorStatus.enable = true;
-};
-```
-
-Home Manager upserts tmux-og entries into `~/.cursor/hooks.json` on every
-switch (strips prior `/bin/cursor-status-hook` commands; leaves other entries
-alone). They write processing, done, compacting, and idle state for the
-current `$TMUX_PANE` via a silent `cursor-status-hook` wrapper around
-`claude-status-update`. A `postToolUseFailure` maps to `processing`, not
-`error`: it fires on any tool that exits non-zero, and `error` is protected
-until the next prompt, so a failed build would pin a red x for the whole
-session. The screen scraper remains the backfill — and the source of
-`waiting`, since Cursor has no clean permission-prompt hook.
+**Trust.** Codex runs hooks only after a one-time approval: start `codex`, open `/hooks`,
+choose **Trust all**. Cursor asks for workspace trust the first time it loads a workspace's
+hooks. Native hooks cannot provide error, denied or interrupted state.
 
 ### OpenCode Plugin
 

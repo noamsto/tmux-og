@@ -1,0 +1,36 @@
+{
+  "handlers": [
+    {
+      "id": "tmux-og.codex-status",
+      "exec": "/TMUX_OG_AGENT_STATUS_HOOK",
+      "events": ["session_start", "prompt_submit", "pre_tool", "post_tool", "pre_compact", "turn_end", "codex:PermissionRequest", "codex:PostCompact"],
+      "engines": ["codex"],
+      "lane": "verdict",
+      "timeout_ms": 4000
+    },
+    {
+      "id": "tmux-og.cursor-status",
+      "exec": "/TMUX_OG_AGENT_STATUS_HOOK",
+      "events": ["session_start", "prompt_submit", "pre_tool", "post_tool", "pre_compact", "turn_end", "cursor:postToolUseFailure", "cursor:subagentStart"],
+      "engines": ["cursor"],
+      "lane": "verdict",
+      "timeout_ms": 4000
+    },
+    {
+      "id": "tmux-og.codex-relaunch",
+      "exec": "/TMUX_OG_CODEX_RELAUNCH_STAMP",
+      "events": ["session_start"],
+      "engines": ["codex"],
+      "lane": "verdict",
+      "timeout_ms": 4000
+    },
+    {
+      "id": "tmux-og.cursor-relaunch",
+      "exec": "/TMUX_OG_CURSOR_RELAUNCH_STAMP",
+      "events": ["session_start", "prompt_submit"],
+      "engines": ["cursor"],
+      "lane": "verdict",
+      "timeout_ms": 4000
+    }
+  ]
+}
