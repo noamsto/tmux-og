@@ -67,7 +67,6 @@ func TestTickHookIfShellJoinAndEscaping(t *testing.T) {
 		`set-hook -g -u -B '@og-usage-tick' \; set -gu '@og-usage-tick' \; ` +
 		`set-hook -g -u -B '@og-sweep-tick' \; set -gu '@og-sweep-tick' \; ` +
 		`set-hook -g -u -B '@og-res-tick' \; set -gu '@og-res-tick' \; ` +
-		`set -gu '@og_agent_usage' \; set -gu '@og_usage_short' \; ` +
 		`set-hook -g -B '@og-pr-tick::#{e|/|:#{T:@og_tick},5}' 'run-shell -b \"/store/pr/bin/tmux-pr-enrich --tick\"' \; ` +
 		`set-hook -g -B '@og-backfill-tick::#{e|/|:#{T:@og_tick},5}' 'run-shell -b \"/store/is/bin/tmux-issue-stamp --backfill\"' \; ` +
 		`set-hook -g -B '@og-sweep-tick::#{e|/|:#{T:@og_tick},5}' 'run-shell -b \"OG_TICK_SWEEP=1 /store/ui/bin/tmux-update-icons\"' \; ` +

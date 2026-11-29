@@ -134,8 +134,6 @@ func tickHookIfShell(cfg *config.Config, p *paths.Paths) string {
 			fmt.Sprintf("set-hook -g -u -B '%s'", n),
 			fmt.Sprintf("set -gu '%s'", n))
 	}
-	// Published by the removed usage poller; a resident server keeps them.
-	parts = append(parts, "set -gu '@og_agent_usage'", "set -gu '@og_usage_short'")
 	if cfg.Enrich.Enable {
 		parts = append(parts,
 			setHook("@og-pr-tick", p.Scripts["tmux-pr-enrich"]+" --tick"),

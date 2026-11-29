@@ -1127,9 +1127,7 @@
         # until a plain `set -gu` clears it too -- nothing fires without the
         # subscription, so this second clear is for auditability, not liveness.
         clears =
-          lib.concatMap (n: ["set-hook -g -u -B '${n}'" "set -gu '${n}'"]) hookNames
-          # Published by the removed usage poller; a resident server keeps them.
-          ++ ["set -gu '@og_agent_usage'" "set -gu '@og_usage_short'"];
+          lib.concatMap (n: ["set-hook -g -u -B '${n}'" "set -gu '${n}'"]) hookNames;
         setHook = name: cmd: "set-hook -g -B '${tick name}' 'run-shell -b \"${cmd}\"'";
         setters =
           (lib.optional enrichEnable (setHook "@og-pr-tick" "${script.tmux-pr-enrich}/bin/tmux-pr-enrich --tick"))
