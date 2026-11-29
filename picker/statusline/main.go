@@ -569,10 +569,10 @@ var legacyFlags = map[string]bool{
 
 func printUsage() {
 	out := flag.CommandLine.Output()
-	fmt.Fprintf(out, "Usage of %s:\n", os.Args[0])
+	_, _ = fmt.Fprintf(out, "Usage of %s:\n", os.Args[0])
 	flag.VisitAll(func(f *flag.Flag) {
 		if !legacyFlags[f.Name] {
-			fmt.Fprintf(out, "  -%s\n", f.Name)
+			_, _ = fmt.Fprintf(out, "  -%s\n", f.Name)
 		}
 	})
 }
