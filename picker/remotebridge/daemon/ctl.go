@@ -658,15 +658,12 @@ var verbs = map[string]verb{
 	//
 	// if-shell -F on @sidebar_bin is the compatibility gate: a remote too old
 	// to ship tmux-sidebar has the option empty and takes the legacy branch,
-	// which is exactly what the carousel / crew-dash tool verbs did before, so
-	// a press never depends on the remote being updated. -t pins the
+	// the carousel / crew-dash tool verbs' own commands. -t pins the
 	// condition's context to the pressed pane, not the remote's current window.
 	// The verdict is cleared first, like carousel, and the script stamps
 	// nosidebar when the option names a binary that is gone.
 	//
-	// No CtlProtocolVersion bump: an old daemon answers this verb with "unknown
-	// verb", and the local caller falls back to the older verbs on that reply,
-	// so a bump would only turn that fallback into a "reopen the bridge" error.
+	// Added without a CtlProtocolVersion bump; see the exception there.
 	//
 	// Both branches ride tmuxQuote layers: the legacy branch is itself a
 	// command line holding tmuxQuoted branches, and the primary's script has no
