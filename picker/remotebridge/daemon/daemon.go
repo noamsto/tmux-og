@@ -3031,8 +3031,8 @@ type outputSink struct {
 	// geometry moved; see markReshaped.
 	reshaped reshapeState
 	// hasImages mirrors gfx.Retained(), written only by the pump after every
-	// gfx.Filter call; the main loop's reveal pass reads it to decide whether
-	// a revealed pane is worth re-seeding.
+	// gfx.Filter and gfx.Replay call; the main loop's reveal pass reads it to
+	// decide whether a revealed pane is worth re-seeding.
 	hasImages atomic.Bool
 	// mouse reconstructs the pane's negotiated mouse encoding from the bytes
 	// this sink writes to the renderer, so pumpInput can disambiguate an
@@ -3315,6 +3315,7 @@ func (s *outputSink) start(conn net.Conn) {
 							return
 						}
 					}
+					s.hasImages.Store(gfx.Retained())
 				}
 				if s.pred != nil {
 					s.pred.observe(f.payload)

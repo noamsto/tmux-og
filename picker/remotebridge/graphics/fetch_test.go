@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -349,21 +350,86 @@ func TestFetcherDedupsConcurrentFetchesOfOnePath(t *testing.T) {
 
 func TestFetcherRecoversWhenTheCachedCopyIsGone(t *testing.T) {
 	dir := t.TempDir()
-	calls := 0
-	f := &SSHFetcher{Host: "g6", CacheDir: dir, MaxBytes: 1 << 20, Run: func(context.Context, ...string) ([]byte, error) {
-		calls++
-		if calls == 2 {
+	var calls atomic.Int32
+	f := &SSHFetcher{Host: "g6", CacheDir: dir, MaxBytes: 1 << 20, Run: func(_ context.Context, args ...string) ([]byte, error) {
+		calls.Add(1)
+		if args[len(args)-2] != "''" {
 			return []byte("1700000000 1\n"), nil // header only: "you already have it"
 		}
 		return []byte("1700000000 1\nA"), nil
 	}}
-	local, _ := f.Localize(context.Background(), "/tmp/a.png")
-	_ = os.Remove(local) // pruned, or the daemon restarted
-	if _, err := f.Localize(context.Background(), "/tmp/a.png"); err == nil {
-		t.Fatal("a lost cache entry must error once")
+	local, err := f.Localize(context.Background(), "/tmp/a.png")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if _, err := f.Localize(context.Background(), "/tmp/a.png"); err != nil {
-		t.Fatalf("and then recover by refetching, got %v", err)
+	_ = os.Remove(local) // pruned, or the daemon restarted
+	calls.Store(0)
+	local, err = f.Localize(context.Background(), "/tmp/a.png")
+	if err != nil {
+		t.Fatalf("a lost cache entry must refetch in the same call, got %v", err)
+	}
+	if b, rerr := os.ReadFile(local); rerr != nil || string(b) != "A" {
+		t.Fatalf("refetched content = %q err=%v", b, rerr)
+	}
+	if n := calls.Load(); n != 2 {
+		t.Fatalf("Run called %d times, want 2 (header-only, then the transfer)", n)
+	}
+}
+
+// A zero-byte file answers header-only even for an empty key; retrying from
+// that branch would recurse forever.
+func TestFetcherZeroByteFileDoesNotLoop(t *testing.T) {
+	var calls atomic.Int32
+	f := &SSHFetcher{Host: "g6", CacheDir: t.TempDir(), MaxBytes: 1 << 20, Run: func(context.Context, ...string) ([]byte, error) {
+		calls.Add(1)
+		return []byte("1700000000 0\n"), nil
+	}}
+	_, err := f.Localize(context.Background(), "/tmp/a.png")
+	if err == nil {
+		t.Fatal("a zero-byte file must error")
+	}
+	if errors.Is(err, errUnfetchable) {
+		t.Fatalf("a zero-byte file is transient, got %v", err)
+	}
+	if n := calls.Load(); n != 1 {
+		t.Fatalf("Run called %d times, want 1", n)
+	}
+}
+
+type exitErr struct{ code int }
+
+func (e exitErr) ExitCode() int { return e.code }
+func (e exitErr) Error() string { return "exit status " + strconv.Itoa(e.code) }
+
+func TestFetcherClassifiesDefinitiveFailures(t *testing.T) {
+	tests := []struct {
+		name       string
+		out        string
+		err        error
+		definitive bool
+	}{
+		{"exit 1 unreadable or gone", "", exitErr{1}, true},
+		{"exit 3 over the cap", "", exitErr{3}, true},
+		{"exit 255 ssh failure", "", exitErr{255}, false},
+		{"signal kill", "", exitErr{-1}, false},
+		{"deadline", "", context.DeadlineExceeded, false},
+		{"plain error", "", errors.New("boom"), false},
+		{"no header line", "garbage", nil, true},
+		{"malformed header", "justone\n", nil, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := &SSHFetcher{Host: "g6", CacheDir: t.TempDir(), MaxBytes: 1 << 20, Run: func(context.Context, ...string) ([]byte, error) {
+				return []byte(tt.out), tt.err
+			}}
+			_, err := f.Localize(context.Background(), "/tmp/a.png")
+			if err == nil {
+				t.Fatal("want an error")
+			}
+			if got := errors.Is(err, errUnfetchable); got != tt.definitive {
+				t.Fatalf("errors.Is(errUnfetchable) = %v, want %v (err=%v)", got, tt.definitive, err)
+			}
+		})
 	}
 }
 

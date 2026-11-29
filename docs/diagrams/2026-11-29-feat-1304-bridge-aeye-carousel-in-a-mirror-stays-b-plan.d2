@@ -1,0 +1,20 @@
+direction: right
+
+aeye: "aeye carousel\n(remote pane)"
+filter: "Proxy.Filter\ngraphics/proxy.go"
+fetch: "SSHFetcher.fetch\ngone key: refetch\nin the same call" {class: good}
+cache: "/tmp/og-gfx\nshared, pruned" {shape: cylinder}
+retain: "retain[id]\n{remote, local, seq}" {class: good}
+reveal: "watchReveal →\nreseedRevealed"
+replay: "Replay()\nstat each local;\nre-localise missing" {class: good}
+kitty: "kitty\n(reads t=f path)"
+
+aeye -> filter: "t=f store"
+filter -> fetch: localise
+fetch -> cache: write
+filter -> retain: "retain remote + seq"
+reveal -> replay: "switch-client edge"
+retain -> replay: entries
+replay -> fetch: "missing file:\none batch, 2s" {class: good}
+replay -> retain: "write back new path;\nevict if unfetchable"
+replay -> kitty: "path → existing file" {class: good}
