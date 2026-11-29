@@ -1432,7 +1432,7 @@ func toolVerbDoesNotStackFloats(t *testing.T, tool, bin string) {
 	}
 }
 
-// prefix + H in a mirror window must close a remote tiled crew-dash-side pane
+// prefix + h in a mirror window must close a remote tiled crew-dash-side pane
 // when no float is up, and prefer the float when both are.
 func TestToolVerbToggleClosesSideDash(t *testing.T) {
 	if _, err := exec.LookPath("tmux"); err != nil {

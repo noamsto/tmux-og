@@ -43,7 +43,9 @@ const agentStatusBackstopInterval = 30 * time.Second
 // even though the poller only ever writes a manifest command name.
 // @og_sidebar is the remote tmux-sidebar's view stamp; only the exact words
 // dash and images survive parsing, and it is pipe-stripped on the remote like
-// the crew trio so it cannot shift the row. Unquoted: it is both a -F argument and a subscription format, and only the
+// the crew trio so it cannot shift the row.
+//
+// Unquoted: it is both a -F argument and a subscription format, and only the
 // call site knows which quoting each needs.
 const agentStatusFormat = "#{pane_id}|#{pane_current_command}|#{@claude_status}|#{@agent_screen}|#{@claude_issues}|" +
 	"#{s/[|]/ /:@crew_role}|#{s/[|]/ /:@crew_state}|#{s/[|]/ /:@crew_role_color}|#{?@claude_img_src,1,}|#{s/[|]/ /:@og_pane_agent}|#{s/[|]/ /:@og_sidebar}|#{@claude_task}"

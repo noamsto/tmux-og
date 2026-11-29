@@ -269,6 +269,8 @@ func TestCarouselProbeReportsSidebarVerdicts(t *testing.T) {
 	for verdict, want := range map[string]string{
 		carouselVerdictNoCrew:    "crew is not on PATH on g6",
 		carouselVerdictNoSidebar: "tmux-sidebar is not installed on g6 — update tmux-og there",
+		carouselVerdictNoSlot:    "could not open the sidebar on g6",
+		carouselVerdictNoPane:    "the image carousel does not open in a tmux pane on g6",
 	} {
 		rt, _ := scriptedRT(verdictReplies(verdict))
 		spy := &notifySpy{}

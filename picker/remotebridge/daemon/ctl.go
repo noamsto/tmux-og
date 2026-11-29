@@ -757,7 +757,7 @@ var verbs = map[string]verb{
 	// remote layout string exactly like split-h.
 	//
 	// A third argument, exactly "toggle", turns a plain `crew-dash` press into a
-	// dismissal (prefix + H on a visible dash): the float is killed, else a tiled
+	// dismissal (prefix + h on a visible dash): the float is killed, else a tiled
 	// crew-dash-side pane is, else the float opens. Killed, not hidden: the reuse
 	// gate cannot see a stashed pane and a remote may lack tmux-float-group. The
 	// cwd slot is always sent (possibly empty) so toggle lands at a[2]. Any tool's

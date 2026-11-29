@@ -33,7 +33,7 @@
 # images then fall back to tmux-crew-dash and the ctl `carousel` verb.
 #
 # --bridged is the remote half, run by the daemon's snippet on the remote host: the
-# outcome is stamped as @og_carousel <verdict> on the pane (ok|noimages|nobin|nocrew)
+# outcome is stamped as @og_carousel <verdict> on the pane (ok|noimages|nobin|nocrew|noslot|nopane)
 # instead of a display-message no remote client would see, and the toggle gets
 # AEYE_BRIDGED=1.
 #
@@ -81,9 +81,22 @@ report() {
 
 ((bridged)) && tmux set-option -p -u -t "$pane" @og_carousel 2>/dev/null
 
-# The path comes last so a '|' inside it stays in the final field.
-IFS='|' read -r win bridge_win zoom grid crew_name last_view pfl pw ww cwd <<<"$(tmux display-message -p -t "$pane" '#{window_id}|#{@bridge_win}|#{window_zoomed_flag}|#{@crew_grid}|#{@crew_name}|#{@og_sidebar_view}|#{pane_floating_flag}|#{pane_width}|#{window_width}|#{pane_current_path}' 2>/dev/null)"
-[[ $win == @* ]] || exit 0
+# fallback <view>: today's behaviour for a window with no room for a slot.
+fallback() {
+	if [[ $1 == dash ]]; then
+		"$CREW_DASH" "$pane"
+	else
+		local env_args=(TMUX_PANE="$pane")
+		((bridged)) && env_args+=(AEYE_BRIDGED=1)
+		env "${env_args[@]}" "$TOGGLE"
+	fi
+	report ok
+}
+
+# The path comes last so a '|' inside it stays in the final field; the free-form options
+# are pipe-stripped so one cannot shift a numeric field into bash arithmetic.
+IFS='|' read -r win bridge_win zoom grid crew_name last_view pfl pw ww cwd <<<"$(tmux display-message -p -t "$pane" '#{window_id}|#{s/[|]/ /:@bridge_win}|#{window_zoomed_flag}|#{s/[|]/ /:@crew_grid}|#{s/[|]/ /:@crew_name}|#{s/[|]/ /:@og_sidebar_view}|#{pane_floating_flag}|#{pane_width}|#{window_width}|#{pane_current_path}' 2>/dev/null)"
+[[ $win == @* && $pw =~ ^[0-9]+$ && $ww =~ ^[0-9]+$ ]] || exit 0
 
 # Read apart from the line above: the sock and dir values can hold a '|'.
 if ((! bridged)) && [[ -n $bridge_win ]]; then
@@ -111,6 +124,12 @@ if ((! bridged)) && [[ -n $bridge_win ]]; then
 		report "" "${err//#/##}"
 		exit 0
 	fi
+	# A mirror window is daemon-owned: never build a local slot in it.
+	case $view in
+	toggle) report "" "sidebar is not available in this mirror window yet" ;;
+	*) fallback "$view" ;;
+	esac
+	exit 0
 fi
 
 slot="" slot_view="" slot_owner="" slot_w="" slot_pref=""
@@ -120,7 +139,7 @@ tiled=()
 # preferred view, else the first adoptable one. Sets slot* and the tiled pane list.
 find_slot() {
 	local pid floating mark label src axis owner w pref cview cowner rank best=0
-	while IFS='|' read -r pid floating mark label src axis owner w pref; do
+	while IFS='|' read -r pid floating w mark label src axis owner pref; do
 		[[ $floating == 1 ]] && continue
 		tiled+=("$pid")
 		cowner=""
@@ -137,7 +156,7 @@ find_slot() {
 		((rank > best)) || continue
 		best=$rank
 		slot=$pid slot_view=$cview slot_owner=$cowner slot_w=$w slot_pref=$pref
-	done < <(tmux list-panes -t "$win" -F '#{pane_id}|#{pane_floating_flag}|#{@og_sidebar}|#{@pane_label}|#{@claude_img_src}|#{@claude_img_axis}|#{@og_sidebar_owner}|#{pane_width}|#{@pane_pref_width}')
+	done < <(tmux list-panes -t "$win" -F '#{pane_id}|#{pane_floating_flag}|#{pane_width}|#{s/[|]/ /:@og_sidebar}|#{s/[|]/ /:@pane_label}|#{s/[|]/ /:@claude_img_src}|#{s/[|]/ /:@claude_img_axis}|#{s/[|]/ /:@og_sidebar_owner}|#{@pane_pref_width}')
 }
 
 if [[ $view == toggle ]]; then
@@ -168,6 +187,7 @@ if [[ $owner == "$pane" ]]; then
 	owner_cwd=$cwd owner_pw=$pw owner_pfl=$pfl
 else
 	IFS='|' read -r owner_pfl owner_pw owner_cwd <<<"$(tmux display-message -p -t "$owner" '#{pane_floating_flag}|#{pane_width}|#{pane_current_path}' 2>/dev/null)"
+	[[ $owner_pw =~ ^[0-9]+$ ]] || exit 0
 fi
 
 unavail_verdict="" unavail_msg=""
@@ -191,7 +211,7 @@ check_view() {
 		# A kitty/other host opens a window, never a pane: only an explicit I may run it.
 		if [[ $img_mode != tmux ]]; then
 			[[ $view == images ]] && return 0
-			unavail_verdict=nobin unavail_msg="image carousel does not open in a tmux pane here"
+			unavail_verdict=nopane unavail_msg="image carousel does not open in a tmux pane here"
 			return 1
 		fi
 		[[ -s $img_manifest ]] && return 0
@@ -199,18 +219,6 @@ check_view() {
 		;;
 	esac
 	return 1
-}
-
-# fallback <view>: today's behaviour for a window with no room for a slot.
-fallback() {
-	if [[ $1 == dash ]]; then
-		"$CREW_DASH" "$pane"
-	else
-		local env_args=(TMUX_PANE="$pane")
-		((bridged)) && env_args+=(AEYE_BRIDGED=1)
-		env "${env_args[@]}" "$TOGGLE"
-	fi
-	report ok
 }
 
 # open_dash <width> <pref>: split beside the owner and stamp in the same invocation.
@@ -229,7 +237,7 @@ open_dash() {
 		set-option -p @og_sidebar_owner "$owner" \; \
 		set-option -p @remux_relaunch "$relaunch" 2>/dev/null)"
 	[[ $id == %* ]] && return 0
-	report "" "could not open a side pane"
+	report noslot "could not open a side pane"
 	return 1
 }
 
@@ -245,7 +253,7 @@ open_images() {
 		[[ $src == "$img_key" ]] && viewer=$pid
 	done < <(tmux list-panes -t "$win" -F '#{pane_id}|#{@claude_img_src}')
 	if [[ -z $viewer ]]; then
-		report "" "could not open the image carousel"
+		report noslot "could not open the image carousel"
 		return 1
 	fi
 	tmux set-option -p -t "$viewer" @pane_pref_width "$2" \; \
@@ -304,6 +312,12 @@ show() {
 
 if [[ -n $slot && ($view == toggle || $slot_view == "$view") ]]; then
 	hide
+	exit 0
+fi
+
+# A switch kills the slot first: with no other pane to hold the new view that would close the window.
+if [[ -n $slot && $owner == "$slot" ]]; then
+	report noslot "no pane beside the sidebar to hold the other view"
 	exit 0
 fi
 

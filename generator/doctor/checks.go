@@ -32,7 +32,7 @@ var localChecklist = []checkItem{
 	{"lazygit", "tool bind (prefix+g)"},
 	{"yazi", "tool bind (prefix+y)"},
 	{"prdash", "tool bind (prefix+p)"},
-	{"crew", "crew dash float (prefix+H)"},
+	{"crew", "crew dash (prefix+H sidebar, prefix+h float)"},
 }
 
 // remoteChecklist is probed on each configured remote host's own PATH via ssh.
@@ -47,6 +47,6 @@ var remoteChecklist = []checkItem{
 	{"lazygit", "tool bind (prefix+g)"},
 	{"yazi", "tool bind (prefix+y)"},
 	{"prdash", "tool bind (prefix+p)"},
-	{"crew", "crew dash float (prefix+H)"},
+	{"crew", "crew dash (prefix+H sidebar, prefix+h float)"},
 	{"theme-toggle", "theme fan-out"},
 }

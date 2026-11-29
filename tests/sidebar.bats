@@ -312,6 +312,21 @@ hand_carousel() { # <owner> <axis>
 	[ "$(tiled_panes)" -eq 1 ]
 }
 
+@test "a switch with no pane beside the lone slot leaves the window alone" {
+	sb dash "$OWNER"
+	local s
+	s="$(slot_id)"
+	tmux kill-pane -t "$OWNER"
+	manifest "$s"
+	: >"$OG_SHIM_LOG"
+	sb images "$s"
+	tmux list-windows -F '#{window_id}' | grep -qx "$WIN"
+	[ "$(tiled_panes)" -eq 1 ]
+	[ "$(slot_id)" = "$s" ]
+	[ "$(opt "$s" @og_sidebar)" = dash ]
+	msg_logged "no pane beside the sidebar to hold the other view"
+}
+
 @test "adoption: a hand-made side dash becomes the images slot" {
 	manifest "$OWNER"
 	hand_dash "$OWNER" >/dev/null
@@ -375,6 +390,24 @@ mirror_window() {
 	tmux set-option -w -t "$WIN" @bridge_dir /d
 }
 
+@test "mirror: no @bridge_pane builds no local slot" {
+	tmux set-option -w -t "$WIN" @bridge_win 1
+	sb dash "$OWNER"
+	[ "$(tiled_panes)" -eq 1 ]
+	[ "$(cat "$CREW_DASH_LOG")" = "$OWNER" ]
+	sb toggle "$OWNER"
+	[ "$(tiled_panes)" -eq 1 ]
+	msg_logged "sidebar is not available in this mirror window yet"
+}
+
+@test "a pipe in a free-form option cannot shift the numeric fields" {
+	tmux set-option -w -t "$WIN" @crew_name 'a|b'
+	sb toggle "$OWNER"
+	[ "$(tiled_panes)" -eq 2 ]
+	[ "$(opt "$(slot_id)" @og_sidebar)" = dash ]
+	[ "$(width_of "$(slot_id)")" -eq 64 ]
+}
+
 @test "mirror: H, I and B send the sidebar verb to the remote pane" {
 	mirror_window
 	sb dash "$OWNER"
@@ -436,6 +469,19 @@ mirror_window() {
 	sb --bridged dash "$OWNER"
 	[ "$(opt "$OWNER" @og_carousel)" = nocrew ]
 	no_messages
+}
+
+@test "bridged: a launch with no viewer stamps noslot" {
+	manifest "$OWNER"
+	STUB_NO_VIEWER=1 sb --bridged images "$OWNER"
+	[ "$(opt "$OWNER" @og_carousel)" = noslot ]
+}
+
+@test "bridged: a toggle on a non-tmux carousel host stamps nopane" {
+	manifest "$OWNER"
+	no_crew
+	STUB_MODE=kitty sb --bridged toggle "$OWNER"
+	[ "$(opt "$OWNER" @og_carousel)" = nopane ]
 }
 
 @test "bridged: the verdict is cleared on entry" {

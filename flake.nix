@@ -907,6 +907,7 @@
                 FLOAT_GROUP = "${tmuxConfig.script.tmux-float-group}/bin/tmux-float-group";
                 BRIDGE_CTL = tmuxConfig.picker-bridge-ctl-bin;
                 SMART_NAV = "${tmuxConfig.script.tmux-smart-nav}/bin/tmux-smart-nav";
+                SIDEBAR = "${tmuxConfig.script.tmux-sidebar}/bin/tmux-sidebar";
                 OG_PROJECT = "${tmuxConfig.script.og-project}/bin/og-project";
               } ''
                 # smart-nav's bats suites sed the placeholder themselves, so a
@@ -937,6 +938,15 @@
                 # Same for the bridge ctl a mirror window's press runs (OG_BRIDGE_CTL_BIN).
                 ! grep -qF '@bridge_ctl@' "$CREW_DASH"
                 grep -qF "$BRIDGE_CTL" "$CREW_DASH"
+
+                # tmux-sidebar reaches the dash, the bridge ctl and the carousel
+                # toggle by substituted store paths; its bats suite overrides
+                # them through OG_*_BIN, so a placeholder drift would test green.
+                ! grep -qF '@crew_dash@' "$SIDEBAR"
+                ! grep -qF '@bridge_ctl@' "$SIDEBAR"
+                ! grep -qF '@carousel_toggle@' "$SIDEBAR"
+                grep -qF "$CREW_DASH" "$SIDEBAR"
+                grep -qF "$BRIDGE_CTL" "$SIDEBAR"
 
                 # Join backslash-continued lines: the enrich card's bind spans
                 # several, with its stamp on the last one.
@@ -3801,9 +3811,9 @@
                 nativeBuildInputs = [pkgs.gnugrep];
                 CONF = tmuxConfig.tmuxConf;
               } ''
-                grep -qE "bind( -N '[^']*')? I run-shell '.*tmux-sidebar images" "$CONF"
-                grep -qE "bind( -N '[^']*')? H run-shell '.*tmux-sidebar dash" "$CONF"
-                grep -qE "bind( -N '[^']*')? B run-shell '.*tmux-sidebar toggle" "$CONF"
+                grep -qE "bind( -N '[^']*')? I run-shell '.*tmux-sidebar images #\{q:pane_id\}'" "$CONF"
+                grep -qE "bind( -N '[^']*')? H run-shell '.*tmux-sidebar dash #\{q:pane_id\}'" "$CONF"
+                grep -qE "bind( -N '[^']*')? B run-shell '.*tmux-sidebar toggle #\{q:pane_id\}'" "$CONF"
                 grep -qE 'set -g @sidebar_bin "/nix/store/[^"]*tmux-sidebar"' "$CONF"
                 touch $out
               '';

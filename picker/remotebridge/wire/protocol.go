@@ -32,7 +32,8 @@ const (
 // the mismatch is a message rather than a silently-ignored gesture.
 //
 // One exception: a verb whose every caller falls back on an "unknown verb"
-// reply may skip the bump. The sidebar verb is that case — its local caller
+// reply (or, where no older verb exists, reports the reopen message itself) may
+// skip the bump. The sidebar verb is that case — its local caller
 // retries with the older tool/carousel verbs — so bumping would turn a daemon
 // that merely predates it into a "reopen the bridge" error on every other press.
 const CtlProtocolVersion = "11"
