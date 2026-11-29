@@ -500,6 +500,12 @@ func main() {
 	flag.StringVar(&a.iconLinear, "icon-linear", "", "")
 	flag.StringVar(&a.iconGitHub, "icon-github", "", "")
 	flag.StringVar(&a.iconRemote, "icon-remote", "", "")
+	flag.String("icon-usage-claude", "", "")
+	flag.String("icon-usage-codex", "", "")
+	flag.String("icon-usage-cursor", "", "")
+	flag.String("icon-usage-pi", "", "")
+	flag.Int("agent-usage-monthly-threshold", 0, "")
+	flag.Usage = printUsage
 	flag.Parse()
 
 	// Land a complete line before the slow work below (display-message, git,
@@ -548,6 +554,27 @@ func main() {
 		writeLastGood(statuslineCacheDir(), a.session, line)
 	}
 	_, _ = os.Stdout.WriteString(line + "\n")
+}
+
+// legacyFlags were removed with the agent usage display. Configs generated
+// before that removal still pass them until `og generate` rewrites the status
+// line, so they parse, do nothing, and stay out of -h.
+var legacyFlags = map[string]bool{
+	"icon-usage-claude":             true,
+	"icon-usage-codex":              true,
+	"icon-usage-cursor":             true,
+	"icon-usage-pi":                 true,
+	"agent-usage-monthly-threshold": true,
+}
+
+func printUsage() {
+	out := flag.CommandLine.Output()
+	fmt.Fprintf(out, "Usage of %s:\n", os.Args[0])
+	flag.VisitAll(func(f *flag.Flag) {
+		if !legacyFlags[f.Name] {
+			fmt.Fprintf(out, "  -%s\n", f.Name)
+		}
+	})
 }
 
 // Line 0 keeps the title widths it had before titles stopped being cut at 50
