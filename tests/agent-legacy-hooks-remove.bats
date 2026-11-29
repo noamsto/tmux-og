@@ -437,3 +437,34 @@ EOS
 	[ "$status" -eq 1 ]
 	cmp "$CURSOR" "$BATS_TEST_TMPDIR/before"
 }
+
+@test "only --cursor-hooks leaves the default codex config untouched" {
+	mkdir -p "$BATS_TEST_TMPDIR/home/.codex"
+	{
+		printf 'model = "x"\n'
+		printf '\n'
+		status_block
+	} >"$BATS_TEST_TMPDIR/home/.codex/config.toml"
+	cp "$BATS_TEST_TMPDIR/home/.codex/config.toml" "$BATS_TEST_TMPDIR/before.toml"
+	printf '{"hooks":{"stop":[{"command":"/x/bin/cursor-status-hook done"}]}}' >"$CURSOR"
+	HOME="$BATS_TEST_TMPDIR/home" run bash "$REMOVE" --cursor-hooks "$CURSOR"
+	[ "$status" -eq 0 ]
+	cmp "$BATS_TEST_TMPDIR/home/.codex/config.toml" "$BATS_TEST_TMPDIR/before.toml"
+	[ "$(jq -c '.hooks.stop' "$CURSOR")" = null ]
+}
+
+@test "only --codex-config leaves the default cursor hooks untouched" {
+	mkdir -p "$BATS_TEST_TMPDIR/home/.cursor"
+	printf '{"hooks":{"stop":[{"command":"/x/bin/cursor-status-hook done"}]}}' >"$BATS_TEST_TMPDIR/home/.cursor/hooks.json"
+	cp "$BATS_TEST_TMPDIR/home/.cursor/hooks.json" "$BATS_TEST_TMPDIR/before.json"
+	HOME="$BATS_TEST_TMPDIR/home" run bash "$REMOVE" --codex-config "$BATS_TEST_TMPDIR/none.toml"
+	[ "$status" -eq 0 ]
+	cmp "$BATS_TEST_TMPDIR/home/.cursor/hooks.json" "$BATS_TEST_TMPDIR/before.json"
+}
+
+@test "cursor: commands with shell metacharacters before the binary survive" {
+	printf '%s' '{"hooks":{"stop":[{"command":"x|/y/bin/cursor-status-hook done"},{"command":"a;/x/bin/cursor-relaunch-stamp"},{"command":"/x/bin/cursor-status-hook cleanup"},{"command":"/x/bin/cursor-relaunch-stamp"}]}}' >"$CURSOR"
+	run bash "$REMOVE" --codex-config "$BATS_TEST_TMPDIR/none.toml" --cursor-hooks "$CURSOR"
+	[ "$status" -eq 0 ]
+	[ "$(jq -c '.hooks.stop | map(.command)' "$CURSOR")" = '["x|/y/bin/cursor-status-hook done","a;/x/bin/cursor-relaunch-stamp"]' ]
+}

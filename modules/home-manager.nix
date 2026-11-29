@@ -1152,7 +1152,7 @@ in {
           if hookyardDeclared
           then "disabled (programs.hookyard.enable = false)"
           else "not available (import hookyard's Home Manager module)"
-        }, so no Codex or Cursor hook is written. Entries an older tmux-og wrote to ~/.codex/config.toml and ~/.cursor/hooks.json keep working only for Codex; the stale Cursor entries now point at a removed cursor-status-hook, so remove them with `agent-legacy-hooks-remove --cursor-hooks ~/.cursor/hooks.json` (run it once hookyard handles them, or just to drop them).
+        }, so no Codex or Cursor hook is written. Entries an older tmux-og wrote to ~/.codex/config.toml and ~/.cursor/hooks.json keep working only for Codex; the stale Cursor entries now point at a removed cursor-status-hook, so remove them with `agent-legacy-hooks-remove --cursor-hooks ~/.cursor/hooks.json` (touches only that file; run it once hookyard handles them, or just to drop them).
       '';
 
       assertions =

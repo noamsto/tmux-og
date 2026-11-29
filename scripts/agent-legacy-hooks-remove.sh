@@ -4,11 +4,13 @@
 # deleted only when it matches the exact text the old installer wrote, anything
 # else is refused with "remove it by hand" and left untouched.
 # Usage: agent-legacy-hooks-remove [--codex-config <file>] [--cursor-hooks <file>]
+# With neither flag both default files (~/.codex/config.toml, ~/.cursor/hooks.json)
+# are processed; with either flag only the file(s) named on the command line are.
 # Exit 1 if any file was refused; the other file is still processed.
 set -uo pipefail
 
-codex_config="$HOME/.codex/config.toml"
-cursor_hooks="$HOME/.cursor/hooks.json"
+codex_config=""
+cursor_hooks=""
 while (($#)); do
 	case $1 in
 	--codex-config)
@@ -25,6 +27,11 @@ while (($#)); do
 		;;
 	esac
 done
+
+if [[ -z $codex_config && -z $cursor_hooks ]]; then
+	codex_config="$HOME/.codex/config.toml"
+	cursor_hooks="$HOME/.cursor/hooks.json"
+fi
 
 rc=0
 bs=\\
@@ -212,7 +219,7 @@ remove_cursor() {
 	local prog='
 		def mine: (if type == "object" then .command else null end) as $c
 			| ($c | type) == "string"
-			and ($c | test("^\\s*\\S*/bin/(cursor-status-hook|cursor-relaunch-stamp)(\\s|$)"));
+			and ($c | test("^\\s*[^\\s;|&\"\u0027$`()<>]*/bin/(cursor-status-hook|cursor-relaunch-stamp)(\\s|$)"));
 		def pruned: if type == "array" then map(select(mine | not)) else . end;
 		([(.hooks // {})[] | select(type == "array") | .[] | select(mine)] | length) as $n
 		| if $n == 0 then {n: 0}
@@ -246,6 +253,6 @@ remove_cursor() {
 	echo "cursor: removed $count tmux-og hook entries from $file"
 }
 
-remove_codex "$codex_config"
-remove_cursor "$cursor_hooks"
+[[ -z $codex_config ]] || remove_codex "$codex_config"
+[[ -z $cursor_hooks ]] || remove_cursor "$cursor_hooks"
 exit "$rc"
