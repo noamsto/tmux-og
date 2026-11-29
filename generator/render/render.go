@@ -60,9 +60,7 @@ type Data struct {
 	// CrewRepoTag is spliced into status-format[1] after the mirror host badge.
 	CrewRepoTag string
 
-	// AgentUsageArgs is spliced mid-line into status-format[0] and carries its
-	// own leading space; TickHookIfShell is one line, no trailing newline.
-	AgentUsageArgs  string
+	// TickHookIfShell is one line, no trailing newline.
 	TickHookIfShell string
 
 	// CarouselHooks and PersistBlock are whole-block values: body at column 0
@@ -111,7 +109,6 @@ func Build(cfg *config.Config, p *paths.Paths) Data {
 		EnrichIconsDoubled: enrichIconsDoubled(cfg),
 		BridgeOpt:          bridgeOpts(),
 		CrewRepoTag:        crewRepoTag,
-		AgentUsageArgs:     agentUsageArgs(cfg),
 		TickHookIfShell:    tickHookIfShell(cfg, p),
 		CarouselHooks:      carouselHooks(p),
 		PersistBlock:       persistBlock(p),

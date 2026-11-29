@@ -179,7 +179,6 @@
           "lib-reflow.sh"
           "og-debug.sh"
           "tmux-agent-repaint.sh"
-          "tmux-agent-usage.sh"
           "tmux-branch-display.sh"
           "tmux-carousel-restore.sh"
           "tmux-issue-stamp.sh"
@@ -288,8 +287,8 @@
           # daemon's socket, since these vanilla -L servers carry no
           # tmux-og keybindings for a gate to intercept.
           CTL = "${pickerChecked}/bin/og-remote-bridge-ctl";
-          # The agent-usage integration test runs the real statusline
-          # against DST's mirror session, same prebuilt-binary pattern.
+          # The integration tests run the real statusline against DST's
+          # mirror session, same prebuilt-binary pattern.
           STATUSLINE = "${pickerChecked}/bin/tmux-statusline";
           # Only tests/ is copied in, so a ../scripts path would not resolve.
           # The raw source file is what ships: this script carries no
@@ -520,33 +519,6 @@
                 cp -r ${scriptsSrc ["lib-log.sh" "og-debug.sh" "tmux-pr-enrich.sh"]} scripts
                 cp -r ${testsSrc ["enrich-fork.bats" "helper.bash"]} tests
                 bats tests/enrich-fork.bats
-                touch $out
-              '';
-
-            agent-usage-gate-tests =
-              pkgs.runCommand "agent-usage-gate-tests" {
-                # tmux: the multi-line @og_pane_agent case needs a real server to
-                # exercise the ctlSafe wrap the fake tmux's verbatim output skips.
-                nativeBuildInputs = [pkgs.bats pkgs.jq pkgs.coreutils pkgs.tmux];
-              } ''
-                cp -r ${scriptsSrc ["lib-log.sh" "og-debug.sh" "tmux-agent-usage.sh" "tmux-pr-enrich.sh"]} scripts
-                cp -r ${testsSrc ["agent-usage-gate.bats" "helper.bash"]} tests
-                bats tests/agent-usage-gate.bats
-                touch $out
-              '';
-
-            agent-usage-provider-tests =
-              pkgs.runCommand "agent-usage-provider-tests" {
-                nativeBuildInputs = [pkgs.bats pkgs.jq pkgs.coreutils];
-              } ''
-                cp -r ${scriptsSrc ["lib-log.sh" "og-debug.sh" "tmux-agent-usage-cursor.sh" "tmux-agent-usage-pi.sh" "tmux-agent-usage.sh" "tmux-pr-enrich.sh"]} scripts
-                cp -r ${testsSrc ["agent-usage-providers.bats"]} tests
-                bats tests/agent-usage-providers.bats
-                # bats runs the raw script, so only the built bin proves the
-                # cursor provider's tool pin was substituted.
-                CUR="${tmuxConfig.script.tmux-agent-usage-cursor}/bin/tmux-agent-usage-cursor"
-                ! grep -q '@cursor_path@' "$CUR"
-                grep -q '${pkgs.jq.bin}/bin' "$CUR"
                 touch $out
               '';
 
@@ -1345,7 +1317,7 @@
             # render the tmux.conf both ways from the same arguments and diff.
             # The matrix is defined here rather than inherited from the flake's own
             # four direct imports, which cover only defaults, sixelTerminals and
-            # enrich+ agentUsage off -- never the off branch of splashEnable,
+            # enrich off -- never the off branch of splashEnable,
             # notifyEnable or carousel-toggle/prdash, five of the de-indent hazard
             # sites.
             #
@@ -1395,10 +1367,6 @@
                 {
                   name = "04-enrich-off";
                   args.enrichEnable = false;
-                }
-                {
-                  name = "05-agent-usage-off";
-                  args.agentUsageEnable = false;
                 }
                 {
                   name = "06-no-optional-tools";
@@ -1500,7 +1468,6 @@
                     splashEnable = false;
                     notifyEnable = false;
                     enrichEnable = false;
-                    agentUsageEnable = false;
                     aiNamingEnable = false;
                     resumeClaudeEnable = false;
                     resumeCarouselEnable = false;
@@ -1517,7 +1484,6 @@
                     splashEnable = true;
                     notifyEnable = true;
                     enrichEnable = true;
-                    agentUsageEnable = true;
                     aiNamingEnable = true;
                     resumeClaudeEnable = true;
                     resumeCarouselEnable = true;
@@ -1531,11 +1497,11 @@
                 # same bytes whether its plumbing is right or entirely dead, and a
                 # wrong hard-coded Go default is invisible.
                 #
-                # Five of the thirteen are carried for the Nix->TOML key spelling
+                # Five of the eleven are carried for the Nix->TOML key spelling
                 # only and reach no tmux.conf byte: enrichProviders, the two
-                # enrich refresh seconds, agentUsageRefreshSeconds and
-                # claudeStatusAssumeDeadAfter are baked into scripts on the Nix
-                # side, so no render diff can witness them.
+                # enrich refresh seconds, claudeStatusAssumeDeadAfter and
+                # extraProcessIcons are baked into scripts on the Nix side (the
+                # last into their icon maps), so no render diff can witness them.
                 {
                   name = "13-leaf-values";
                   args = {
@@ -1548,11 +1514,7 @@
                     remoteBridgeHosts = "halo mbp";
                     remoteAuthPersistSeconds = 3600;
                     prefix = "a";
-                    agentUsageRefreshSeconds = 60;
-                    agentUsageMonthlyThreshold = 75;
                     claudeStatusAssumeDeadAfter = 30;
-                    # Only the three agent keys reach tmux.conf, via the usage
-                    # segment's icons; the rest of the map is script-side.
                     extraProcessIcons.claude = "C";
                   };
                   # The entry asserts nothing if its values happen to render the
@@ -2109,7 +2071,6 @@
               # backslash-quote, not a bare quote.
               prSetter = "set-hook -g -B '@og-pr-tick::#{e|/|:#{T:@og_tick},5}' 'run-shell -b \\\"${tmuxConfig.script.tmux-pr-enrich}/bin/tmux-pr-enrich --tick\\\"'";
               backfillSetter = "set-hook -g -B '@og-backfill-tick::#{e|/|:#{T:@og_tick},5}' 'run-shell -b \\\"${tmuxConfig.script.tmux-issue-stamp}/bin/tmux-issue-stamp --backfill\\\"'";
-              usageSetter = "set-hook -g -B '@og-usage-tick::#{e|/|:#{T:@og_tick},5}' 'run-shell -b \\\"${tmuxConfig.script.tmux-agent-usage}/bin/tmux-agent-usage --tick\\\"'";
               sweepSetter = "set-hook -g -B '@og-sweep-tick::#{e|/|:#{T:@og_tick},5}' 'run-shell -b \\\"OG_TICK_SWEEP=1 ${tmuxConfig.script.tmux-update-icons}/bin/tmux-update-icons\\\"'";
               resSetter = "set-hook -g -B '@og-res-tick::#{e|/|:#{T:@og_tick},5}' 'run-shell -b \\\"${tmuxConfig.picker-session-res-bin} --tick\\\"'";
             in
@@ -2121,6 +2082,8 @@
                 PR_CLEAR_OPT = "set -gu '@og-pr-tick'";
                 BACKFILL_CLEAR_B = "set-hook -g -u -B '@og-backfill-tick'";
                 BACKFILL_CLEAR_OPT = "set -gu '@og-backfill-tick'";
+                # Retired monitor: only the clear stays, so a reloaded resident
+                # server stops firing the old usage poller.
                 USAGE_CLEAR_B = "set-hook -g -u -B '@og-usage-tick'";
                 USAGE_CLEAR_OPT = "set -gu '@og-usage-tick'";
                 SWEEP_CLEAR_B = "set-hook -g -u -B '@og-sweep-tick'";
@@ -2129,7 +2092,6 @@
                 RES_CLEAR_OPT = "set -gu '@og-res-tick'";
                 PR_SETTER = prSetter;
                 BACKFILL_SETTER = backfillSetter;
-                USAGE_SETTER = usageSetter;
                 SWEEP_SETTER = sweepSetter;
                 RES_SETTER = resSetter;
                 # The guard's condition-close / string-branch-open join, which
@@ -2144,7 +2106,7 @@
                 for v in PR_CLEAR_B PR_CLEAR_OPT BACKFILL_CLEAR_B BACKFILL_CLEAR_OPT \
                          USAGE_CLEAR_B USAGE_CLEAR_OPT SWEEP_CLEAR_B SWEEP_CLEAR_OPT \
                          RES_CLEAR_B RES_CLEAR_OPT \
-                         PR_SETTER BACKFILL_SETTER USAGE_SETTER SWEEP_SETTER RES_SETTER GUARD_JOIN; do
+                         PR_SETTER BACKFILL_SETTER SWEEP_SETTER RES_SETTER GUARD_JOIN; do
                   pat="''${!v}"
                   grep -qF "$pat" "$CONF" || {
                     echo "missing from conf ($v): $pat" >&2
@@ -2189,7 +2151,7 @@
                   [ "''${#prefix}" -gt "$clear_max" ] && clear_max="''${#prefix}"
                 done
                 setter_min=-1
-                for v in "$PR_SETTER" "$BACKFILL_SETTER" "$USAGE_SETTER" "$SWEEP_SETTER" "$RES_SETTER"; do
+                for v in "$PR_SETTER" "$BACKFILL_SETTER" "$SWEEP_SETTER" "$RES_SETTER"; do
                   prefix="''${line%%"$v"*}"
                   [ "$prefix" != "$line" ] || { echo "setter not found in guard line: $v" >&2; exit 1; }
                   if [ "$setter_min" -eq -1 ] || [ "''${#prefix}" -lt "$setter_min" ]; then
@@ -2209,7 +2171,7 @@
                 # very backslashes #{q:} inserts -- before run-shell expands a
                 # second time; #{q:start_time} was inert only because a start
                 # time is pure digits, the kind of idiom someone copies next
-                # for a format that isn't. All five commands are pure store paths
+                # for a format that isn't. All four commands are pure store paths
                 # plus literal flags, so the invariant is enforceable as written.
                 cmds="$(echo "$line" | awk -F'\\\\"' '{for(i=2;i<NF;i+=2) print $i}')"
                 [ -n "$cmds" ] || { echo "no hook commands extracted from guard line" >&2; exit 1; }
@@ -2223,16 +2185,21 @@
                       ;;
                   esac
                 done <<<"$cmds"
-                # Still 5, not 10, with twenty clear literals above: n counts the
+                # Still 4, not 10, with twenty clear literals above: n counts the
                 # \"-wrapped run-shell payloads (awk's odd fields), and a clear
                 # carries no command payload at all.
-                [ "$n" -eq 5 ] || { echo "expected 5 hook commands, got $n" >&2; exit 1; }
+                [ "$n" -eq 4 ] || { echo "expected 4 hook commands, got $n" >&2; exit 1; }
+
+                if grep -qF "@og-usage-tick::" "$CONF"; then
+                  echo "conf still arms the retired usage monitor" >&2
+                  exit 1
+                fi
 
                 touch $out
               '';
 
             # nix build .#default cannot verify the disabled path: enrichEnable
-            # and agentUsageEnable both default true there, so a regression that
+            # defaults true there, so a regression that
             # made the clears conditional on a feature flag (leaving a stale
             # monitor pointed at a store path GC will remove) would pass every
             # existing check. Modelled on sixel-conf-assertions above: import
@@ -2246,10 +2213,9 @@
                 carousel-aeye = inputs.aeye.packages.${pkgs.stdenv.hostPlatform.system}.default;
                 prdash = inputs.prdash.packages.${pkgs.stdenv.hostPlatform.system}.prdash;
                 enrichEnable = false;
-                agentUsageEnable = false;
               };
               disabledConf = disabledTmuxConfig.tmuxConf;
-              # The pr/backfill/usage setters are built off the DEFAULT
+              # The pr/backfill setters are built off the DEFAULT
               # tmuxConfig.script -- they must be absent regardless of exact
               # store path, since the whole setHook line is omitted when its
               # flag is off. The sweep setter is NOT optional, so it must be
@@ -2258,12 +2224,11 @@
               # which changes its store path independently of this setter list.
               prSetter = "set-hook -g -B '@og-pr-tick::#{e|/|:#{T:@og_tick},5}' 'run-shell -b \\\"${tmuxConfig.script.tmux-pr-enrich}/bin/tmux-pr-enrich --tick\\\"'";
               backfillSetter = "set-hook -g -B '@og-backfill-tick::#{e|/|:#{T:@og_tick},5}' 'run-shell -b \\\"${tmuxConfig.script.tmux-issue-stamp}/bin/tmux-issue-stamp --backfill\\\"'";
-              usageSetter = "set-hook -g -B '@og-usage-tick::#{e|/|:#{T:@og_tick},5}' 'run-shell -b \\\"${tmuxConfig.script.tmux-agent-usage}/bin/tmux-agent-usage --tick\\\"'";
               sweepSetter = "set-hook -g -B '@og-sweep-tick::#{e|/|:#{T:@og_tick},5}' 'run-shell -b \\\"OG_TICK_SWEEP=1 ${disabledTmuxConfig.script.tmux-update-icons}/bin/tmux-update-icons\\\"'";
               # Unconditional like the sweep, but built off the DEFAULT config,
               # the opposite of the case above: the poller is a picker-generate
               # binary, whose only inputs are the process icons and the splash
-              # tips, so neither enrichEnable nor agentUsageEnable moves its
+              # tips, so enrichEnable does not move its
               # store path and both configs name the same one.
               resSetter = "set-hook -g -B '@og-res-tick::#{e|/|:#{T:@og_tick},5}' 'run-shell -b \\\"${tmuxConfig.picker-session-res-bin} --tick\\\"'";
             in
@@ -2274,6 +2239,8 @@
                 PR_CLEAR_OPT = "set -gu '@og-pr-tick'";
                 BACKFILL_CLEAR_B = "set-hook -g -u -B '@og-backfill-tick'";
                 BACKFILL_CLEAR_OPT = "set -gu '@og-backfill-tick'";
+                # Retired monitor: only the clear stays, so a reloaded resident
+                # server stops firing the old usage poller.
                 USAGE_CLEAR_B = "set-hook -g -u -B '@og-usage-tick'";
                 USAGE_CLEAR_OPT = "set -gu '@og-usage-tick'";
                 SWEEP_CLEAR_B = "set-hook -g -u -B '@og-sweep-tick'";
@@ -2282,7 +2249,6 @@
                 RES_CLEAR_OPT = "set -gu '@og-res-tick'";
                 PR_SETTER = prSetter;
                 BACKFILL_SETTER = backfillSetter;
-                USAGE_SETTER = usageSetter;
                 SWEEP_SETTER = sweepSetter;
                 RES_SETTER = resSetter;
               } ''
@@ -2309,13 +2275,17 @@
                   }
                 done
 
-                for v in PR_SETTER BACKFILL_SETTER USAGE_SETTER; do
+                for v in PR_SETTER BACKFILL_SETTER; do
                   pat="''${!v}"
                   if grep -qF "$pat" "$CONF"; then
                     echo "disabled conf still emits a gated setter ($v): $pat" >&2
                     exit 1
                   fi
                 done
+                if grep -qF "@og-usage-tick::" "$CONF"; then
+                  echo "disabled conf still arms the retired usage monitor" >&2
+                  exit 1
+                fi
 
                 touch $out
               '';
@@ -2323,7 +2293,7 @@
             # The #603 tick floor's poller and sweep hooks fire inside any server
             # started from tmuxConfig.tmux-wrapped and reach functions that delete
             # files under CLAUDE_STATUS_DIR, OG_ENRICH_CACHE_DIR,
-            # OG_AGENT_USAGE_DIR and OG_ENRICH_LOCK_DIR — whose defaults are the
+            # and OG_ENRICH_LOCK_DIR — whose defaults are the
             # developer's real /tmp trees (CLAUDE_STATUS_DIR: /tmp/claude-status-<uid>,
             # #850). XDG_DATA_HOME is the fifth: tmux-fingers writes, and
             # tmux-fingers-prune deletes, tmux-<pid> dirs under
@@ -2347,7 +2317,7 @@
                 fail=0
                 for f in ${./tests}/*.bats; do
                   grep -q 'TMUX_BIN' "$f" || continue
-                  for var in CLAUDE_STATUS_DIR OG_ENRICH_CACHE_DIR OG_AGENT_USAGE_DIR OG_ENRICH_LOCK_DIR XDG_DATA_HOME; do
+                  for var in CLAUDE_STATUS_DIR OG_ENRICH_CACHE_DIR OG_ENRICH_LOCK_DIR XDG_DATA_HOME; do
                     grep -q "export $var=" "$f" || {
                       echo "$(basename "$f") references TMUX_BIN but does not export $var" >&2
                       fail=1
@@ -3403,11 +3373,11 @@
             # because the test, not the wrapper, invokes it. CTL is the real binary,
             # which the harness self-test drives to prove the stub's ack satisfies it.
             #
-            # TMUX_BIN is built with enrich/agent-usage OFF (same knobs as
+            # TMUX_BIN is built with enrich OFF (same knobs as
             # tick-floor-disabled-conf-assertions above), not tmuxConfig.tmux-wrapped:
-            # since #603 the pr/backfill/usage monitor hooks fire on the server's own
+            # since #603 the pr/backfill monitor hooks fire on the server's own
             # 5s clock with zero clients, so leaving them on had this test's server
-            # spawning three extra `run-shell -b` jobs every 5s for the run's whole
+            # spawning two extra `run-shell -b` jobs every 5s for the run's whole
             # duration, on top of the one keybind under test -- enough background
             # contention on aarch64-darwin CI to push wait_for_frame's 10s poll past
             # its deadline. The sweep hook stays on: it's unconditional by design and
@@ -3420,7 +3390,6 @@
                 carousel-aeye = inputs.aeye.packages.${pkgs.stdenv.hostPlatform.system}.default;
                 prdash = inputs.prdash.packages.${pkgs.stdenv.hostPlatform.system}.prdash;
                 enrichEnable = false;
-                agentUsageEnable = false;
               };
             in
               pkgs.runCommand "rename-bind-integration-tests" {
@@ -3447,8 +3416,8 @@
 
             # The newborn-agent repaint nudge (#883), end to end: the birth-stamp
             # hooks, the sweep's claim and tmux-agent-repaint, all driven by the
-            # real @og-sweep-tick monitor hook of the built wrapper. Enrich and
-            # agent-usage off for the contention reason rename-bind-integration-
+            # real @og-sweep-tick monitor hook of the built wrapper. Enrich off
+            # for the contention reason rename-bind-integration-
             # tests spells out above; the sweep is the hook under test.
             agent-repaint-integration-tests = let
               agentRepaintTmuxConfig = import ./config/tmux.conf.nix {
@@ -3458,7 +3427,6 @@
                 carousel-aeye = inputs.aeye.packages.${pkgs.stdenv.hostPlatform.system}.default;
                 prdash = inputs.prdash.packages.${pkgs.stdenv.hostPlatform.system}.prdash;
                 enrichEnable = false;
-                agentUsageEnable = false;
               };
             in
               pkgs.runCommand "agent-repaint-integration-tests" {
@@ -3485,7 +3453,6 @@
                 carousel-aeye = inputs.aeye.packages.${pkgs.stdenv.hostPlatform.system}.default;
                 prdash = inputs.prdash.packages.${pkgs.stdenv.hostPlatform.system}.prdash;
                 enrichEnable = false;
-                agentUsageEnable = false;
               };
             in
               pkgs.runCommand "fingers-prune-tests" {
@@ -3511,7 +3478,7 @@
             # keybind or a mouse binding fires only for a real attached client.
             # TMUX_RAW, the raw pinned binary (not the wrapper, which always adds
             # `-f <conf>`), is what the stock-tripwire and version-gate tests
-            # source a bare `%if`…`%endif` block into. enrich/agent-usage off for
+            # source a bare `%if`…`%endif` block into. enrich off for
             # the same reason as rename-bind-integration-tests: their monitor
             # hooks fire on the server's own 5s clock regardless of clients and
             # would contend with wait_for_frame's poll.
@@ -3523,7 +3490,6 @@
                 carousel-aeye = inputs.aeye.packages.${pkgs.stdenv.hostPlatform.system}.default;
                 prdash = inputs.prdash.packages.${pkgs.stdenv.hostPlatform.system}.prdash;
                 enrichEnable = false;
-                agentUsageEnable = false;
               };
             in
               pkgs.runCommand "menu-bind-integration-tests" {
@@ -3566,8 +3532,8 @@
             # mouse binding, fires only for an attached client, and whether the
             # REMOTE float follows is only visible with a live daemon. The same
             # harness also drives a divider drag between two TILED mirror panes
-            # (#823), routed through the daemon's `tile-layout` verb. Enrich/
-            # agent-usage off for the contention reason rename-bind-integration-
+            # (#823), routed through the daemon's `tile-layout` verb. Enrich off
+            # for the contention reason rename-bind-integration-
             # tests gives.
             float-drag-integration-tests = let
               floatDragTmuxConfig = import ./config/tmux.conf.nix {
@@ -3577,7 +3543,6 @@
                 carousel-aeye = inputs.aeye.packages.${pkgs.stdenv.hostPlatform.system}.default;
                 prdash = inputs.prdash.packages.${pkgs.stdenv.hostPlatform.system}.prdash;
                 enrichEnable = false;
-                agentUsageEnable = false;
               };
             in
               pkgs.runCommand "float-drag-integration-tests" {
@@ -3615,7 +3580,6 @@
                 carousel-aeye = inputs.aeye.packages.${pkgs.stdenv.hostPlatform.system}.default;
                 prdash = inputs.prdash.packages.${pkgs.stdenv.hostPlatform.system}.prdash;
                 enrichEnable = false;
-                agentUsageEnable = false;
               };
             in
               pkgs.runCommand "mirror-session-name-integration-tests" {
@@ -3639,7 +3603,7 @@
             # stacking another at the same geometry. Same attached-client harness
             # and same reason as rename-bind-integration-tests above — a key
             # binding fires only for a real client, so `send-keys` cannot drive
-            # it. enrich/agentUsage off is that check's noise cut; neither is
+            # it. enrich off is that check's noise cut; it is not
             # under test here. gawk, for the pane-list filter.
             float-tool-focus-tests = let
               floatToolTmuxConfig = import ./config/tmux.conf.nix {
@@ -3649,7 +3613,6 @@
                 carousel-aeye = inputs.aeye.packages.${pkgs.stdenv.hostPlatform.system}.default;
                 prdash = inputs.prdash.packages.${pkgs.stdenv.hostPlatform.system}.prdash;
                 enrichEnable = false;
-                agentUsageEnable = false;
               };
             in
               pkgs.runCommand "float-tool-focus-tests" {
@@ -3678,7 +3641,6 @@
                 carousel-aeye = inputs.aeye.packages.${pkgs.stdenv.hostPlatform.system}.default;
                 prdash = inputs.prdash.packages.${pkgs.stdenv.hostPlatform.system}.prdash;
                 enrichEnable = false;
-                agentUsageEnable = false;
               };
             in
               pkgs.runCommand "dwindle-tests" {
@@ -3709,7 +3671,6 @@
                 carousel-aeye = inputs.aeye.packages.${pkgs.stdenv.hostPlatform.system}.default;
                 prdash = inputs.prdash.packages.${pkgs.stdenv.hostPlatform.system}.prdash;
                 enrichEnable = false;
-                agentUsageEnable = false;
               };
             in
               pkgs.runCommand "popup-float-tests" {
@@ -3730,7 +3691,7 @@
             # the launcher must suppress that only when the host window is really
             # gone. Same attached-client harness and reduced conf as
             # popup-float-tests above — a key binding fires only for a real
-            # client, and the enrich/agent-usage pollers add run-shell contention
+            # client, and the enrich poller adds run-shell contention
             # between the signed key and the pop that observes it.
             picker-session-kill-tests = let
               pickerKillTmuxConfig = import ./config/tmux.conf.nix {
@@ -3740,7 +3701,6 @@
                 carousel-aeye = inputs.aeye.packages.${pkgs.stdenv.hostPlatform.system}.default;
                 prdash = inputs.prdash.packages.${pkgs.stdenv.hostPlatform.system}.prdash;
                 enrichEnable = false;
-                agentUsageEnable = false;
               };
             in
               pkgs.runCommand "picker-session-kill-tests" {
@@ -3776,7 +3736,7 @@
               '';
 
             # A keypress test, so it takes rename-bind-integration's reduced conf
-            # for the same reason: the enrich/agent-usage pollers add run-shell
+            # for the same reason: the enrich poller adds run-shell
             # contention between the signed key and the poll that observes it.
             enter-bind-integration-tests = let
               enterBindTmuxConfig = import ./config/tmux.conf.nix {
@@ -3786,7 +3746,6 @@
                 carousel-aeye = inputs.aeye.packages.${pkgs.stdenv.hostPlatform.system}.default;
                 prdash = inputs.prdash.packages.${pkgs.stdenv.hostPlatform.system}.prdash;
                 enrichEnable = false;
-                agentUsageEnable = false;
               };
             in
               pkgs.runCommand "enter-bind-integration-tests" {
@@ -3814,7 +3773,6 @@
                 carousel-aeye = inputs.aeye.packages.${pkgs.stdenv.hostPlatform.system}.default;
                 prdash = inputs.prdash.packages.${pkgs.stdenv.hostPlatform.system}.prdash;
                 enrichEnable = false;
-                agentUsageEnable = false;
               };
             in
               pkgs.runCommand "wrapper-bin-path-tests" {

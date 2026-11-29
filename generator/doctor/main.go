@@ -15,7 +15,7 @@ import (
 )
 
 func main() {
-	code, err := run(os.Args[1:], os.Stdout)
+	code, err := run(os.Args[1:], os.Stdout, os.Stderr)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		if code == 0 {
@@ -25,7 +25,7 @@ func main() {
 	os.Exit(code)
 }
 
-func run(args []string, stdout io.Writer) (int, error) {
+func run(args []string, stdout, stderr io.Writer) (int, error) {
 	fs := flag.NewFlagSet("og-doctor", flag.ContinueOnError)
 	fs.Usage = func() {
 		_, _ = fmt.Fprintln(fs.Output(), "usage: og-doctor [--config FILE]")
@@ -54,6 +54,10 @@ func run(args []string, stdout io.Writer) (int, error) {
 	cfg, err := config.Load(*configPath)
 	if err != nil {
 		return 1, err
+	}
+
+	for _, w := range cfg.Warnings {
+		_, _ = fmt.Fprintln(stderr, w)
 	}
 
 	ok := true

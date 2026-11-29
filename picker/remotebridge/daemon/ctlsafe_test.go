@@ -152,7 +152,7 @@ func TestRemoteFormatsAreCtlSafe(t *testing.T) {
 	t.Run("subscribeFormats", func(t *testing.T) {
 		var issued []string
 		subscribeFormats(replyRT(&issued, body("")))
-		formats := []string{windowLabelFormat, agentStatusFormat, sessionResFormat, agentUsageFormat}
+		formats := []string{windowLabelFormat, agentStatusFormat, sessionResFormat}
 		if len(issued) != len(formats) {
 			t.Fatalf("issued %d commands, want %d: %q", len(issued), len(formats), issued)
 		}
@@ -348,7 +348,6 @@ func TestCtlSafeRealFormatsAgainstLiveTmux(t *testing.T) {
 		{"-w", "-t", wins[1], "@crew_name", "orbit"},
 		{"-p", "-t", statusPane, "@claude_status", "processing 1700000000 0"},
 		{"-t", "rs", "@og_session_res", "12.5 340 8 1700000000 claude,pi"},
-		{"-t", "rs", "@og_agent_usage", `{"claude":{"used":1}}`},
 		{"-t", "rs", openURLOpt, " 1-1|https://a"},
 	} {
 		tmuxMust(t, tmux, append([]string{"set-option"}, o...)...)
@@ -396,9 +395,6 @@ func TestCtlSafeRealFormatsAgainstLiveTmux(t *testing.T) {
 	res := same("session res", "display-message -p -t rs ", sessionResFormat)
 	if !sessionResRe.MatchString(res) {
 		t.Errorf("session res = %q, want a value sessionResRe accepts", res)
-	}
-	if usage := same("agent usage", "display-message -p -t rs ", agentUsageFormat); !strings.Contains(usage, `{"claude":{"used":1}}`) {
-		t.Errorf("agent usage = %q, want the stamped JSON", usage)
 	}
 	if got := same("open url", "display-message -p -t rs ", openURLFormat); got != " 1-1|https://a" {
 		t.Errorf("open url = %q, want the stamped log", got)

@@ -134,13 +134,13 @@ func TestMirrorOptsPlacedWritesNothingWithoutOwnWindows(t *testing.T) {
 func TestMirrorOptsApplyToStampsEveryRecordedValue(t *testing.T) {
 	r := newOptsRig(true)
 	r.out = "" // no window yet: the values are only recorded
-	r.cfg.opts.set(r.cfg, "@bridge_usage", "u")
+	r.cfg.opts.set(r.cfg, "@bridge_res", "u")
 	r.cfg.opts.set(r.cfg, "@bridge_state", "disconnected")
 	r.cfg.opts.set(r.cfg, "@bridge_state", "gone")
 	r.cfg.opts.applyTo(r.cfg, "@7")
 	want := [][]string{{
-		"set-option", "-w", "-t", "@7", "@bridge_state", "gone", ";",
-		"set-option", "-w", "-t", "@7", "@bridge_usage", "u",
+		"set-option", "-w", "-t", "@7", "@bridge_res", "u", ";",
+		"set-option", "-w", "-t", "@7", "@bridge_state", "gone",
 	}}
 	if !reflect.DeepEqual(r.calls, want) {
 		t.Errorf("calls = %v, want %v", r.calls, want)

@@ -50,7 +50,6 @@ func tickPaths() *paths.Paths {
 	return &paths.Paths{Scripts: map[string]string{
 		"tmux-pr-enrich":    "/store/pr/bin/tmux-pr-enrich",
 		"tmux-issue-stamp":  "/store/is/bin/tmux-issue-stamp",
-		"tmux-agent-usage":  "/store/au/bin/tmux-agent-usage",
 		"tmux-update-icons": "/store/ui/bin/tmux-update-icons",
 	}, Bin: map[string]string{
 		"tmux-session-resources": "/store/sr/bin/tmux-session-resources",
@@ -59,8 +58,7 @@ func tickPaths() *paths.Paths {
 
 func TestTickHookIfShellJoinAndEscaping(t *testing.T) {
 	got := tickHookIfShell(&config.Config{
-		Enrich:     config.Enrich{Enable: true},
-		AgentUsage: config.AgentUsage{Enable: true},
+		Enrich: config.Enrich{Enable: true},
 	}, tickPaths())
 
 	want := `if-shell "tmux list-commands set-hook | grep -q -- -B" ` +
@@ -71,10 +69,9 @@ func TestTickHookIfShellJoinAndEscaping(t *testing.T) {
 		`set-hook -g -u -B '@og-res-tick' \; set -gu '@og-res-tick' \; ` +
 		`set-hook -g -B '@og-pr-tick::#{e|/|:#{T:@og_tick},5}' 'run-shell -b \"/store/pr/bin/tmux-pr-enrich --tick\"' \; ` +
 		`set-hook -g -B '@og-backfill-tick::#{e|/|:#{T:@og_tick},5}' 'run-shell -b \"/store/is/bin/tmux-issue-stamp --backfill\"' \; ` +
-		`set-hook -g -B '@og-usage-tick::#{e|/|:#{T:@og_tick},5}' 'run-shell -b \"/store/au/bin/tmux-agent-usage --tick\"' \; ` +
 		`set-hook -g -B '@og-sweep-tick::#{e|/|:#{T:@og_tick},5}' 'run-shell -b \"OG_TICK_SWEEP=1 /store/ui/bin/tmux-update-icons\"' \; ` +
 		`set-hook -g -B '@og-res-tick::#{e|/|:#{T:@og_tick},5}' 'run-shell -b \"/store/sr/bin/tmux-session-resources --tick\"'" ` +
-		`"display-message 'tmux-og: tmux predates 3.8 -B session monitors -- PR/backfill/usage polling and the agent sweep only run while a real client has this session attached, and remote session resources are not stamped at all'"`
+		`"display-message 'tmux-og: tmux predates 3.8 -B session monitors -- PR/backfill polling and the agent sweep only run while a real client has this session attached, and remote session resources are not stamped at all'"`
 	if got != want {
 		t.Fatalf("tickHookIfShell =\n%s\nwant\n%s", got, want)
 	}
@@ -94,7 +91,7 @@ func TestTickHookIfShellClearsSurviveFeaturesOff(t *testing.T) {
 			}
 		}
 	}
-	for _, absent := range []string{"tmux-pr-enrich", "tmux-issue-stamp", "tmux-agent-usage"} {
+	for _, absent := range []string{"tmux-pr-enrich", "tmux-issue-stamp"} {
 		if strings.Contains(got, absent) {
 			t.Errorf("%s armed with its feature off", absent)
 		}
@@ -118,22 +115,6 @@ func TestEnrichIconsDoubledOnlyDoublesOverrides(t *testing.T) {
 	}
 	if raw := enrichIconsRaw(cfg); raw["linear"] != "L#" {
 		t.Errorf("raw dialect = %q, want %q", raw["linear"], "L#")
-	}
-}
-
-func TestAgentUsageArgsFallbacks(t *testing.T) {
-	cfg := &config.Config{
-		AgentUsage:   config.AgentUsage{Enable: true, MonthlyThreshold: 50},
-		ProcessIcons: map[string]string{"claude": "C"},
-	}
-	got := agentUsageArgs(cfg)
-	want := " --icon-usage-claude 'C' --icon-usage-codex '\U0001F916' --icon-usage-cursor '\U0001F9CA'" +
-		" --icon-usage-pi '\U0001F967' --agent-usage-monthly-threshold '50'"
-	if got != want {
-		t.Fatalf("agentUsageArgs = %q, want %q", got, want)
-	}
-	if off := agentUsageArgs(&config.Config{}); off != "" {
-		t.Fatalf("agentUsageArgs with the segment off = %q, want empty", off)
 	}
 }
 

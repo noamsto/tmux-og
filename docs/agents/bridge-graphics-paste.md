@@ -367,7 +367,7 @@ carries the measured evidence.
   the same value fixes the mirror's process icon. Because the tree agent rides
   the poller's ~5s cadence, the gate can lag: an agent that exits may still read
   as present for up to one poll (and the option persists if the poller stops,
-  the accepted `@og_agent_usage` posture).
+  accepted).
 - **Every pass-through on a possible agent pane says why.** **Silent**
   forwards: a non-agent `@bridge_proc` (shell quoted-insert), and an agent
   pane whose clipboard listing succeeded with no `image/*` type (on macOS, no

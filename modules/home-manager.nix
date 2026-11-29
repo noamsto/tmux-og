@@ -181,9 +181,6 @@
     splashRemote = cfg.splash.remote;
     aiNamingEnable = cfg.aiNaming.enable;
     dwindleEnable = cfg.dwindle.enable;
-    agentUsageEnable = cfg.agentUsage.enable;
-    agentUsageRefreshSeconds = cfg.agentUsage.refreshSeconds;
-    agentUsageMonthlyThreshold = cfg.agentUsage.monthlyThreshold;
     claudeStatusAssumeDeadAfter = cfg.claudeStatus.assumeDeadAfter;
     notifyEnable = cfg.notifications.enable;
     # Only stamp @remux_relaunch when tmux-remux is actually installed to read it.
@@ -278,6 +275,18 @@ in {
     (lib.mkRemovedOptionModule
       ["programs" "tmux-og" "persist" "saveInterval"]
       "The periodic remux-save timer unit was dropped in favour of tmux-remux's own tmux 3.8 monitor hook (#344), which fires on the session's own clock rather than a configurable cadence.")
+    (lib.mkRemovedOptionModule
+      ["programs" "tmux-og" "agentUsage" "enable"]
+      "The agent usage display was removed (#1310); usage now comes from the dispatcher via `refresh-budget` / `crew dash`.")
+    (lib.mkRemovedOptionModule
+      ["programs" "tmux-og" "agentUsage" "refreshSeconds"]
+      "The agent usage display was removed (#1310); usage now comes from the dispatcher via `refresh-budget` / `crew dash`.")
+    (lib.mkRemovedOptionModule
+      ["programs" "tmux-og" "agentUsage" "monthlyThreshold"]
+      "The agent usage display was removed (#1310); usage now comes from the dispatcher via `refresh-budget` / `crew dash`.")
+    (lib.mkRemovedOptionModule
+      ["programs" "tmux-og" "agentUsage" "openrouterManagementKeyFile"]
+      "The agent usage display was removed (#1310); usage now comes from the dispatcher via `refresh-budget` / `crew dash`.")
   ];
 
   options.programs.tmux-og = {
@@ -717,60 +726,6 @@ in {
           message line; anything else lands in the history buffer on
           `prefix + n` (which shadows tmux's built-in next-window — this config
           already binds M-L / M-H for that).
-        '';
-      };
-    };
-
-    agentUsage = {
-      enable = lib.mkOption {
-        type = lib.types.bool;
-        default = true;
-        description = ''
-          Coding-agent usage-limit stats (Claude/Codex/Cursor) on the top-right
-          of status line 0, shown while any coding agent is running. Data comes
-          from the providers' own usage endpoints using each CLI's stored
-          credentials — no extra API keys. Agents without meaningful caps (e.g.
-          Cursor on an enterprise tier) stay hidden.
-        '';
-      };
-
-      refreshSeconds = lib.mkOption {
-        type = lib.types.ints.between 10 300;
-        default = 120;
-        description = ''
-          Usage-endpoint polling cadence in seconds (clamped 10–300). Each pass
-          spends provider API budget, and the numbers move slowly, so short
-          cadences buy little.
-        '';
-      };
-
-      monthlyThreshold = lib.mkOption {
-        type = lib.types.ints.between 0 100;
-        default = 50;
-        description = ''
-          Utilization percent at which the monthly spend window joins the
-          always-on short-window stats. Below it the monthly segment stays
-          hidden — it's the "only when close to the cap" window.
-        '';
-      };
-
-      openrouterManagementKeyFile = lib.mkOption {
-        type = lib.types.nullOr lib.types.str;
-        default = null;
-        example = "/run/agenix/openrouter-management-key";
-        description = ''
-          Path to a file holding an OpenRouter *management* API key (not the
-          ordinary inference key pi's own auth.json holds — OpenRouter refuses
-          `/api/v1/credits` for an inference key). When set, symlinked via
-          `config.lib.file.mkOutOfStoreSymlink` to
-          `$XDG_CONFIG_HOME/tmux-og/openrouter-mgmt-key` (a runtime symlink to
-          the secret's own path — the key itself is never copied into the Nix
-          store), which `tmux-agent-usage-pi.sh` reads at runtime. Used only as
-          a fallback: an uncapped pi key with this configured shows the
-          account's remaining credit balance; a capped key always prefers its
-          own `limit_remaining` and never spends this call. Meant for an
-          agenix/sops secret path. Null disables the fallback — an uncapped key
-          with no management key just shows spend, no "left" clause.
         '';
       };
     };
@@ -1709,10 +1664,6 @@ in {
         # Stable config path so theme-toggle and prefix+r can source it.
         # The actual config is in /nix/store; this symlink always points to the latest.
         "tmux/tmux.conf".source = tmuxConfig.tmuxConf;
-
-        "tmux-og/openrouter-mgmt-key" = lib.mkIf (cfg.agentUsage.openrouterManagementKeyFile != null) {
-          source = config.lib.file.mkOutOfStoreSymlink cfg.agentUsage.openrouterManagementKeyFile;
-        };
       };
     }
     # Never restart on switch — Type=forking with no KillMode override means

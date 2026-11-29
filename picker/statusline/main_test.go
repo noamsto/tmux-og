@@ -20,8 +20,8 @@ func TestUnderModal(t *testing.T) {
 }
 
 func TestVolatileFieldsModalSwap(t *testing.T) {
-	if len(volatileFields) != 27 {
-		t.Fatalf("len = %d, want 27", len(volatileFields))
+	if len(volatileFields) != 26 {
+		t.Fatalf("len = %d, want 26", len(volatileFields))
 	}
 	for _, tc := range []struct {
 		idx  int
@@ -30,8 +30,7 @@ func TestVolatileFieldsModalSwap(t *testing.T) {
 		{6, underModal("#{pane_current_path}")},
 		{9, underModal("#{pane_current_command}")},
 		{20, underModal("#{@bridge_proc}")},
-		{22, "#{@bridge_usage}"},
-		{23, "#{@og_dispatchers}"},
+		{22, "#{@og_dispatchers}"},
 	} {
 		if volatileFields[tc.idx] != tc.want {
 			t.Fatalf("volatileFields[%d] = %q, want %q", tc.idx, volatileFields[tc.idx], tc.want)
@@ -339,7 +338,7 @@ func TestRenderLineFull(t *testing.T) {
 		paneIcon: "I", paneCmd: ".nvim-wrapped",
 	}
 
-	got := renderLine(a, dir, true, "dark", false, now, "", nil)
+	got := renderLine(a, dir, true, "dark", false, now, nil)
 	want := "#[align=left,bg=#000]" +
 		"#[fg=#c6a] #[range=left]S work#[norange]  #[fg=#89b,bold]B feat/x" +
 		"  #[fg=#9a8,nobold]D ./" +
@@ -366,13 +365,13 @@ func TestRenderLineDispatchers(t *testing.T) {
 	}
 	seg := dispatcherSegment("standby idle", "dark")
 	for _, trusted := range []bool{true, false} {
-		got := renderLine(a, dir, trusted, "dark", false, 9000, "", nil)
+		got := renderLine(a, dir, trusted, "dark", false, 9000, nil)
 		if !strings.Contains(got, seg+" #[align=right]") {
 			t.Fatalf("trusted=%v: %q lacks %q before align", trusted, got, seg)
 		}
 	}
 	a.dispatchers = ""
-	if got := renderLine(a, dir, false, "dark", false, 9000, "", nil); strings.Contains(got, "\U000F06A9") {
+	if got := renderLine(a, dir, false, "dark", false, 9000, nil); strings.Contains(got, "\U000F06A9") {
 		t.Fatalf("empty dispatchers rendered a segment: %q", got)
 	}
 }
@@ -394,7 +393,7 @@ func TestRenderLineUntrustedDirSuppressesAgentGlyph(t *testing.T) {
 		paneIcon: "I", paneCmd: ".nvim-wrapped",
 	}
 
-	got := renderLine(a, dir, false, "dark", false, now, "", nil)
+	got := renderLine(a, dir, false, "dark", false, now, nil)
 	want := "#[align=left,bg=#000]" +
 		"#[fg=#c6a] #[range=left]S work#[norange]  #[fg=#89b,bold]B feat/x" +
 		"  #[fg=#9a8,nobold]D ./" +
@@ -424,7 +423,7 @@ func TestRenderLineBridgeWinSuppressesDir(t *testing.T) {
 		paneIcon: "I", paneCmd: ".nvim-wrapped",
 	}
 
-	got := renderLine(a, dir, true, "dark", false, now, "", nil)
+	got := renderLine(a, dir, true, "dark", false, now, nil)
 	want := "#[align=left,bg=#000]" +
 		"#[fg=#c6a] #[range=left]S work#[norange]  " +
 		"  #[fg=#777]" +
@@ -449,7 +448,7 @@ func TestRenderLineBridgeHost(t *testing.T) {
 		paneIcon: "I", paneCmd: "zsh",
 	}
 
-	got := renderLine(a, dir, true, "dark", false, 9000, "", nil)
+	got := renderLine(a, dir, true, "dark", false, 9000, nil)
 	want := "#[align=left,bg=#000]" +
 		"#[fg=#c6a] #[range=left]S g6-main#[norange]  " +
 		"#[fg=" + g6Hex + "]R g6  " +
@@ -477,7 +476,7 @@ func TestRenderLineBridgeStateDisconnected(t *testing.T) {
 		paneIcon: "I", paneCmd: "zsh",
 	}
 
-	got := renderLine(a, dir, true, "dark", false, 9000, "", nil)
+	got := renderLine(a, dir, true, "dark", false, 9000, nil)
 	want := "#[align=left,bg=#000]" +
 		"#[fg=#c6a] #[range=left]S g6-main#[norange]  " +
 		"#[fg=" + g6Hex + "]R g6  " +
@@ -506,7 +505,7 @@ func TestRenderLineBridgeStateParked(t *testing.T) {
 		paneIcon: "I", paneCmd: "zsh",
 	}
 
-	got := renderLine(a, dir, true, "dark", false, 9000, "", nil)
+	got := renderLine(a, dir, true, "dark", false, 9000, nil)
 	want := "#[align=left,bg=#000]" +
 		"#[fg=#c6a] #[range=left]S g6-main#[norange]  " +
 		"#[fg=" + g6Hex + "]R g6  " +
@@ -580,9 +579,9 @@ func TestPaneCmdDisplayAliases(t *testing.T) {
 	}
 }
 
-// TestRenderLineUsageAdjacentToPaneSlot guards #575: usage's output is
-// immediately followed by the right-padded (#{p10:...}, no minus) slot.
-func TestRenderLineUsageAdjacentToPaneSlot(t *testing.T) {
+// TestRenderLinePaneSlotFollowsAlignRight guards #575: the right-padded
+// (#{p10:...}, no minus) slot follows #[align=right] with no gap.
+func TestRenderLinePaneSlotFollowsAlignRight(t *testing.T) {
 	dir := t.TempDir()
 	mustMkdirAll(t, dir+"/panes", 0o755)
 
@@ -593,18 +592,16 @@ func TestRenderLineUsageAdjacentToPaneSlot(t *testing.T) {
 		thmSubtext0: "#9a8", thmOverlay1: "#777",
 		paneIcon: "I", paneCmd: "bash",
 	}
-	usage := "#[fg=#0f0]42%·5h  "
 
-	got := renderLine(a, dir, true, "dark", false, 9000, usage, nil)
+	got := renderLine(a, dir, true, "dark", false, 9000, nil)
 	want := "#[align=left,bg=#000]" +
 		"#[fg=#c6a] #[range=left]S work#[norange]  #[fg=#89b,bold]B feat/x" +
 		"  #[fg=#9a8,nobold]D ./" +
 		"  #[fg=#777]" +
 		" #[align=right]" +
-		usage +
 		"#[fg=#9a8]#{p10:#{=/9/…:#{l:I bash}}} "
 	if got != want {
-		t.Fatalf("renderLine usage adjacency\n got %q\nwant %q", got, want)
+		t.Fatalf("renderLine slot adjacency\n got %q\nwant %q", got, want)
 	}
 }
 
@@ -843,7 +840,7 @@ func TestRenderLineHostMarkerAfterIndicators(t *testing.T) {
 	a := hostLineArgs()
 	a.hostMarker = marker
 	a.dispatchers = ""
-	got := renderLine(a, t.TempDir(), false, "dark", false, 0, "", nil)
+	got := renderLine(a, t.TempDir(), false, "dark", false, 0, nil)
 	if n := strings.Count(got, marker); n != 1 {
 		t.Fatalf("marker must render once, got %d in %q", n, got)
 	}
@@ -857,12 +854,12 @@ func TestRenderLineHostMarkerAfterIndicators(t *testing.T) {
 
 	two := "#[fg=#fab387]⇄ #[fg=#fab387]lab #[fg=#94e2d5]mbp"
 	a.hostMarker = two
-	if got := renderLine(a, t.TempDir(), false, "dark", false, 0, "", nil); !strings.Contains(got, "  "+two+" #[align=right]") {
+	if got := renderLine(a, t.TempDir(), false, "dark", false, 0, nil); !strings.Contains(got, "  "+two+" #[align=right]") {
 		t.Fatalf("two-host marker must pass through intact: %q", got)
 	}
 
 	a.hostMarker = ""
-	if got := renderLine(a, t.TempDir(), false, "dark", false, 0, "", nil); strings.Contains(got, "⇄") {
+	if got := renderLine(a, t.TempDir(), false, "dark", false, 0, nil); strings.Contains(got, "⇄") {
 		t.Fatalf("no marker must render none: %q", got)
 	}
 }
@@ -873,7 +870,7 @@ func TestRenderLineHostTopRight(t *testing.T) {
 		return r
 	}
 	render := func(a args) string {
-		return right(renderLine(a, t.TempDir(), false, "dark", false, 0, "", nil))
+		return right(renderLine(a, t.TempDir(), false, "dark", false, 0, nil))
 	}
 	slot := "#[fg=#9a8]#{p10:#{=/9/…:#{l:I zsh}}}  "
 
@@ -914,11 +911,10 @@ func TestRenderLineHostTopRight(t *testing.T) {
 	}
 }
 
-// The right block is usage, slot, host (host last), and the host box keeps one
+// The right block is slot, host (host last), and the host box keeps one
 // width for a local window and for a mirror whose name is longer than every
 // configured host.
 func TestRenderLineRightBlockOrderAndHostWidth(t *testing.T) {
-	usage := "#[fg=#0f0]42%·5h  "
 	local := hostLineArgs()
 	local.localHost = "tp-g6"
 	local.remoteBridgeHosts = "halo lab"
@@ -928,10 +924,10 @@ func TestRenderLineRightBlockOrderAndHostWidth(t *testing.T) {
 	unlisted.bridgeWin, unlisted.bridgeHost = "1", "a-mirror-not-in-the-list"
 
 	for name, a := range map[string]args{"local": local, "mirror": mirror, "unlisted mirror": unlisted} {
-		got := renderLine(a, t.TempDir(), false, "dark", false, 0, usage, nil)
-		iu, is, ih := strings.Index(got, usage), strings.Index(got, "#{p10:"), strings.LastIndex(got, "#{p-5:#{=5:")
-		if iu < 0 || is < 0 || ih < 0 || iu >= is || is >= ih {
-			t.Errorf("%s: want usage < slot < host box of width 5, got %q", name, got)
+		got := renderLine(a, t.TempDir(), false, "dark", false, 0, nil)
+		is, ih := strings.Index(got, "#{p10:"), strings.LastIndex(got, "#{p-5:#{=5:")
+		if is < 0 || ih < 0 || is >= ih {
+			t.Errorf("%s: want slot < host box of width 5, got %q", name, got)
 		}
 	}
 }

@@ -365,3 +365,17 @@ func TestGatedLiveIDsSkipsTmuxWhenUntrusted(t *testing.T) {
 		t.Fatalf("untrusted dir: ok=%v len=%d, want ok empty (screen/ must not be consulted)", ok, len(ids))
 	}
 }
+
+func mustMkdirAll(t *testing.T, path string, perm os.FileMode) {
+	t.Helper()
+	if err := os.MkdirAll(path, perm); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func mustWriteFile(t *testing.T, path string, data []byte, perm os.FileMode) {
+	t.Helper()
+	if err := os.WriteFile(path, data, perm); err != nil {
+		t.Fatal(err)
+	}
+}

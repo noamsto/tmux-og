@@ -1,6 +1,6 @@
 # Bridge: State Shipped from the Remote
 
-A mirror pane runs a renderer, so everything a local consumer reads about a bridged window — resources, agent status, labels, and (session-wide, not per-window) agent usage — is shipped across as `@bridge_*` stamps.
+A mirror pane runs a renderer, so everything a local consumer reads about a bridged window — resources, agent status, labels — is shipped across as `@bridge_*` stamps.
 
 ## Remote Session Resources
 
@@ -29,13 +29,9 @@ the ssh `ps` leg survives only as the version-skew fallback
   `match_commands`, the same list `@AGENT_COMMANDS` and agent-detect read.
 - **`tmux-session-resources` is armed by the `@og-res-tick` monitor hook**
   (every 5s, `--tick`) on every tmux-og host, and a pass runs **only while the
-  server has a control-mode client attached** (something is bridged to it) **or
-  the `@og-usage-tick` hook is armed** (#969: the local usage segment and poller
-  read the per-pane `@og_pane_agent` stamp), so an unbridged host with agent
-  usage off pays nothing for a column nobody reads. A usage-only pass (no
-  control client) writes just the per-pane `@og_pane_agent` stamp; while
-  bridged it also
-  stamps every session's own `@og_session_res`, targeting it by id (`-t '$N'`,
+  server has a control-mode client attached** (something is bridged to it), so
+  an unbridged host pays nothing for a column nobody reads. A pass writes
+  the per-pane `@og_pane_agent` stamp and stamps every session's own `@og_session_res`, targeting it by id (`-t '$N'`,
   never the name: `set-option -t` takes a target-pane, and a name like `0` also
   resolves as a pane index in the current window) with
   `"<cpu> <mem> <cores> <tick> <agents>"`, where `agents` is the tree's agent
@@ -130,171 +126,6 @@ the ssh `ps` leg survives only as the version-skew fallback
 - Known limit, accepted: the poller can only ever be armed once the remote is
   rebuilt, so an older remote stamps nothing and degrades silently to the
   fallback.
-
-## Remote Agent Usage
-
-The top-right usage segment normally reads *this* host's
-`$XDG_RUNTIME_DIR/og-agent-usage-<uid>/<agent>.json` (else `$TMPDIR`/`/tmp`)
-caches, gated by a local `list-panes -a`
-(`enrichment.md`'s "Agent Usage Limits"). In a mirror session every pane runs
-a renderer, so that gate and those caches describe the wrong host entirely.
-The remote publishes its own caches and the daemon ships them across (#743).
-
-- **`tmux-agent-usage --tick-run` publishes the surviving cache files as one
-  compact JSON object onto the global `@og_agent_usage` option**
-  (`scripts/tmux-agent-usage.sh`'s `publish_usage`), keyed by cache name —
-  `jq -cn 'reduce inputs as $c ({}; . + {(input_filename|…): $c})'` over
-  whichever of `claude.json`/`codex.json`/`cursor.json`/`pi.json` exist. No
-  schema change: the value *is* the caches, verbatim. No files survive → `tmux
-  set -gu @og_agent_usage`, reached only on a pass that ran at all (some agent
-  open, none with a cache); when every remote agent closes, `--tick`/
-  `--tick-run` exit at the `OPEN` gate before publishing at all, so the last
-  value sits on the remote server — same as the local cache files, which also
-  survive an all-closed period untouched. The daemon's live open gate (below)
-  is what hides a closed agent from the mirror in the meantime, not the
-  publish side. The poller's own `OPEN` gate (`scan_open_agents`)
-  resolves each pane the same way as the subscription below — foreground
-  command, else `@og_pane_agent` (#963) — so a wrapper agent is polled and its
-  cache published. A `jq` failure (a torn/garbage cache) leaves the option as it
-  was, the same "failed refresh keeps the previous value" posture every
-  provider already has. Driven by the existing `@og-usage-tick` monitor hook,
-  so it runs on a bridge-only remote too (#603). Global, not per-session:
-  usage is host-wide, one account per host.
-- **The `og_usage` subscription carries both the live open gate and the
-  published JSON in one format**, session-scoped (empty `what`) beside
-  `og_labels`/`og_agents`/`og_res`:
-  `#{S:#{W:#{P:#{?#{m/r:(^|/)[.]?(claude|codex|cursor-agent|pi)(-wrapped)?$,#{pane_current_command}},#{pane_current_command} ,#{?#{m/r:(^|/)[.]?(claude|codex|cursor-agent|pi)(-wrapped)?$,#{s/[|]/ /:@og_pane_agent}},#{s/[|]/ /:@og_pane_agent} ,}}}}}|#{@og_agent_usage}`.
-  The `S:`/`W:`/`P:` loop walks every pane on the remote server and resolves
-  each to its agent — the foreground `pane_current_command` when it is itself an
-  agent, else the per-pane process-tree agent the resource poller stamps on
-  `@og_pane_agent` (#956) — then `|`, then `@og_agent_usage`. So a wrapper that
-  keeps `bash` foreground still opens the agent it runs (#963), exactly as
-  `@bridge_proc` resolves it, and the tree value is pipe-stripped before it can
-  reach the `|` split. tmux re-evaluates a subscription every second and
-  reports only on change, so **the per-agent gate is live**: closing the last
-  remote claude pane removes claude's block from the mirror within ~1s, rather
-  than lagging the poller's own `refreshSeconds` (120s default) the way a gate
-  sourced from the cache files alone would. The tree half is only as fresh as
-  the resource poller's ~5s cadence (up to one poll late, and it persists if
-  the poller stops — the same accepted posture as `@bridge_proc`). Verified on
-  tmux 3.7c with a scratch server and a control client
-  (`%subscription-changed u $1 - - - : claude .pi-wrapped |{"x":1}`, then the
-  loop half updating on `kill-window`, the JSON half on `set -g`).
-- **`agentusage.go`'s `sanitizeUsage` re-types rather than filters the JSON.**
-  It splits at the **first** `|` into the open half and the JSON half (no `|`
-  at all → drop everything); the JSON half is then capped at `usageRawMaxLen`
-  (4 KiB) — over the cap is treated as malformed. The open half is left
-  uncapped: it grows with the remote host's agent-pane count, and capping the
-  whole value before the split would unset the segment on a busy host. The
-  open half is normalised into a set exactly as the renderer's `openAgents()`
-  would (`usageOpenSet`: basename, `^\.(.*)-wrapped$` unwrap, then
-  `claude|codex|cursor-agent→cursor|pi`). The JSON half decodes into
-  `map[string]json.RawMessage`, and only a *known* agent key
-  (`claude codex cursor pi`) that is *also* in the open set gets decoded
-  further, into the typed `usageCache`/`usageWindow`/`usageSpend` structs
-  (`json` tags matching `picker/statusline/usage.go`'s `usageCache`) — a plain
-  `json.Unmarshal`, **never `DisallowUnknownFields`**, so a provider adding a
-  field later does not drop the whole agent; the typed struct already keeps
-  the unknown field out of the output regardless. **One bad field drops the
-  whole agent** (`validUsageCache`, the identity-field policy — no partial
-  reading, since a partial reading would render as a different account): any
-  window/monthly `label` failing `^[A-Za-z0-9._-]{1,12}$` (excludes `#`, `|`,
-  spaces, braces, so a `#(…)`/`#{…}`/`#[…]` payload cannot survive), more than
-  `usageMaxWindows` (8) windows, `pct` outside `[0, 1000]`, `usd`/`limit_usd`
-  outside `[0, 1e7]`, or a negative `reset_at`. `spend.label` **is** declared
-  on the daemon's `usageSpend` and carried — it renders as a trailing suffix
-  in the segment now, so it's validated the same alphabet as a window label,
-  but only when non-empty (an absent label stays valid, for an older cache or
-  a provider that never sets one). `spend.period` is still not declared on
-  the daemon's struct — nothing renders it, so the typed decode drops it like
-  any other unknown field. `spend.remaining_usd`/`spend.remaining_label`
-  (`usageSpend.RemainingUSD`/`RemainingLabel`) carry a provider's per-key
-  remaining credit — pi's OpenRouter cap — nested inside `spend` alongside
-  `label`/`usd`/`limit_usd`; `RemainingUSD` is validated to `[-1e7, 1e7]`
-  (`validUsageRemaining`) and `RemainingLabel` against the same label
-  alphabet as `spend.label`, empty allowed. `balance.usd_remaining` is a
-  separate top-level field (sibling of `spend`, mirroring the statusline's
-  `usageCache.Balance`), used only when the provider has no per-key cap to
-  report a `remaining_usd` for — the two are mutually exclusive by
-  construction (pi's script writes one or the other, never both) — and is
-  validated with the same `[-1e7, 1e7]` range as `remaining_usd`, wider than
-  `spend.usd`/`limit_usd`'s `[0, 1e7]` since either figure can legitimately
-  go negative (an overspent OpenRouter account, or a remaining balance drawn
-  down past zero).
-- **A final guard rejects the marshaled output if it contains `|` or `#`** —
-  unreachable by construction (the validated alphabet already excludes both),
-  checked anyway because the cost of being wrong isn't cosmetic: `|` matters
-  because `tmux-statusline`'s `fetchVolatile` reads `@bridge_usage` out of a
-  `|`-delimited `display-message -p` row that **fails closed on a wrong field
-  count** (a stray `|` would shift every field after it), and `#` is the
-  start of every tmux format directive the value could otherwise inject once
-  it reaches a format string.
-- **Every nonzero `reset_at` is shifted by the shipper's measured clock skew**
-  (`localNow − remoteNow`, the same value `resShipper` already gets), so the
-  renderer's `↻<dur>` countdown runs on the local clock rather than the
-  remote's.
-- **Malformed or empty input fails closed to unset, unlike `@bridge_res`'s
-  keep-previous.** `usageShipper.flush`: `sanitizeUsage` returning `""` (over
-  cap, no `|`, bad JSON, no open+valid agent survives) issues `set-option -u`
-  on `@bridge_usage`; a nonempty result issues `set-option … @bridge_usage
-  <json>`. A figure the daemon cannot vouch for must not stand in for the
-  remote's — `@bridge_res` gets to keep stale numbers because a wrong CPU/Mem
-  reading is merely imprecise, but a wrong usage figure names the wrong
-  account. Unchanged-row suppression skips the write when the output equals
-  the last one written (`known && out == written`); the **first** report after
-  start or `reset()` always applies, replacing whatever a previous daemon on
-  this session left.
-- **Stored per mirror session, not per host, and for the same reason
-  `@bridge_res` is**: each dedicated daemon owns exactly one mirror session, so a
-  session option needs no cross-daemon refcounting — two mirrors of the same
-  host each carry the same host-wide value independently, and one daemon's
-  teardown cannot delete what another still serves the way a host-keyed file
-  would need guarding against. It also dies with the session. **Placed
-  (`--into`, #985) the session is shared**, so the same no-refcounting property
-  is kept at window scope instead: `@bridge_usage` is written to each of the
-  daemon's own windows (`mirrorOpts`, own = window-scoped `@bridge_sock` is ours),
-  re-applied to a window created later, and unset from those windows only. The
-  statusline reads it beside `@bridge_host` (`usageFor`), so a placed window
-  shows its remote's usage while a local window of the same session shows local
-  usage. `@bridge_state` and `@bridge_session_path` follow the same window-scoped
-  rule; `@bridge_res` is **not stamped** placed (a per-session CPU/Mem figure
-  has no meaning on a session that is local; accepted limit).
-- **Lifecycle mirrors `@bridge_res`'s, plus one extra startup case.**
-  `reattach` clears `@bridge_usage` in the same breath it clears `@bridge_res`,
-  right after it stamps `@bridge_state disconnected` — figures over a dead
-  link describe nothing live. `repair` calls `usage.reset()` (beside
-  `res.reset()`) before the re-subscribe, so the re-report re-stamps even an
-  identical value. `teardown` clears it too (near-vacuous, since the session
-  is usually killed with it — the path that matters is a kill that fails).
-  **Startup also clears it**, beside `clearBridgeState`, because the launcher
-  reuses mirror sessions (#474): a prior daemon killed while connected would
-  otherwise leave its last usage figures standing on a session this daemon
-  has just taken over, until its own first report arrives.
-- **The renderer selects by `@bridge_host`, never falls back to local
-  figures.** `usageFor` (`picker/statusline/usage.go`): a session with
-  `@bridge_host` set decodes `@bridge_usage` via `parseBridgeUsage` and gates
-  on every key present — the daemon already applied the remote's live open
-  gate, so the renderer re-derives nothing. Local caches and the local
-  `list-panes` gate (`openAgents`) are **not consulted** in that branch, even
-  when `@bridge_usage` is empty or absent (disconnected, nothing open
-  remotely, or a not-rebuilt remote — see Known limits) — a mirror then shows
-  no usage segment, never a local one. `main` runs the usage selection only
-  when `fetchVolatile` reports `ok`: a failed fetch with no last-good frame
-  leaves the bridge fields empty, and running the selector on that frame
-  would fall a mirror into the local branch for one cold-start tick. The
-  renderer does not re-sanitize `@bridge_usage` — the daemon is the sole
-  sanitizer, per the repo's usual convention — but a malformed value simply
-  decodes to `nil`.
-- **Known limits.** No staleness bound on the published value, unlike
-  `@bridge_res`'s tick + 30s cutoff: a remote poller that stops while agents
-  stay open (hook gone, or a resident server predating the rebuild, #407)
-  keeps serving its last figures on every subscribe — accepted at the 120s
-  refresh cadence these figures move at, the same staleness the local cache
-  files already have when the local poller stops. A remote not rebuilt from
-  this revision publishes nothing, so a mirror of it shows no usage segment at
-  all (no capability probe, same shape as remote session resources). An
-  orphaned mirror (daemon killed without teardown) keeps its last
-  `@bridge_usage` until the session itself dies.
 
 ## URL Opens (remote → controller)
 
@@ -404,7 +235,7 @@ side is `picker/remotebridge/daemon/openurl.go`.
      notice goes through the gate (below).
   2. **Subscribe** — only after a successful seed:
      `refresh-client -B 'og_open::<format>'`, session-scoped (empty `what`,
-     same posture as `og_res`/`og_usage`), the same `<format>` as the seed,
+     same posture as `og_res`), the same `<format>` as the seed,
      `ctlSafe`-wrapped like it (see "Newline policy (all remote formats)"):
      "does `@og_open_url` fit in 12288 bytes (3× `og-open`'s own cap), and if
      so, its value, else the literal sentinel `!oversized`". `n:` counts
@@ -660,8 +491,8 @@ bridged window as agent-free. The bridge ships the remote's state instead:
   local one — that runs the renderer, so a mirrored window would otherwise draw
   the fallback glyph. Panes with **no** agent stay in the reply for exactly this
   reason. Every consumer that names a mirror pane's command must prefer it:
-  `tmux-update-icons` (window icons and `@active_pane_icon`), `usage.go`'s
-  agent-pane liveness gate, and `statusline`'s top-right `<icon> <command>` unit
+  `tmux-update-icons` (window icons and `@active_pane_icon`), and
+  `statusline`'s top-right `<icon> <command>` unit
   — which read `pane_current_command` raw and so printed the renderer next to an
   icon already resolved from `@bridge_proc` (#590). The root `S-Enter` binding
   (`config/tmux.conf.tmpl`) reads it too on a mirror, choosing the newline key
@@ -681,8 +512,7 @@ bridged window as agent-free. The bridge ships the remote's state instead:
     consumer change. The value crosses the same remote-settable boundary as the
     rest and is pipe-stripped remotely and regex/manifest-validated here. Known
     limit: the tree agent arrives on the poller's ~5s cadence (up to one poll
-    late), and the option persists if the poller stops, the same accepted
-    posture as `@og_agent_usage`.
+    late), and the option persists if the poller stops (accepted).
 - An **unchanged row is not rewritten**, so the local mark-seen hook's clearing
   of `unseen` survives until the remote's agent genuinely writes again — and the
   `@bridge_proc` stamp isn't re-asserted, which would be a fork per pane per
@@ -781,12 +611,10 @@ control bytes turned to spaces on another); either way no raw newline reaches
 the stream. An empty expansion reads however each consumer reads an empty
 row: a label row is skipped and its previous stamp persists
 (`labelShipper.apply`); an empty `og_res` value unsets `@bridge_res`
-(`resShipper.flush`); an empty `og_usage` value clears `@bridge_usage`
-(`usageShipper.flush`) — the usage segment is one `#{S:#{W:#{P:…}}}` row, so
-one such pane blanks it whole; and a skipped agent row makes
+(`resShipper.flush`); and a skipped agent row makes
 `agentShipper.apply` reap that pane's agent status.
-Wrapped: all five subscriptions (`og_labels`, `og_agents`, `og_res`,
-`og_usage`, `og_open`) at their one choke point `sendSubscription`, the label
+Wrapped: all four subscriptions (`og_labels`, `og_agents`, `og_res`,
+`og_open`) at their one choke point `sendSubscription`, the label
 and agent polls (`list-windows`/`list-panes -s -F`), `og_open`'s seed, and
 `readSessionPath` (`session_path` measured to carry a raw `\n` from a `-c`
 dir holding one). Deliberately not wrapped: `windowListFormat` (tmux rejects

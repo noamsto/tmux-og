@@ -33,7 +33,6 @@ const (
 	labelSubName  = "og_labels"
 	agentSubName  = "og_agents"
 	resSubName    = "og_res"
-	usageSubName  = "og_usage"
 	openSubName   = "og_open"
 	selectSubName = "og_select"
 )
@@ -53,13 +52,12 @@ func subscribeCmd(name, what, format string) string {
 // A round-trip rather than a bare send, because the answer decides whether the
 // 1s poll can stand down: an %error means the remote's tmux predates
 // subscriptions, and that shipper keeps polling for the life of the connection.
-// The res and usage results are recorded and drive nothing: those shippers
-// have no poll mode to fall back to, by design.
-func subscribeFormats(rt roundTrip) (labels, agents, res, usage bool) {
+// The res result is recorded and drives nothing: that shipper has no poll mode
+// to fall back to, by design.
+func subscribeFormats(rt roundTrip) (labels, agents, res bool) {
 	return sendSubscription(rt, labelSubName, "@*", windowLabelFormat),
 		sendSubscription(rt, agentSubName, "%*", agentStatusFormat),
-		sendSubscription(rt, resSubName, "", sessionResFormat),
-		sendSubscription(rt, usageSubName, "", agentUsageFormat)
+		sendSubscription(rt, resSubName, "", sessionResFormat)
 }
 
 func sendSubscription(rt roundTrip, name, what, format string) bool {

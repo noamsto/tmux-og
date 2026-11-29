@@ -28,7 +28,7 @@ viewer="${AEYE_BIN:-@carousel_aeye@}"
 
 # Space-separated pane-command basenames from the agentdetect manifests, same
 # source (and same nix-wrapper normalization) as tmux-update-icons.sh's
-# presence sweep and tmux-agent-usage.sh's gate — not a hand-maintained list.
+# presence sweep — not a hand-maintained list.
 AGENT_COMMANDS="${AGENT_COMMANDS:-@AGENT_COMMANDS@}"
 
 # is_agent_cmd CMD -> 0 if CMD, after stripping nix makeWrapper's

@@ -247,23 +247,23 @@ recapture_until() {
 }
 
 @test "folded: the right segment shows when wide and goes first when narrow" {
-	tmux set -g @og_usage_short "claude 80%"
-	# The right segment ends with #{host_short}, whose width varies per machine.
+	# The right segment is #{host_short}, whose width varies per machine.
 	local host
 	host=$(tmux display-message -p -t S '#{host_short}')
 	fold_render $((100 + ${#host})) 3
-	[[ $LINE == *"claude 80%"* ]]
-	[[ $LINE == *"claude 80% $host"* ]]
+	[[ $LINE == *"3: lab3"* ]]
+	[[ $LINE == *" $host" ]]
 	fold_render 38 3
-	[[ $LINE != *"claude 80%"* ]]
+	[[ $LINE != *" $host" ]]
 	[[ $LINE == *"3: lab3"* ]]
 	[[ $LINE == *‹* ]]
 }
 
 @test "folded: a width that fits the list and session name but not the right segment drops only the segment" {
-	tmux set -g @og_usage_short "claude 80%"
+	local host
+	host=$(tmux display-message -p -t S '#{host_short}')
 	fold_render 50 3
 	[[ $LINE == *"3: lab3"* ]]
 	[[ $LINE != *‹* && $LINE != *›* ]]
-	[[ $LINE != *"claude 80%"* ]]
+	[[ $LINE != *" $host" ]]
 }

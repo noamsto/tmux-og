@@ -68,8 +68,6 @@
   "daemon ships the remote's window labels onto the mirror windows": 622,
   "a remote label change reaches the mirror on a subscription, not a poll": 1550,
   "a remote agent stamp reaches the local state tree on a subscription": 1557,
-  "daemon ships the remote host's agent usage, gated and sanitized, into the mirror's statusline": 2639,
-  "a reconnect re-stamps the remote agent usage the reattach dropped": 2730,
   "og-open routes to the controller typed in last (#1034)": 10262,
   "og-open still forwards after the registrant leaves (#1034)": 2691,
   "og-open in a remote pane opens on the controller once, in bulk, and never again after a reattach": 6731,

@@ -97,7 +97,6 @@ cachix use lazytmux
 | **Window grid** | Windows live in a multi-column, multi-row grid on status lines 1–4, with per-window issue/agent/PR labels that reflow as the terminal narrows |
 | **Nerd font window icons** | Per-process icons (fish, nvim, nix, Claude Code, Pi, OpenCode, etc.) |
 | **AI agent status** | Real-time spinner/icon in status bar for Claude Code, Codex, Cursor, Pi, and OpenCode |
-| **Agent usage limits** | Claude, Codex and Cursor rate-limit utilization in the status line while an agent is running |
 | **Remote tmux bridge** | Open a session on another host as native local windows over SSH, with agent status, labels, zoom, floats, image paste and auto-reconnect carried across |
 | **Bubbletea pickers** | Go session/window pickers with AI status per entry, zoxide suggestions, remote-bridge hosts, issue/PR badges, and a live window wall (`prefix + W`) |
 | **Which-key popup** | `prefix + ?` lists every binding, grouped by key table and filterable as you type |

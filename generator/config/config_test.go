@@ -205,11 +205,6 @@ conflict = "#"
 [notifications]
 enable = false
 
-[agent_usage]
-enable = true
-refresh_seconds = 120
-monthly_threshold = 50
-
 [claude_status]
 assume_dead_after = 30
 
@@ -248,6 +243,26 @@ claude = "x"
 	}
 	if !c.AINaming.Enable || !c.Resume.Claude || c.Resume.Carousel {
 		t.Errorf("ai_naming/resume = %v %v %v", c.AINaming.Enable, c.Resume.Claude, c.Resume.Carousel)
+	}
+}
+
+func TestLoadWarnsOnDeprecatedAgentUsage(t *testing.T) {
+	c, err := Load(write(t, minimal+"\n[agent_usage]\nenable = true\nrefresh_seconds = 120\n\n[agent_usage.extra]\nx = 1\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.Warnings) != 1 || !strings.Contains(c.Warnings[0], "[agent_usage] is deprecated") {
+		t.Fatalf("Warnings = %q, want one agent_usage deprecation line", c.Warnings)
+	}
+	if _, err := Load(write(t, minimal+"\n[agent_usage]\nenable = true\n\n[agent_usage_other]\nx = 1\n")); err == nil {
+		t.Fatal("a key that merely starts with agent_usage must still be rejected")
+	}
+	clean, err := Load(write(t, minimal))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(clean.Warnings) != 0 {
+		t.Fatalf("Warnings = %q, want none", clean.Warnings)
 	}
 }
 

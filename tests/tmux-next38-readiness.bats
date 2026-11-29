@@ -17,7 +17,6 @@ setup() {
 	# defaults are the developer's real /tmp trees (#603).
 	export CLAUDE_STATUS_DIR="$BATS_TEST_TMPDIR/claude-status"
 	export OG_ENRICH_CACHE_DIR="$BATS_TEST_TMPDIR/og-pr"
-	export OG_AGENT_USAGE_DIR="$BATS_TEST_TMPDIR/og-agent-usage"
 	export OG_ENRICH_LOCK_DIR="$BATS_TEST_TMPDIR/og-enrich-lock"
 
 	t new-session -d -s s -c "$PWD"
@@ -518,7 +517,7 @@ wait_for_client() {
 	run t show-hooks -g -B
 	[ "$status" -eq 0 ]
 	local stored_monitors="$output" monitor_name
-	for monitor_name in @og-pr-tick @og-backfill-tick @og-usage-tick @og-sweep-tick @og-res-tick; do
+	for monitor_name in @og-pr-tick @og-backfill-tick @og-sweep-tick @og-res-tick; do
 		grep -qF "'${monitor_name}::" "$conf" || continue
 		if [[ $stored_monitors != *"$monitor_name"* ]]; then
 			printf 'monitor hook %s registered in config but not stored by tmux (show-hooks -g -B)\n' "$monitor_name" >&2
