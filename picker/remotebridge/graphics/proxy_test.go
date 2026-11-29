@@ -4,6 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"errors"
+	"fmt"
+	"os"
 	"path"
 	"slices"
 	"strings"
@@ -520,5 +523,106 @@ func TestLargeSixelSurvivesKeynegThenProxyFilterByteIdentically(t *testing.T) {
 	p := NewRelay(&fakeLocalizer{}, nil, relaySrc("sixel"), DefaultRasterHold)
 	if got := string(p.Filter(stripped)); got != sixel {
 		t.Fatalf("byte mismatch after keyneg+Filter: got %d bytes, want %d bytes", len(got), len(sixel))
+	}
+}
+
+// stubLocalizer answers each Localize with fn and counts the calls.
+type stubLocalizer struct {
+	fn    func() (string, error)
+	calls int
+}
+
+func (s *stubLocalizer) Localize(context.Context, string) (string, error) {
+	s.calls++
+	return s.fn()
+}
+
+func touch(t *testing.T, p string) string {
+	t.Helper()
+	if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func b64(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }
+
+func TestProxyReplayRelocalisesAVanishedFile(t *testing.T) {
+	dir := t.TempDir()
+	a1, a2 := touch(t, path.Join(dir, "a1")), path.Join(dir, "a2")
+	loc := &stubLocalizer{fn: func() (string, error) { return a1, nil }}
+	p := New(loc, nil)
+	p.Filter([]byte(bareSeq))
+	if err := os.Remove(a1); err != nil {
+		t.Fatal(err)
+	}
+	loc.fn = func() (string, error) { return touch(t, a2), nil }
+	loc.calls = 0
+
+	if got := string(p.Replay()); !strings.Contains(got, b64(a2)) {
+		t.Fatalf("Replay() = %q, want it to name %s", got, a2)
+	}
+	if got := string(p.Replay()); !strings.Contains(got, b64(a2)) || loc.calls != 1 {
+		t.Fatalf("second Replay() = %q after %d calls, want %s from the cache with no refetch", got, loc.calls, a2)
+	}
+}
+
+func TestProxyReplayNoFetchWhenFilesPresent(t *testing.T) {
+	loc := &stubLocalizer{fn: func() (string, error) { return touch(t, path.Join(t.TempDir(), "a")), nil }}
+	p := New(loc, nil)
+	out := p.Filter([]byte(bareSeq))
+	loc.calls = 0
+	if got := p.Replay(); !bytes.Equal(got, out) || loc.calls != 0 {
+		t.Fatalf("Replay() = %q after %d calls, want %q with no fetch", got, loc.calls, out)
+	}
+}
+
+func TestProxyReplayEvictsADefinitivelyGoneStore(t *testing.T) {
+	loc := &stubLocalizer{fn: func() (string, error) { return "/local/gone", nil }}
+	p := New(loc, nil)
+	p.Filter([]byte(bareSeq))
+	loc.fn = func() (string, error) { return "", fmt.Errorf("fetch: %w", errUnfetchable) }
+	loc.calls = 0
+
+	if got := p.Replay(); len(got) != 0 {
+		t.Fatalf("Replay() = %q, want empty", got)
+	}
+	if p.Retained() {
+		t.Fatal("Retained() true after a definitive failure")
+	}
+	p.Replay()
+	if loc.calls != 1 {
+		t.Fatalf("localizer called %d times, want 1 (evicted store is not retried)", loc.calls)
+	}
+}
+
+func TestProxyReplayDefersATransientMiss(t *testing.T) {
+	loc := &stubLocalizer{fn: func() (string, error) { return "/local/gone", nil }}
+	p := New(loc, nil)
+	p.Filter([]byte(bareSeq))
+	loc.fn = func() (string, error) { return "", context.DeadlineExceeded }
+
+	if got := p.Replay(); len(got) != 0 {
+		t.Fatalf("Replay() = %q, want empty", got)
+	}
+	if !p.Retained() {
+		t.Fatal("Retained() false after a transient failure")
+	}
+	back := path.Join(t.TempDir(), "back")
+	loc.fn = func() (string, error) { return touch(t, back), nil }
+	if got := string(p.Replay()); !strings.Contains(got, b64(back)) {
+		t.Fatalf("Replay() = %q, want the store naming %s", got, back)
+	}
+}
+
+func TestProxyReplayLeavesDirectDataStoresAlone(t *testing.T) {
+	loc := &stubLocalizer{fn: func() (string, error) { return "", errors.New("unexpected") }}
+	p := New(loc, nil)
+	out := p.Filter([]byte("\x1b_Ga=T,i=5,f=100,t=d;" + b64("pixels") + "\x1b\\"))
+	if len(out) == 0 {
+		t.Fatal("Filter dropped the t=d store")
+	}
+	if got := p.Replay(); !bytes.Equal(got, out) || loc.calls != 0 {
+		t.Fatalf("Replay() = %q after %d calls, want %q with no fetch", got, loc.calls, out)
 	}
 }

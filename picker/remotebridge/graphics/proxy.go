@@ -3,7 +3,10 @@ package graphics
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
+	"os"
+	"slices"
 	"time"
 )
 
@@ -49,9 +52,9 @@ type Proxy struct {
 	logf      func(format string, args ...any)
 	timeout   time.Duration
 	retainCap int
-	// retain holds the last localised wrapped store per image id for replay
-	// after a mirror re-seed restores placeholders without the store APC.
-	retain map[string][]byte
+	// retain holds the last localised store per image id for replay after a
+	// mirror re-seed restores placeholders without the store APC.
+	retain map[string]*retained
 	order  []string // oldest-to-newest ids; drives Replay order and LRU eviction
 
 	src  *RelaySource // nil for a Proxy built via New; live capability for NewRelay (R4)
@@ -73,6 +76,16 @@ type Proxy struct {
 	loggedRelayOff bool
 }
 
+// retained is one replayable store. A file-backed entry keeps the sequence it
+// was localised from, so Replay can re-localise it when the cache file it
+// names has since vanished.
+type retained struct {
+	remote  string // remote path the store was localised from; "" when not file-backed (t=d)
+	local   string // local path wrapped names; "" when not file-backed
+	seq     Seq    // the localised sequence, Keys and Payload owned by this entry
+	wrapped []byte
+}
+
 func New(loc Localizer, logf func(format string, args ...any)) *Proxy {
 	if logf == nil {
 		logf = func(string, ...any) {}
@@ -83,7 +96,7 @@ func New(loc Localizer, logf func(format string, args ...any)) *Proxy {
 		logf:      logf,
 		timeout:   fetchTimeout,
 		retainCap: retainMaxIDs,
-		retain:    make(map[string][]byte),
+		retain:    make(map[string]*retained),
 	}
 }
 
@@ -152,7 +165,7 @@ func (p *Proxy) Filter(data []byte) []byte {
 		// it — but the batch as a whole is what the timeout bounds, and the
 		// fetches run concurrently when the localizer supports it.
 		ctx, cancel := context.WithTimeout(context.Background(), p.timeout)
-		outcomes = p.fetchBatch(ctx, chunks)
+		outcomes = p.localizePaths(ctx, chunkPaths(chunks))
 		cancel()
 	}
 	var out []byte
@@ -184,6 +197,7 @@ func (p *Proxy) Filter(data []byte) []byte {
 			out = append(out, c.Raw...)
 			continue
 		}
+		var usedRemote, usedLocal string
 		q, drop, err := rewrite(c.Seq, func(remote string) (string, error) {
 			oc, ok := outcomes[remote]
 			if !ok {
@@ -192,6 +206,7 @@ func (p *Proxy) Filter(data []byte) []byte {
 				// this for those.
 				return "", fmt.Errorf("graphics: no batch outcome for %s", remote)
 			}
+			usedRemote, usedLocal = remote, oc.local
 			return oc.local, oc.err
 		})
 		if drop || q == nil {
@@ -210,14 +225,14 @@ func (p *Proxy) Filter(data []byte) []byte {
 				case "A", "a":
 					// Bulk delete: clear every retained id so a later re-seed
 					// cannot resurrect images the sender already killed.
-					p.retain = make(map[string][]byte)
+					p.retain = make(map[string]*retained)
 					p.order = nil
 				}
 			}
 		}
 		wrapped := q.EncodeWrapped()
 		if isStore(q) {
-			p.retainStore(q.Get("i"), wrapped)
+			p.retainStore(q.Get("i"), usedRemote, usedLocal, q, wrapped)
 		}
 		out = append(out, wrapped...)
 	}
@@ -230,13 +245,11 @@ type fetchOutcome struct {
 	err   error
 }
 
-// fetchBatch localises every distinct t=f/t=t payload path in the batch in one
-// go — concurrently when the localizer implements BatchLocalizer (the
-// production SSHFetcher does), sequentially under the same shared deadline
-// otherwise. Sequences whose payload is not base64 are skipped here; rewrite's
-// own policy drops them below, which is also what keeps the outcome map
-// complete for every path the rewrite loop can ask about.
-func (p *Proxy) fetchBatch(ctx context.Context, chunks []Chunk) map[string]fetchOutcome {
+// chunkPaths returns every distinct t=f/t=t payload path in the batch.
+// Sequences whose payload is not base64 are skipped here; rewrite's own policy
+// drops them, which is also what keeps the outcome map complete for every path
+// the rewrite loop can ask about.
+func chunkPaths(chunks []Chunk) []string {
 	var paths []string
 	seen := map[string]struct{}{}
 	for _, c := range chunks {
@@ -256,6 +269,13 @@ func (p *Proxy) fetchBatch(ctx context.Context, chunks []Chunk) map[string]fetch
 			paths = append(paths, string(remote))
 		}
 	}
+	return paths
+}
+
+// localizePaths localises every path in one go — concurrently when the
+// localizer implements BatchLocalizer (the production SSHFetcher does),
+// sequentially under the same shared deadline otherwise.
+func (p *Proxy) localizePaths(ctx context.Context, paths []string) map[string]fetchOutcome {
 	if len(paths) == 0 {
 		return nil
 	}
@@ -279,18 +299,78 @@ func (p *Proxy) fetchBatch(ctx context.Context, chunks []Chunk) map[string]fetch
 }
 
 // Replay returns the retained localised stores in oldest-to-newest id order,
-// ready to write immediately before a FrameSeed without another fetch or
-// round-trip. It must precede the seed: a placeholder (U=1 virtual) store
-// only resolves its image once the cell carrying it is painted, so the store
-// needs to already be in the terminal's cache when the seed repaints.
+// ready to write immediately before a FrameSeed. It must precede the seed: a
+// placeholder (U=1 virtual) store only resolves its image once the cell
+// carrying it is painted, so the store needs to already be in the terminal's
+// cache when the seed repaints. A store whose local cache file vanished while
+// the pane was hidden is re-localised first, so Replay may block for at most
+// p.timeout, like Filter, and only in that case. A store the remote can no
+// longer serve is evicted; a transient failure keeps it for the next replay
+// and omits it from this one.
 func (p *Proxy) Replay() []byte {
+	skip := p.relocaliseVanished()
 	var out []byte
 	for _, id := range p.order {
-		if b, ok := p.retain[id]; ok {
-			out = append(out, b...)
+		if e, ok := p.retain[id]; ok && !skip[id] {
+			out = append(out, e.wrapped...)
 		}
 	}
 	return out
+}
+
+// relocaliseVanished refetches every retained file-backed store whose local
+// file is gone and returns the ids to leave out of this replay.
+func (p *Proxy) relocaliseVanished() map[string]bool {
+	if p.loc == nil {
+		return nil
+	}
+	var missing []string
+	for _, id := range p.order {
+		e := p.retain[id]
+		if e.local == "" {
+			continue
+		}
+		if _, err := os.Stat(e.local); err != nil && !slices.Contains(missing, e.remote) {
+			missing = append(missing, e.remote)
+		}
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), p.timeout)
+	outcomes := p.localizePaths(ctx, missing)
+	cancel()
+
+	skip := map[string]bool{}
+	for _, id := range slices.Clone(p.order) {
+		e := p.retain[id]
+		if e.local == "" {
+			continue
+		}
+		if _, err := os.Stat(e.local); err == nil {
+			continue
+		}
+		oc, ok := outcomes[e.remote]
+		if !ok {
+			// Vanished after the first pass: not fetched this time, so the next
+			// replay picks it up rather than a zero outcome blanking its path.
+			skip[id] = true
+			continue
+		}
+		switch {
+		case oc.err == nil:
+			cp := e.seq
+			cp.Payload = []byte(base64.StdEncoding.EncodeToString([]byte(oc.local)))
+			e.local, e.seq, e.wrapped = oc.local, cp, cp.EncodeWrapped()
+		case errors.Is(oc.err, errUnfetchable):
+			p.evict(id)
+			p.logf("graphics: replay dropped i=%s: %v", id, oc.err)
+		default:
+			skip[id] = true
+			p.logf("graphics: replay deferred i=%s: %v", id, oc.err)
+		}
+	}
+	return skip
 }
 
 // Retained reports whether any store is currently retained for replay.
@@ -299,7 +379,7 @@ func (p *Proxy) Retained() bool {
 	return len(p.order) > 0
 }
 
-func (p *Proxy) retainStore(id string, wrapped []byte) {
+func (p *Proxy) retainStore(id, remote, local string, q *Seq, wrapped []byte) {
 	if id == "" {
 		return
 	}
@@ -308,7 +388,10 @@ func (p *Proxy) retainStore(id string, wrapped []byte) {
 	} else if len(p.order) >= p.retainCap {
 		p.evict(p.order[0])
 	}
-	p.retain[id] = append([]byte(nil), wrapped...)
+	seq := *q
+	seq.Keys = slices.Clone(q.Keys)
+	seq.Payload = slices.Clone(q.Payload)
+	p.retain[id] = &retained{remote: remote, local: local, seq: seq, wrapped: slices.Clone(wrapped)}
 	p.order = append(p.order, id)
 }
 
@@ -336,7 +419,7 @@ func (p *Proxy) Close() []byte {
 	for _, c := range p.sc.Flush() {
 		out = append(out, c.Literal...)
 	}
-	p.retain = make(map[string][]byte)
+	p.retain = make(map[string]*retained)
 	p.order = nil
 	return out
 }

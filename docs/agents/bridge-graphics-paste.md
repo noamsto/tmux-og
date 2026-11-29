@@ -269,7 +269,17 @@ option.
   preview plus one per filmstrip thumbnail, and the old LRU evicted the
   preview first. Residual: a B→A→B flip inside one poll interval (1s)
   produces no edge; relay-only mode (`--test-local`) retains nothing, so
-  reveal is a no-op; a replayed store whose cache file was pruned stays blank.
+  reveal is a no-op; after a transient miss (below) nothing re-triggers the
+  replay until the next reveal or reseed, even once the background fetch has
+  warmed the cache.
+- **`Replay` re-localises a vanished cache copy (#1304).** It stats each
+  retained file-backed store's local copy and refetches a missing one from its
+  remote path, all in one batch under a single `fetchTimeout`. Files vanish
+  because the shared `/tmp/og-gfx` is pruned by every pane's fetcher, oldest
+  *write* first (a cache hit never refreshes mtime), and by OS tmp cleaners. A
+  definitive failure (remote exit 1/3, bad header) evicts the store; a
+  transient one (deadline, ssh 255) keeps it and skips this replay. The sink
+  refreshes `hasImages` after the replay too.
 - **Sixel over the bridge is megabytes per repaint**, not the short path
   kitty's `t=f` sends — a real cost, not parity with kitty. A sink frame
   dropped under that burst truncates the sequence, which the
@@ -283,7 +293,9 @@ option.
   at a stable path while panning. Each fetch is bounded by a 2s
   `context.WithTimeout` reaching all the way to `exec.CommandContext`, so a
   hung socket or a stalled remote `stat`/`cat` kills the ssh process and drops
-  that store instead of freezing the pane's whole stream.
+  that store instead of freezing the pane's whole stream. A header-only reply
+  for a key whose local copy is gone refetches in the same call (#1304); an
+  empty-key empty reply — a zero-byte file — errors transiently, no retry.
 - **Coalescing** drops a store a later one in the same batch supersedes — a
   batch is whatever one `Scanner.Feed` call returns, which in the daemon's
   wiring is one pump-drain's worth (every queued `FrameOutput` handed to the

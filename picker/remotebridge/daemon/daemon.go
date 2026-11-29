@@ -3315,6 +3315,7 @@ func (s *outputSink) start(conn net.Conn) {
 							return
 						}
 					}
+					s.hasImages.Store(gfx.Retained())
 				}
 				if s.pred != nil {
 					s.pred.observe(f.payload)
