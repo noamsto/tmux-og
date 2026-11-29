@@ -326,8 +326,8 @@ func (p *Proxy) relocaliseVanished() map[string]bool {
 	}
 	var missing []string
 	for _, id := range p.order {
-		e := p.retain[id]
-		if e.local == "" {
+		e, ok := p.retain[id]
+		if !ok || e.local == "" {
 			continue
 		}
 		if _, err := os.Stat(e.local); err != nil && !slices.Contains(missing, e.remote) {
@@ -343,8 +343,8 @@ func (p *Proxy) relocaliseVanished() map[string]bool {
 
 	skip := map[string]bool{}
 	for _, id := range slices.Clone(p.order) {
-		e := p.retain[id]
-		if e.local == "" {
+		e, ok := p.retain[id]
+		if !ok || e.local == "" {
 			continue
 		}
 		if _, err := os.Stat(e.local); err == nil {
