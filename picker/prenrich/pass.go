@@ -249,8 +249,8 @@ func (e *enricher) enrichRepoGroup(dir, repoID string, branches []string, window
 	if refreshIdentity {
 		var openPR map[string][]byte
 		batchOK := false
-		if e.r.lookPath("gh") {
-			out, err := e.r.output(dir, "gh", "pr", "list", "--state", "open", "--limit", "100", "--json", identityBatchField)
+		if bin, found := e.prCLI(); found {
+			out, err := e.r.output(dir, bin, "pr", "list", "--state", "open", "--limit", "100", "--json", identityBatchField)
 			if err == nil && out != "" {
 				batchOK = true
 				openPR = indexSameRepo([]byte(out), func(pr map[string]json.RawMessage) any {
@@ -327,10 +327,11 @@ func indexSameRepo(raw []byte, conv func(map[string]json.RawMessage) any) map[st
 // refreshRepoChecks refreshes a repo's open-PR rollups. Identity has its own,
 // faster cache, so routine refreshes never combine the two GraphQL selections.
 func (e *enricher) refreshRepoChecks(dir, repoID string, branches []string) {
-	if !e.r.lookPath("gh") {
+	bin, found := e.prCLI()
+	if !found {
 		return
 	}
-	out, err := e.r.output(dir, "gh", "pr", "list", "--state", "open", "--limit", "100", "--json", checksBatchFields)
+	out, err := e.r.output(dir, bin, "pr", "list", "--state", "open", "--limit", "100", "--json", checksBatchFields)
 	if err != nil || out == "" {
 		return
 	}
@@ -405,21 +406,23 @@ func (e *enricher) armPendingMarker(repoID, fp string) {
 func (e *enricher) refreshURLPR(url string, windows []groupWindow) {
 	key := sha1Key("url|" + url)
 	cache := filepath.Join(e.cacheDir, key+".json")
-	if !e.serveCache(cache, ttlNone) && e.r.lookPath("gh") {
-		e.fetchURLPR(url, key, cache)
+	if !e.serveCache(cache, ttlNone) {
+		if bin, found := e.prCLI(); found {
+			e.fetchURLPR(bin, url, key, cache)
+		}
 	}
 	for _, w := range windows {
 		e.applyCache(w.target, cache, w.branch)
 	}
 }
 
-func (e *enricher) fetchURLPR(url, key, cache string) {
+func (e *enricher) fetchURLPR(bin, url, key, cache string) {
 	release, ok := acquireLock(filepath.Join(e.cacheDir, key+".lock"))
 	if !ok {
 		return
 	}
 	defer release()
-	out, err := e.r.output("", "gh", "pr", "view", url, "--json", prFields+",statusCheckRollup")
+	out, err := e.r.output("", bin, "pr", "view", url, "--json", prFields+",statusCheckRollup")
 	if err != nil {
 		e.logEvent("event", "pr_url_fail", "url", url)
 		return
