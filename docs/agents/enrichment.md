@@ -3,7 +3,8 @@
 ## PR + Issue Enrichment
 
 Per-worktree Linear/GitHub issue identity + PR check-state shown in the status
-line. Enabled by default via `programs.tmux-og.enrich.enable`.
+line. Enabled by default via `programs.tmux-og.enrich.enable`. The `@pr_*`
+options' values, writers and readers are tabled in [pr-options.md](pr-options.md).
 
 - **Window options are the source of truth.** `tmux-issue-stamp` (backgrounded
   from worktrunk `post-switch` hook) writes `@issue_*`; `tmux-pr-enrich` — a
