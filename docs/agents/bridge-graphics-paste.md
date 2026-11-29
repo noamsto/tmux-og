@@ -290,10 +290,11 @@ option.
 - **Fetches** ride the daemon's own ssh `ControlMaster` socket, so they never
   share the control stream with live terminal output. Cache key is
   `(path, mtime, size)` — mtime matters, since viewers rewrite scratch frames
-  at a stable path while panning. Each fetch is bounded by a 2s
-  `context.WithTimeout` reaching all the way to `exec.CommandContext`, so a
-  hung socket or a stalled remote `stat`/`cat` kills the ssh process and drops
-  that store instead of freezing the pane's whole stream. A header-only reply
+  at a stable path while panning. Each caller waits at most the 2s
+  `fetchTimeout`, so a hung socket or a stalled remote `stat`/`cat` drops that
+  store instead of freezing the pane's stream; the ssh itself runs detached
+  under `bgFetchTimeout` (60s, #558), so a timed-out transfer still warms the
+  cache and a hung ssh dies at 60s. A header-only reply
   for a key whose local copy is gone refetches in the same call (#1304); an
   empty-key empty reply — a zero-byte file — errors transiently, no retry.
 - **Coalescing** drops a store a later one in the same batch supersedes — a

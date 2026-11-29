@@ -201,7 +201,7 @@ func (p *Proxy) Filter(data []byte) []byte {
 		q, drop, err := rewrite(c.Seq, func(remote string) (string, error) {
 			oc, ok := outcomes[remote]
 			if !ok {
-				// By construction unreachable: fetchBatch covers every
+				// By construction unreachable: chunkPaths collects every
 				// decodable t=f/t=t path in the batch, and rewrite only calls
 				// this for those.
 				return "", fmt.Errorf("graphics: no batch outcome for %s", remote)

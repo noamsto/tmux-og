@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -442,6 +443,12 @@ func TestWatchRevealIgnoresControlRows(t *testing.T) {
 	}
 }
 
+// exitCodeErr is an ssh failure carrying a definitive remote exit status.
+type exitCodeErr int
+
+func (e exitCodeErr) Error() string { return "exit status " + strconv.Itoa(int(e)) }
+func (e exitCodeErr) ExitCode() int { return int(e) }
+
 // TestReseedRevealedReplaysBeforeSeed is the regression test for the user
 // symptom (#731): a mirror pane holding a retained kitty store, revealed by a
 // local attach/switch, must have its store replayed BEFORE the fresh seed
@@ -567,6 +574,67 @@ func TestReseedRevealedReplaysBeforeSeed(t *testing.T) {
 		}
 		if seed.Type != wire.FrameSeed || !strings.Contains(string(seed.Payload), "FRESH-CAPTURE") {
 			t.Fatalf("seed = %v %q", seed.Type, seed.Payload)
+		}
+	})
+
+	t.Run("a replay that evicts the last store clears hasImages", func(t *testing.T) {
+		local, peer := net.Pipe()
+		defer func() { _ = local.Close() }()
+		defer func() { _ = peer.Close() }()
+
+		cache := t.TempDir()
+		f := &graphics.SSHFetcher{
+			Host: "fake", CacheDir: cache, MaxBytes: 1 << 20,
+			Run: func(_ context.Context, args ...string) ([]byte, error) {
+				if args[len(args)-2] == "''" {
+					return append([]byte("1700000000 9\n"), "\x89PNG fake"...), nil
+				}
+				return nil, exitCodeErr(1)
+			},
+		}
+		sink := newOutputSink(local, graphics.New(f, nil))
+		_, _ = sink.Write(testKittyStore("9"))
+		if _, err := wire.ReadFrame(peer); err != nil {
+			t.Fatalf("read store: %v", err)
+		}
+
+		entries, err := os.ReadDir(cache)
+		if err != nil || len(entries) == 0 {
+			t.Fatalf("cache dir after store: %v, %d entries", err, len(entries))
+		}
+		for _, e := range entries {
+			if err := os.RemoveAll(filepath.Join(cache, e.Name())); err != nil {
+				t.Fatalf("clear cache: %v", err)
+			}
+		}
+
+		router := NewRouter()
+		router.Register("%1", sink)
+
+		reg := newRegistry()
+		mw := reg.add("@1", "@7")
+		mw.remotePanes = []string{"%1"}
+
+		reveals := &revealQueue{}
+		reveals.add("@7")
+
+		rt, _ := scriptedRT(strings.Join([]string{
+			"%begin 1 1 1", "0 0 0 0 0 0 0 0 0", "%end 1 1 1",
+			"%begin 1 2 1", "FRESH-CAPTURE", "%end 1 2 1",
+		}, "\n") + "\n")
+
+		reseedRevealed(reg, router, rt, reveals)
+
+		_ = peer.SetDeadline(time.Now().Add(5 * time.Second))
+		seed, err := wire.ReadFrame(peer)
+		if err != nil {
+			t.Fatalf("read seed: %v", err)
+		}
+		if seed.Type != wire.FrameSeed || !strings.Contains(string(seed.Payload), "FRESH-CAPTURE") {
+			t.Fatalf("first frame = %v %q, want the seed with no replay", seed.Type, seed.Payload)
+		}
+		if sink.hasImages.Load() {
+			t.Fatal("hasImages stayed set after the replay evicted the only store")
 		}
 	})
 
