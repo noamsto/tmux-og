@@ -234,7 +234,7 @@ func main() {
 	// since that would be indistinguishable from a real client that has none.
 	colorterm := flag.String("colorterm", os.Getenv("OG_BRIDGE_COLORTERM"), "COLORTERM to advertise to the remote (#543)")
 	termProgram := flag.String("term-program", os.Getenv("OG_BRIDGE_TERM_PROGRAM"), "TERM_PROGRAM to advertise to the remote (#543)")
-	cacheDir := flag.String("gfx-cache", envDefault("OG_BRIDGE_GFX_CACHE", filepath.Join(os.TempDir(), "og-gfx")), "local cache dir for images fetched from the remote")
+	cacheDir := flag.String("gfx-cache", envDefault("OG_BRIDGE_GFX_CACHE", defaultGfxCache()), "local cache dir for images fetched from the remote")
 	gfxMax := flag.Int64("gfx-max-bytes", 8<<20, "largest single image fetched from the remote; bigger stores are dropped")
 	gfxRelayMaxBytes := flag.Int64("gfx-relay-max-bytes", graphics.DefaultRasterHold, "byte budget for holding a partial sixel meant for relay; bigger holds are dropped")
 	localTmux := flag.String("local-tmux", envDefault("OG_DAEMON_LOCAL_TMUX", "tmux"), "local tmux binary (may carry args, e.g. \"tmux -L sock\")")
@@ -578,11 +578,21 @@ func seedView(resolve func() (daemon.ViewIdentity, bool), term, termfeatures, si
 // Conflating the two would put every real ssh bridge on the relay-only branch
 // the instant ctlSock's static sentinel were swapped for a live-but-still-
 // empty read.
+//
+// The cache dir is prepared once here, not per proxy; a refused dir logs once
+// and leaves every proxy relay-only.
 func newGraphics(ctlSock string, ctlSockFn func() string, host, cacheDir string, gfxMax int64, src *graphics.RelaySource, hold int64) func(string) *graphics.Proxy {
 	logf := func(format string, a ...any) { fmt.Fprintf(os.Stderr, format+"\n", a...) }
+	fetch := ctlSock != ""
+	if fetch {
+		if err := graphics.PrepareCacheDir(cacheDir); err != nil {
+			logf("gfx cache %s refused, image fetching disabled: %v", cacheDir, err)
+			fetch = false
+		}
+	}
 	return func(string) *graphics.Proxy {
 		var loc graphics.Localizer
-		if ctlSock != "" {
+		if fetch {
 			loc = graphics.NewSSHFetcher(host, ctlSockFn, cacheDir, gfxMax)
 		}
 		return graphics.NewRelay(loc, logf, src, hold)
@@ -1021,6 +1031,15 @@ func (c *child) end() {
 func fatal(err error) {
 	fmt.Fprintf(os.Stderr, "og-remote-daemon: %v\n", err)
 	os.Exit(1)
+}
+
+// defaultGfxCache keeps the cache out of the shared temp dir, where another
+// local user could pre-create the path.
+func defaultGfxCache() string {
+	if xdg := os.Getenv("XDG_RUNTIME_DIR"); xdg != "" {
+		return filepath.Join(xdg, "og-gfx")
+	}
+	return filepath.Join(os.TempDir(), "og-gfx-"+strconv.Itoa(os.Getuid()))
 }
 
 func envDefault(key, fallback string) string {

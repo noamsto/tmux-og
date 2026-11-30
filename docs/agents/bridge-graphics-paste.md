@@ -275,8 +275,12 @@ option.
 - **`Replay` re-localises a vanished cache copy (#1304).** It stats each
   retained file-backed store's local copy and refetches a missing one from its
   remote path, all in one batch under a single `fetchTimeout`. Files vanish
-  because the shared `/tmp/og-gfx` is pruned by every pane's fetcher, oldest
-  *write* first (a cache hit never refreshes mtime), and by OS tmp cleaners. A
+  because the cache (`$XDG_RUNTIME_DIR/og-gfx`, else `$TMPDIR/og-gfx-<uid>`) is
+  pruned by every pane's fetcher, oldest *write* first (a cache hit never
+  refreshes mtime), and by OS tmp cleaners. The daemon refuses a cache dir that
+  is a symlink, not a directory, foreign-owned or group/other-accessible
+  (fetching disabled, relay-only); cache files are written via temp file +
+  rename, and the fetched body is capped locally at `-gfx-max-bytes`. A
   definitive failure (remote exit 1/3, bad header) evicts the store; a
   transient one (deadline, ssh 255) keeps it and skips this replay. The sink
   refreshes `hasImages` after the replay too.
