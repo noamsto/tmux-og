@@ -69,6 +69,10 @@ regression guards.
   on a scratch server: execs, wall, client CPU and server CPU per call (#1112).
   `keystroke-latency.sh` takes `LOCAL_WINS=N` and `NO_ICONS=1` for the icons
   job's A/B.
+- **`tests/perf/project-tick-cost.sh`** (env `OG_PROJECT_BIN` (required),
+  `TMUX_BIN`, `K`, `REPS`) prices one `@og-project-tick` run on a scratch
+  server with a fake `ssh`: execs, wall, ssh probes and `ssh -G` resolves per
+  call, for an unconfigured, a hub-only and a declared two-host case (#1333).
 - **`tests/perf/agent-detect-forks.sh <agent-detect binary>`** (env `TMUX_BIN`,
   `PANES`, `IDLE`, `RESIZES`, `DRAG`) counts the command-client connections a
   client-less scratch server accepts from idle `agent-detect` watchers, across
@@ -561,7 +565,7 @@ The key-replay mode the user suggested as a second target was not added.
 | Suspect | Measured |
 | --- | --- |
 | Busy pane output and title churn alone | Remote-direct p99 0.6 ms |
-| `-B` monitor ticks | 5 jobs per 5 s |
+| `-B` monitor ticks | 4 jobs per 5 s (the 60 s `@og-project-tick` is priced in "Project tick cost (#1333)") |
 | `tmux-reflow-windows` | Cache hit (`@reflow_key` unchanged): 1 `display-message` (+1 `list-clients` while a client is attached), ~7 ms. A full pass writes the per-window options in chunks of ~8 windows per tmux exec (#1118), so it still grows with window count, slowly: see "Reflow full-pass cost (#1110)" |
 | Local `#()` status jobs | Plain local pane p99 3–10 ms with a status client attached |
 | `#()` jobs on a bridge-only host such as halo | Never run: control clients draw no status line |
@@ -643,6 +647,24 @@ The on/off difference is far inside the spread within each arm, on a host shared
 **Decision: not ported.** The only gain is client-side CPU, and realizing it means either rewriting six bats suites against a Go binary or carrying two implementations. Revisit if that CPU matters (many status-drawing clients on a large session set) by porting together with a migration of the suites to drive the Go binary; the prototype shows what to expect (~7 ms client CPU per tick, flat in window count; wall 8-14 ms as server CPU grows). The exec count is already at the floor, so there is no cheaper shell-side step: the remaining cost is bash per-window compute.
 
 **Label-memo reflows (#1157).** The per-tick pass compares `@window_label_seen` (`n:<window_name>` for a manual window, else `p:<active pane path>`, what reflow labels from, so a `prefix + o` between panes in different directories costs one reflow) against the batched `list-panes -a` row it already reads: a steady window costs no extra fork (the two added row fields are `window_name` and the memo). A change costs one `set-option` plus one forced reflow for the session, so a `cd` is one reflow, not one per tick, and a typed rename is one. The first tick after an upgrade, or on a fresh server, finds no memo on any window and fires one extra reflow per session (every window is stamped in that pass). No steady-state cost was measured beyond that argument.
+
+## Project tick cost (#1333)
+
+`@og-project-tick` (`og-project refresh --tick`, every 60 s, client-independent like the other `-B` ticks) re-probes the hosts that already hold a snapshot, so the host strip and `og project status` read a warm cache.
+
+**Method.** `tests/perf/project-tick-cost.sh` runs the repo's `scripts/og-project.sh` shim (unsubstituted: `OG_PROJECT_BIN` names the binary, `TMUX_OG_PROJECTS` the registry) the way the hook does (`sh -c`, shim, binary), K=20 calls per timing run, on a scratch server (`-L probe`, private `TMUX_TMPDIR`/`CLAUDE_STATUS_DIR`/`XDG_DATA_HOME`/`XDG_CACHE_HOME`). A fake `ssh` on PATH logs every argv and answers one canned repo, so probes and `ssh -G` are counted exactly and nothing touches a network; no `tailscale` runs. Execs are `strace -f -e execve` successes for one tick, minus the two harness shells; they include the local probe's own `sh -c` children and the fake ssh's. Manual, timing-dependent, not in `nix flake check`.
+
+**Per tick, 3 reps** (linux x86_64 dev host, 2026-11-30, `nix build .#default` plus a `go build` of `og-project-bin` on this branch; wall is a mean over K=20 and spreads up to 2x between reps on a shared host):
+
+| Case | execs | ssh probes | `ssh -G` | wall ms (reps) |
+| --- | --- | --- | --- | --- |
+| Unconfigured (no registry, no hub session) | 5 | 0 | 0 | 14.4 (9.1-20.4) |
+| Hub only (`@og_project` session, one cached host) | 14-15 | 1 | 0 | 29.2 (21.2-43.4) |
+| Declared project, two hosts | 13 | 2 | 0 | 20.4 (18.7-23.9) |
+
+The unconfigured floor is five execs: `sh -c`, the bash shim, `og-project-bin`, the PATH `tmux` makeWrapper bash and the real tmux (`list-sessions` for hub sessions). The declared case skips that `list-sessions` (a non-empty registry short-circuits the hub lookup) but pays the local probe plus one ssh per declared host. `ssh -G` stays at 0 because only the Tailscale peer match resolves aliases (`projects.tailscale.enable`).
+
+**Budget (proposed, needs human sign-off).** Unconfigured: at most those five execs and no `ssh`/`git`. Configured: one probe `ssh` per declared or cached host plus the local probe, zero `ssh` heads (`ls-remote`) calls on a tick (those belong to manual `refresh` and `status`), and `ssh -G` only with Tailscale enabled. A change that adds an exec to the unconfigured path or a second ssh per host should update this table.
 
 ## Residuals (follow-ups)
 

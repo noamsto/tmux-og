@@ -73,6 +73,9 @@ Layout and input invariants of the Go bubbletea pickers under `picker/`.
 - **Session-grouped headers** show the session display name (`sessionDisplayName`; target and
   `groupKey` stay raw), the aggregated agent icon and `N win`; state-grouped headers are
   unchanged. Host is part of row and header search text.
+- **`Hosts` column (project hubs, #1333)**: session mode only, and only when some session carries a valid `@og_project` (`sessionData.project`, kept only if `NormalizeKey` returns it unchanged); otherwise no cache is read and the output is byte-identical. Placed after `Host`, label `Hosts` without the host icon, floor-sized like the others (`visibleWidth`). One cell per hub (`projectView.render`, `picker/projectrows.go`): a chip per host whose cache holds the key (name in `hostColorFunc` colour, `local` in mauve), then that host's `Snapshot.DriftChip()` when non-empty (skipped for an `Err` row), then the state word. A chip and its drift dim when the cache is stale (`project.Stale`), the host unreachable (`State != "ok"`) or `Offline` (Tailscale). State: `unreachable` when at least one chip exists and every cached host is unreachable, else `live` when any worktree on any cached host has a window, else `idle` (also a key no cache holds, which shows no chips). Chips clamp to 40 cells (`projectStripBudget`); the rest fold into `+N` inside the budget. Host names join the row's search text.
+- **First paint is cache-only**: `loadProjectViews` calls the package var `readProjectCaches` (`project.ReadAllCaches`) once per build; no ssh, no tailscale, no fork. Tests swap that var to count reads or seed rows. The tick (`projects.md`, "Snapshot cache and tick (P2a)") keeps the cache fresh; spec 5.1's in-picker async probe is deferred to P2b, which owns the worktree picker.
+- **`panesSnapshotArgv` has 13 fields**, `#{@og_project}` last (each field is positional: a new one goes after it). `sessions()` and `paneMap()` both check `len(parts) != 13` and must move together: a stale count in `paneMap()` drops every pane and empties agent state picker-wide. Every `|` fixture in the tests carries 13 fields.
 
 ## Session preview card (#942)
 
@@ -89,10 +92,11 @@ Layout and input invariants of the Go bubbletea pickers under `picker/`.
   on a separator line. The separator is unique per call (`newCardSep`): the rows carry pane paths any process
   can set, so a fixed separator could be forged to split the output early and truncate the rows or replace the path.
   Only the first separator splits, and a row containing ESC is dropped. The per-pane
-  rows must be exactly 40 fields: a `|` in a name or path drops that row (fails closed), it never shifts
+  rows must be exactly 41 fields (`cardRowFields`): a `|` in a name or path drops that row (fails closed), it never shifts
   later fields. Rows reuse `windowsFromRows`, so the mirror substitution (`@bridge_proc`, `@bridge_*` labels,
   no local figures) and the in-process `currentBranch` fallback are the window picker's. It runs behind the
   same `previewGate` ticket as the capture.
+- **Host column for placed windows**: `sessionCardArgv` appends `#{@bridge_placed}` (field 41, `cardRowFields`) to `windowsFormat`; it is never added to `windowsFormat` itself, whose parse needs exactly 38 fields. A window with `@bridge_placed=1` (a mirror window placed into this non-mirror session) gets a host cell from `@bridge_host` (field 28): sanitized, 12-cell truncated, `hostColorFunc` colour (dim fallback), sized by `IconCellWidth`. A card with no placed window has no host column and renders as before.
 - **Agent state** comes from the same `collectAgentPanesFrom` files as the lists (with a pane map built from
   the card's own rows, so no second `list-panes`). The detail line is the pane's `tasks/<pane_id>` self-report
   ("what the agent is doing") prefixed with the state: claude-status records no permission/tool reason, so
