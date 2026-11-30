@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/noamsto/tmux-og/picker/probekit"
 )
 
 func cardWin(idx int, name string, mod func(*windowData)) cardWindow {
@@ -386,5 +388,15 @@ func TestParseSessionCardReadsPlacedFlag(t *testing.T) {
 	}
 	if !strings.HasSuffix(sessionCardArgv("proj", testSep)[7], "|#{@bridge_placed}") {
 		t.Errorf("argv format lacks @bridge_placed: %v", sessionCardArgv("proj", testSep))
+	}
+}
+
+func TestSessionCardHostColourUsesFullName(t *testing.T) {
+	const full = "workstation-01"
+	cw := cardWindow{w: cardWin(1, "x", func(w *windowData) { w.bridgeWin = true; w.bridgeHost = full; w.bridgeName = "remote" }).w, activity: 1000, placed: true}
+	out := renderSessionCard(sessionCard{name: "proj", windows: []cardWindow{cw}}, nil, "dark", 100, 1060)
+	trunc := probekit.TruncateCells(full, 12)
+	if want := hostColorFunc(nil)(full) + trunc; !strings.Contains(out, want) {
+		t.Errorf("host chip must carry the colour of the full name %q: %q", want, out)
 	}
 }

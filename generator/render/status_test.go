@@ -74,7 +74,7 @@ func TestTickHookIfShellJoinAndEscaping(t *testing.T) {
 		`set-hook -g -B '@og-sweep-tick::#{e|/|:#{T:@og_tick},5}' 'run-shell -b \"OG_TICK_SWEEP=1 /store/ui/bin/tmux-update-icons\"' \; ` +
 		`set-hook -g -B '@og-res-tick::#{e|/|:#{T:@og_tick},5}' 'run-shell -b \"/store/sr/bin/tmux-session-resources --tick\"' \; ` +
 		`set-hook -g -B '@og-project-tick::#{e|/|:#{T:@og_tick},60}' 'run-shell -b \"/store/sh/bin/og-project refresh --tick\"'" ` +
-		`"display-message 'tmux-og: tmux predates 3.8 -B session monitors -- PR/backfill polling and the agent sweep only run while a real client has this session attached, and remote session resources are not stamped at all'"`
+		`"display-message 'tmux-og: tmux predates 3.8 -B session monitors -- PR/backfill polling and the agent sweep only run while a real client has this session attached, and remote session resources are not stamped at all, and project snapshots are not refreshed'"`
 	if got != want {
 		t.Fatalf("tickHookIfShell =\n%s\nwant\n%s", got, want)
 	}

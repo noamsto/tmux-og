@@ -372,3 +372,22 @@ func TestRenderHintsRemoteWindowRowNarrowStaysOneLine(t *testing.T) {
 		t.Errorf("hints = %q (width %d), want one line within %d", hints, visibleWidth(hints), m.width)
 	}
 }
+
+func TestRenderListCursorRowEndsFaintAfterDimSpan(t *testing.T) {
+	const dim, reset = "\033[2m", "\033[0m"
+	display := dim + "old" + reset + " fresh"
+	m := tuiModel{width: 40, height: 12, visible: []listItem{{display: display}, {display: display}}, cursor: 0}
+	lines := strings.Split(m.renderList(), "\n")
+	sel := lines[0]
+	i := strings.Index(sel, "old")
+	j := strings.Index(sel, " fresh")
+	if i < 0 || j < i {
+		t.Fatalf("cursor row lacks the chips: %q", sel)
+	}
+	if !strings.Contains(sel[i:j], "\033[22") {
+		t.Errorf("faint must be cleared (SGR 22) before the next chip on the cursor row: %q", sel)
+	}
+	if !strings.Contains(lines[1], dim+"old"+reset+" fresh") {
+		t.Errorf("a non-selected row keeps its display untouched: %q", lines[1])
+	}
+}

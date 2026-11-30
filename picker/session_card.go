@@ -261,8 +261,8 @@ func renderSessionCard(c sessionCard, opts map[string]string, theme string, widt
 	lines := []string{clamp(head + reset), ""}
 
 	type cardLine struct {
-		idx, marker, name, host, icons, branch, badge, age, detail string
-		iconDW, badgeDW                                            int
+		idx, marker, name, host, hostColor, icons, branch, badge, age, detail string
+		iconDW, badgeDW                                                       int
 	}
 	rows := make([]cardLine, len(c.windows))
 	idxDW, nameDW, hostDW, iconDW, branchDW, badgeDW, ageDW := 0, 0, 0, 0, 0, 0, 0
@@ -279,7 +279,8 @@ func renderSessionCard(c sessionCard, opts map[string]string, theme string, widt
 		}
 		r.name = probekit.TruncateCells(probekit.SanitizeStatusText(w.name), 24)
 		if cw.placed {
-			r.host = probekit.TruncateCells(probekit.SanitizeStatusText(w.bridgeHost), 12)
+			full := probekit.SanitizeStatusText(w.bridgeHost)
+			r.host, r.hostColor = probekit.TruncateCells(full, 12), hostColor(full)
 		}
 		icons, dw := buildProcIcons(w.procs, maxIconsPicker)
 		r.icons, r.iconDW = appendAgentIcon(icons, dw, w.agent, theme, dim, reset)
@@ -361,11 +362,7 @@ func renderSessionCard(c sessionCard, opts map[string]string, theme string, widt
 		}
 		name := probekit.TruncateCells(r.name, max(nameDW, 1))
 		cell(name, probekit.IconCellWidth(name), nameDW, "")
-		hostCol := hostColor(r.host)
-		if hostCol == "" {
-			hostCol = cDim
-		}
-		cell(r.host, probekit.IconCellWidth(r.host), hostDW, hostCol)
+		cell(r.host, probekit.IconCellWidth(r.host), hostDW, r.hostColor)
 		cell(r.icons, r.iconDW, iconDW, "")
 		br := probekit.TruncateCells(r.branch, max(branchDW, 1))
 		cell(br, probekit.IconCellWidth(br), branchDW, cFaint)

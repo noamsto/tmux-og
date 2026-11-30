@@ -99,3 +99,31 @@ func TestRefreshHostEqualsForm(t *testing.T) {
 		t.Errorf("code %d, stdout %q, stderr %q", code, out, errOut)
 	}
 }
+
+// failingProbes leaves PATH without sh or ssh, so every probe fails to exec.
+func failingProbes(t *testing.T) {
+	t.Helper()
+	refreshEnv(t)
+	p := filepath.Join(t.TempDir(), "projects.json")
+	reg := `{"projects":{"widget":{"remote":"github.com/acme/widget","hosts":{"lab":{"path":"/srv/widget"}}}}}`
+	if err := os.WriteFile(p, []byte(reg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TMUX_OG_PROJECTS", p)
+}
+
+func TestRefreshManualPassesFailureExitCodeThrough(t *testing.T) {
+	failingProbes(t)
+	code, out, errOut := runArgs("refresh")
+	if code != 1 || out != "" || !strings.Contains(errOut, "og project: lab: ") {
+		t.Errorf("code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+}
+
+func TestRefreshTickHostFailuresAreSilentAndZero(t *testing.T) {
+	failingProbes(t)
+	code, out, errOut := runArgs("refresh", "--tick")
+	if code != 0 || out != "" || errOut != "" {
+		t.Errorf("code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+}

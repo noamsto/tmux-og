@@ -650,21 +650,27 @@ The on/off difference is far inside the spread within each arm, on a host shared
 
 ## Project tick cost (#1333)
 
-`@og-project-tick` (`og-project refresh --tick`, every 60 s, client-independent like the other `-B` ticks) re-probes the hosts that already hold a snapshot, so the host strip and `og project status` read a warm cache.
+`@og-project-tick` (`og-project refresh --tick`, every 60 s, client-independent like the other `-B` ticks) probes the local host, every declared host and every still-configured cached host with a checkout (`projects.md`, "Host set"), so the session picker's `Hosts` column reads a warm cache. `og project status` stays live: it probes on each call and does not read the cache.
 
-**Method.** `tests/perf/project-tick-cost.sh` runs the repo's `scripts/og-project.sh` shim (unsubstituted: `OG_PROJECT_BIN` names the binary, `TMUX_OG_PROJECTS` the registry) the way the hook does (`sh -c`, shim, binary), K=20 calls per timing run, on a scratch server (`-L probe`, private `TMUX_TMPDIR`/`CLAUDE_STATUS_DIR`/`XDG_DATA_HOME`/`XDG_CACHE_HOME`). A fake `ssh` on PATH logs every argv and answers one canned repo, so probes and `ssh -G` are counted exactly and nothing touches a network; no `tailscale` runs. Execs are `strace -f -e execve` successes for one tick, minus the two harness shells; they include the local probe's own `sh -c` children and the fake ssh's. Manual, timing-dependent, not in `nix flake check`.
+**Method.** `tests/perf/project-tick-cost.sh` runs the repo's `scripts/og-project.sh` shim (unsubstituted: `OG_PROJECT_BIN` names the binary, `TMUX_OG_PROJECTS` the registry) as `sh -c 'bash "$SHIM" refresh --tick'`, the way the hook does (the store shim's shebang is a direct bash, so there is no extra interpreter hop), K=20 calls per timing run, on a scratch server (`-L probe`, private `TMUX_TMPDIR`/`CLAUDE_STATUS_DIR`/`XDG_DATA_HOME`/`XDG_CACHE_HOME`; the scratch `XDG_DATA_HOME` also keeps zoxide's database empty). A fake `ssh` on PATH logs one marker line per call (`PROBE` or `G` for `ssh -G`), so probes and `ssh -G` are counted exactly and nothing touches a network; no `tailscale` runs. Execs are `strace -ff -e trace=execve` successes for one tick (one trace file per pid: with a single `-o` file, overlapping execves of the concurrent local and ssh probes split into `<unfinished ...>`/`<... resumed>` lines and a `= 0$` match undercounts), minus the one traced harness `bash -c`; they include the local probe's own `sh -c` children and the fake ssh's. The harness fails on a non-zero tick exit, on a probe count other than the case's expected one, and when the last case's cache holds a different number of repo rows than N. In the hub-only case the cached host `box1` is a configured host (a `bridgeHosts` registry entry), because a tick probes a cached host only while it is still configured. Manual, timing-dependent, not in `nix flake check`.
 
-**Per tick, 3 reps** (linux x86_64 dev host, 2026-11-30, `nix build .#default` plus a `go build` of `og-project-bin` on this branch; wall is a mean over K=20 and spreads up to 2x between reps on a shared host):
+Usage: `OG_PROJECT_BIN=<og-project-bin> tests/perf/project-tick-cost.sh` (also `TMUX_BIN`, `K`, `REPS`, `N_REPOS`); run inside the devshell with `strace`.
+
+**Per tick, 3 reps** (linux x86_64 dev host, 2026-11-30, `nix build .#default` plus a `go build` of `og-project-bin` on this branch; execs and probe counts were identical across reps, wall is a mean over K=20):
 
 | Case | execs | ssh probes | `ssh -G` | wall ms (reps) |
 | --- | --- | --- | --- | --- |
-| Unconfigured (no registry, no hub session) | 5 | 0 | 0 | 14.4 (9.1-20.4) |
-| Hub only (`@og_project` session, one cached host) | 14-15 | 1 | 0 | 29.2 (21.2-43.4) |
-| Declared project, two hosts | 13 | 2 | 0 | 20.4 (18.7-23.9) |
+| Unconfigured (no registry, no hub session) | 4 | 0 | 0 | 5.6 (5.5-5.7) |
+| Hub only (`@og_project` session, one configured cached host) | 15 | 1 | 0 | 19.3 (18.5-20.2) |
+| Declared project, two hosts | 15 | 2 | 0 | 17.6 (17.0-18.2) |
+| Local probe, hub session, 0 candidate repos | 14 | 0 | 0 | 18.0 (17.6-18.8) |
+| Local probe, hub session, 10 candidate repos | 84 | 0 | 0 | 89.0 (87.8-89.8) |
 
-The unconfigured floor is five execs: `sh -c`, the bash shim, `og-project-bin`, the PATH `tmux` makeWrapper bash and the real tmux (`list-sessions` for hub sessions). The declared case skips that `list-sessions` (a non-empty registry short-circuits the hub lookup) but pays the local probe plus one ssh per declared host. `ssh -G` stays at 0 because only the Tailscale peer match resolves aliases (`projects.tailscale.enable`).
+The unconfigured floor is four execs: `sh -c`, the bash shim, `og-project-bin` and the real tmux (`list-sessions` for hub sessions). A non-empty registry skips that `list-sessions`; a configured tick then pays the local probe plus one ssh per declared or cached host. `ssh -G` stays at 0 because only the Tailscale peer match resolves aliases (`projects.tailscale.enable`).
 
-**Budget (proposed, needs human sign-off).** Unconfigured: at most those five execs and no `ssh`/`git`. Configured: one probe `ssh` per declared or cached host plus the local probe, zero `ssh` heads (`ls-remote`) calls on a tick (those belong to manual `refresh` and `status`), and `ssh -G` only with Tailscale enabled. A change that adds an exec to the unconfigured path or a second ssh per host should update this table.
+**Candidates dominate.** The first three cases probe a host with no (or one canned) repo. The last two give the local probe real work: the scratch server holds N windows whose `@git_root` names N small real repos, each with an `origin` remote, so each yields a row. With 0 candidates the local probe costs about 10 execs; each candidate adds (84 - 14) / 10 = 7 execs and about 7 ms of wall. Estimate, not measured: the probe examines up to 150 candidates (`projects.md`, "Candidate roots"), so a host with a full candidate set costs about 14 + 7 x 150 = 1060 execs and about 1.1 s of wall per tick, locally and again on every probed remote (the remote side runs the same script over ssh, not measured here). The harness repos are tiny and local; large repos and slow disks cost more.
+
+**Budget (proposed, needs human sign-off).** Unconfigured: at most the four execs and no `ssh`/`git`. Configured: the local probe plus one probe `ssh` per declared or still-configured cached host, about 7 execs per candidate repo per probed host (up to 150 candidates, so roughly 1000 execs and 1 s per host per minute at the ceiling), zero `ssh` heads (`ls-remote`) calls on a tick (those belong to manual `refresh` and `status`), and `ssh -G` only with Tailscale enabled. A change that adds an exec to the unconfigured path, a second ssh per host or an exec per candidate should update this table.
 
 ## Residuals (follow-ups)
 

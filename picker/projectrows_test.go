@@ -240,3 +240,115 @@ func TestProjectRowsExecuteNothing(t *testing.T) {
 		t.Fatal("rendering project rows executed an external command")
 	}
 }
+
+func projectState(t *testing.T) string {
+	t.Helper()
+	hub := itemFor(buildSessionItems(nil, hubSnap(), nil, "dark", false, ""), "hub")
+	for _, s := range []string{"unreachable", "live", "idle"} {
+		if strings.HasSuffix(hub.plain, s) || strings.Contains(hub.plain, " "+s) {
+			return s
+		}
+	}
+	t.Fatalf("no state word: %q", hub.plain)
+	return ""
+}
+
+func TestProjectStateOfflineHostIsUnreachable(t *testing.T) {
+	useProjectCache(t)
+	seedHost("lab", project.CacheOK, 0, true, project.Drift{}, "main", project.Window{Session: "s", WindowID: "@1"})
+	if got := projectState(t); got != "unreachable" {
+		t.Errorf("state = %q, want unreachable", got)
+	}
+}
+
+func TestProjectStateWindowsOnDownHostAreNotLive(t *testing.T) {
+	useProjectCache(t)
+	seedHost("local", project.CacheOK, 0, false, project.Drift{}, "main")
+	seedHost("lab", "unreachable — x", 0, false, project.Drift{}, "main", project.Window{Session: "s", WindowID: "@1"})
+	if got := projectState(t); got != "idle" {
+		t.Errorf("state = %q, want idle", got)
+	}
+}
+
+func TestProjectStateWindowsOnStaleHostAreNotLive(t *testing.T) {
+	useProjectCache(t)
+	seedHost("lab", project.CacheOK, 48*time.Hour, false, project.Drift{}, "main", project.Window{Session: "s", WindowID: "@1"})
+	if got := projectState(t); got != "idle" {
+		t.Errorf("state = %q, want idle", got)
+	}
+}
+
+func TestProjectStripClampsLongFirstChip(t *testing.T) {
+	useProjectCache(t)
+	seedHost("devbox-west-2.tail1234abcd.ts.net", project.CacheOK, 0, false, project.Drift{Known: true, Behind: 12}, "release/2026-q4-stabilization")
+	hub := itemFor(buildSessionItems(nil, hubSnap(), nil, "dark", false, ""), "hub")
+	i := strings.Index(hub.plain, "devbox")
+	j := strings.Index(hub.plain, "idle")
+	if i < 0 || j < i {
+		t.Fatalf("strip not found: %q", hub.plain)
+	}
+	if w := visibleWidth(strings.TrimSpace(hub.plain[i:j])); w > projectStripBudget {
+		t.Errorf("chips are %d cells, budget %d: %q", w, projectStripBudget, hub.plain)
+	}
+}
+
+func fixedStyle() stripStyle {
+	return stripStyle{local: "<L>", drift: "<D>", dim: "<d>", quiet: "<q>", live: "<v>", reset: "</>", host: func(h string) string { return "<" + h + ">" }}
+}
+
+func TestProjectStripGolden(t *testing.T) {
+	st := fixedStyle()
+	v := projectView{state: "live", chips: []hostChip{
+		{host: project.LocalHost},
+		{host: "lab", drift: "main ↓3"},
+		{host: "old", dim: true, drift: "main ↑1"},
+	}}
+	display, plain := v.render(st)
+	if want := "local  lab main ↓3  old main ↑1  live"; plain != want {
+		t.Errorf("plain = %q, want %q", plain, want)
+	}
+	wantD := "<L>local</>  <lab>lab</> <D>main ↓3</>  <d><old>old</> <d><D>main ↑1</>  <v>live</>"
+	if display != wantD {
+		t.Errorf("display = %q, want %q", display, wantD)
+	}
+
+	down := projectView{state: "unreachable", chips: []hostChip{{host: "lab", dim: true}}}
+	if d, p := down.render(st); p != "lab  unreachable" || d != "<d><lab>lab</>  <d><q>unreachable</>" {
+		t.Errorf("unreachable strip = %q / %q", d, p)
+	}
+}
+
+func TestProjectStripGoldenOverflow(t *testing.T) {
+	var chips []hostChip
+	for i := range 12 {
+		chips = append(chips, hostChip{host: fmt.Sprintf("host-number-%02d", i)})
+	}
+	_, plain := projectView{state: "idle", chips: chips}.render(fixedStyle())
+	if want := "host-number-00  host-number-01  +10  idle"; plain != want {
+		t.Errorf("plain = %q, want %q", plain, want)
+	}
+	if w := visibleWidth(strings.TrimSuffix(plain, "  idle")); w > projectStripBudget {
+		t.Errorf("chips are %d cells, budget %d", w, projectStripBudget)
+	}
+}
+
+func TestProjectStripClampsLongSingleChip(t *testing.T) {
+	v := projectView{state: "unreachable", chips: []hostChip{{host: "devbox-west-2.tail1234abcd.ts.net", drift: "release/2026-q4-stabilization ↓12"}}}
+	_, plain := v.render(fixedStyle())
+	if w := visibleWidth(plain); w > projectStripBudget+2+len("unreachable") {
+		t.Errorf("strip is %d cells: %q", w, plain)
+	}
+	if w := visibleWidth(strings.TrimSuffix(plain, "  unreachable")); w > projectStripBudget {
+		t.Errorf("chips are %d cells, budget %d: %q", w, projectStripBudget, plain)
+	}
+}
+
+func TestProjectRowGoldenPlain(t *testing.T) {
+	useProjectCache(t)
+	seedHost("local", project.CacheOK, 0, false, project.Drift{Known: true}, "main")
+	seedHost("lab", project.CacheOK, 0, false, project.Drift{Known: true, Behind: 3}, "main", project.Window{Session: "s", WindowID: "@1"})
+	hub := itemFor(buildSessionItems(nil, hubSnap(), nil, "dark", false, ""), "hub")
+	if want := "hub      lab main ↓3  local  live               -      -  ~/src"; hub.plain != want {
+		t.Errorf("plain = %q, want %q", hub.plain, want)
+	}
+}

@@ -16,6 +16,9 @@ var readProjectCaches = project.ReadAllCaches
 // projectStripBudget caps the chip part of a Hosts cell, in cells.
 const projectStripBudget = 40
 
+// hostChipCells caps a host name inside a chip, leaving the drift note room.
+const hostChipCells = 16
+
 type hostChip struct {
 	host  string
 	dim   bool   // stale, unreachable or Tailscale-offline: the rows are not current
@@ -42,14 +45,16 @@ func loadProjectViews(keys []string) map[string]projectView {
 				continue
 			}
 			s := hc.Snapshots[i]
-			unreachable := hc.State != project.CacheOK
-			reachable = reachable || !unreachable
-			chip := hostChip{host: probekit.SanitizeStatusText(hc.Host), dim: project.Stale(hc, now) || unreachable || hc.Offline}
+			down := hc.State != project.CacheOK || hc.Offline
+			reachable = reachable || !down
+			chip := hostChip{host: probekit.SanitizeStatusText(hc.Host), dim: down || project.Stale(hc, now)}
 			if s.Err == nil {
 				chip.drift = probekit.SanitizeStatusText(s.DriftChip())
 			}
-			for _, w := range s.Worktrees {
-				live = live || len(w.Windows) > 0
+			if !chip.dim {
+				for _, w := range s.Worktrees {
+					live = live || len(w.Windows) > 0
+				}
 			}
 			v.chips = append(v.chips, chip)
 		}
@@ -83,7 +88,9 @@ type stripStyle struct {
 // the state word. The folded count rides as "+N" inside the budget.
 func (v projectView) render(st stripStyle) (display, plain string) {
 	type piece struct{ display, plain string }
-	chipPiece := func(c hostChip) piece {
+	// chipPiece caps the chip at maxW cells. The colour is looked up on the full
+	// name so a truncated host keeps the colour it has everywhere else.
+	chipPiece := func(c hostChip, maxW int) piece {
 		color := st.host(c.host)
 		if c.host == project.LocalHost {
 			color = st.local
@@ -92,10 +99,12 @@ func (v projectView) render(st stripStyle) (display, plain string) {
 		if c.dim {
 			pre = st.dim
 		}
-		d, p := pre+color+c.host+st.reset, c.host
-		if c.drift != "" {
-			d += " " + pre + st.drift + c.drift + st.reset
-			p += " " + c.drift
+		host := probekit.TruncateCells(c.host, min(hostChipCells, maxW))
+		d, p := pre+color+host+st.reset, host
+		if room := maxW - visibleWidth(host) - 1; c.drift != "" && room > 1 {
+			drift := probekit.TruncateCells(c.drift, room)
+			d += " " + pre + st.drift + drift + st.reset
+			p += " " + drift
 		}
 		return piece{d, p}
 	}
@@ -104,13 +113,17 @@ func (v projectView) render(st stripStyle) (display, plain string) {
 	var d, p []string
 	used := 0
 	for i, c := range v.chips {
-		cp := chipPiece(c)
-		w := visibleWidth(cp.plain)
 		rest := len(v.chips) - i - 1
 		tail := 0
 		if rest > 0 {
 			tail = sepW + visibleWidth(foldTail)
 		}
+		maxW := projectStripBudget - tail
+		if len(p) > 0 {
+			maxW = projectStripBudget
+		}
+		cp := chipPiece(c, maxW)
+		w := visibleWidth(cp.plain)
 		if len(p) > 0 && used+sepW+w+tail > projectStripBudget {
 			more := "+" + strconv.Itoa(len(v.chips)-i)
 			d = append(d, st.quiet+more+st.reset)

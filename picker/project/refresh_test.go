@@ -111,7 +111,7 @@ func TestRefreshHubKeysAreRevalidated(t *testing.T) {
 	}
 }
 
-func TestRefreshHubOnlyProbesLocalAndCachedHosts(t *testing.T) {
+func TestRefreshTickSkipsCachedHostNoLongerConfigured(t *testing.T) {
 	useCache(t)
 	WriteCache("lab", HostCache{State: CacheOK, SavedAt: 5, Snapshots: []Snapshot{{Host: "lab", Key: "github.com/acme/widget", RepoPath: "/srv/widget"}}})
 	r := newRefreshRunner()
@@ -120,6 +120,17 @@ func TestRefreshHubOnlyProbesLocalAndCachedHosts(t *testing.T) {
 	if code != 0 || errOut != "" {
 		t.Fatalf("code %d, stderr %q", code, errOut)
 	}
+	if got, want := r.probedHosts(), []string{LocalHost}; !slices.Equal(got, want) {
+		t.Errorf("probed %v, want %v", got, want)
+	}
+}
+
+func TestRefreshTickProbesCachedConfiguredHub(t *testing.T) {
+	useCache(t)
+	WriteCache("lab", HostCache{State: CacheOK, SavedAt: 5, Snapshots: []Snapshot{{Host: "lab", Key: "github.com/acme/widget", RepoPath: "/srv/widget"}}})
+	r := newRefreshRunner()
+	r.hubs = "$1|github.com/acme/widget\n"
+	runRefresh(t, Config{BridgeHosts: []string{"lab"}}, r, RefreshOptions{Tick: true})
 	if got, want := r.probedHosts(), []string{"lab", LocalHost}; !slices.Equal(got, want) {
 		t.Errorf("probed %v, want %v", got, want)
 	}
@@ -365,5 +376,71 @@ func TestRefreshFoldedAliasGetsEmptySuccessfulFile(t *testing.T) {
 	}
 	if lab, _ := ReadCache("lab"); len(lab.Snapshots) != 1 {
 		t.Errorf("lab = %+v", lab)
+	}
+}
+
+func failingLab() *refreshRunner {
+	r := newRefreshRunner()
+	r.failures = map[string]hostFailure{"lab": {stderr: "ssh: connect: refused", err: statusExitErr(255)}}
+	return r
+}
+
+func TestRefreshManualFailedProbeReportsAndFails(t *testing.T) {
+	useCache(t)
+	out, errOut, code := runRefresh(t, declaredLab(), failingLab(), RefreshOptions{})
+	if code != 1 || out != "" || !strings.HasPrefix(errOut, "og project: lab: ") || strings.Count(errOut, "\n") != 1 {
+		t.Errorf("code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	if lab, ok := ReadCache("lab"); !ok || lab.State == CacheOK {
+		t.Errorf("unreachable marker not written: %+v, %v", lab, ok)
+	}
+}
+
+func TestRefreshManualHostFlagFailedProbeReportsAndFails(t *testing.T) {
+	useCache(t)
+	_, errOut, code := runRefresh(t, declaredLab(), failingLab(), RefreshOptions{Host: "lab"})
+	if code != 1 || !strings.HasPrefix(errOut, "og project: lab: ") {
+		t.Errorf("code %d, stderr %q", code, errOut)
+	}
+}
+
+func TestRefreshManualHealthyIsSilent(t *testing.T) {
+	useCache(t)
+	out, errOut, code := runRefresh(t, declaredLab(), newRefreshRunner(), RefreshOptions{})
+	if code != 0 || out != "" || errOut != "" {
+		t.Errorf("code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+}
+
+// lockedCache leaves a cache dir that probekit refuses to read or write.
+func lockedCache(t *testing.T) {
+	t.Helper()
+	dir := useCache(t)
+	WriteCache("seed", HostCache{State: CacheOK})
+	if err := os.Chmod(dir, 0o770); err != nil { //nolint:gosec // the test needs a group-writable dir
+		t.Fatal(err)
+	}
+}
+
+func TestRefreshManualUnwritableCacheReportsAndFails(t *testing.T) {
+	lockedCache(t)
+	_, errOut, code := runRefresh(t, declaredLab(), newRefreshRunner(), RefreshOptions{})
+	if code != 1 || !strings.Contains(errOut, "og project: lab: cache not written\n") || !strings.Contains(errOut, "og project: "+LocalHost+": cache not written\n") {
+		t.Errorf("code %d, stderr %q", code, errOut)
+	}
+}
+
+func TestRefreshTickStaysSilentAndZeroOnFailures(t *testing.T) {
+	for name, setup := range map[string]func(t *testing.T) *refreshRunner{
+		"probe failure":  func(t *testing.T) *refreshRunner { useCache(t); return failingLab() },
+		"unwritable dir": func(t *testing.T) *refreshRunner { lockedCache(t); return newRefreshRunner() },
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := setup(t)
+			out, errOut, code := runRefresh(t, declaredLab(), r, RefreshOptions{Tick: true})
+			if code != 0 || out != "" || errOut != "" {
+				t.Errorf("code %d, stdout %q, stderr %q", code, out, errOut)
+			}
+		})
 	}
 }

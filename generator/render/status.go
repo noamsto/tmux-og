@@ -155,5 +155,5 @@ func tickHookIfShell(cfg *config.Config, p *paths.Paths) string {
 	parts = append(parts, setHook("@og-project-tick", 60, p.Scripts["og-project"]+" refresh --tick"))
 
 	body := strings.ReplaceAll(strings.Join(parts, " \\; "), `"`, `\"`)
-	return fmt.Sprintf(`if-shell "tmux list-commands set-hook | grep -q -- -B" "%s" "display-message 'tmux-og: tmux predates 3.8 -B session monitors -- PR/backfill polling and the agent sweep only run while a real client has this session attached, and remote session resources are not stamped at all'"`, body)
+	return fmt.Sprintf(`if-shell "tmux list-commands set-hook | grep -q -- -B" "%s" "display-message 'tmux-og: tmux predates 3.8 -B session monitors -- PR/backfill polling and the agent sweep only run while a real client has this session attached, and remote session resources are not stamped at all, and project snapshots are not refreshed'"`, body)
 }

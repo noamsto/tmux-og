@@ -75,17 +75,32 @@ func Refresh(ctx context.Context, stdout, stderr io.Writer, c Config, r Runner, 
 			rows[s.Host] = append(rows[s.Host], s)
 		}
 	}
+	code := 0
 	for _, p := range probes {
+		var hc HostCache
 		if p.Err != nil {
 			prev, _ := ReadCache(p.Host)
 			prev.Offline = false
-			WriteCache(p.Host, MarkUnreachable(p.Host, prev, probeState(p), stamp))
+			hc = MarkUnreachable(p.Host, prev, probeState(p), stamp)
+		} else {
+			ms := stamp.UnixMilli()
+			hc = HostCache{Host: p.Host, SavedAt: ms, CheckedAt: ms, State: CacheOK, Snapshots: rows[p.Host]}
+		}
+		WriteCache(p.Host, hc)
+		if opt.Tick {
 			continue
 		}
-		ms := stamp.UnixMilli()
-		WriteCache(p.Host, HostCache{Host: p.Host, SavedAt: ms, CheckedAt: ms, State: CacheOK, Snapshots: rows[p.Host]})
+		if p.Err != nil {
+			code = 1
+			_, _ = fmt.Fprintf(stderr, "og project: %s: %s\n", clean(p.Host), clean(probeState(p)))
+		}
+		// WriteCache drops a write silently; a stale file would pass a SavedAt check but not CheckedAt.
+		if got, ok := ReadCache(p.Host); !ok || got.CheckedAt != hc.CheckedAt {
+			code = 1
+			_, _ = fmt.Fprintf(stderr, "og project: %s: cache not written\n", clean(p.Host))
+		}
 	}
-	return 0
+	return code
 }
 
 // refreshHosts is the ordered, deduped set of hosts to probe. A tick limits itself to hosts of known
@@ -115,8 +130,9 @@ func refreshHosts(c Config, opt RefreshOptions) []string {
 	for _, h := range slices.Sorted(maps.Keys(declared)) {
 		add(h)
 	}
+	configured := c.RemoteHosts()
 	for _, hc := range ReadAllCaches() {
-		if slices.ContainsFunc(hc.Snapshots, func(s Snapshot) bool { return s.Err == nil }) {
+		if slices.Contains(configured, hc.Host) && slices.ContainsFunc(hc.Snapshots, func(s Snapshot) bool { return s.Err == nil }) {
 			add(hc.Host)
 		}
 	}
