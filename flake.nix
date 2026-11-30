@@ -3368,6 +3368,23 @@
                 touch $out
               '';
 
+            # og project open end to end: two private, config-less scratch tmux
+            # servers (local and "remote"), a fake ssh between them and a fake
+            # bridge daemon/ctl; the launcher and og-project-bin are the real builds.
+            og-project-open-tests =
+              pkgs.runCommand "og-project-open-tests" {
+                nativeBuildInputs = [pkgs.bats pkgs.coreutils pkgs.gnugrep pkgs.gnused pkgs.bash pkgs.git pkgs.util-linux (mkTmux pkgs)];
+                OG_PROJECT_BIN = "${pickerChecked}/bin/og-project-bin";
+                OG_REMOTE_LAUNCHER = "${pickerChecked}/bin/og-remote-launcher";
+              } ''
+                cp -r ${scriptsSrc ["og-project.sh" "og-remote-open.sh"]} scripts
+                cp -r ${testsSrc ["og-project-open.bats"]} tests
+                export HOME=$TMPDIR/home
+                mkdir -p "$HOME"
+                bats tests/og-project-open.bats
+                touch $out
+              '';
+
             remote-bridge-integration-tests =
               pkgs.runCommand "remote-bridge-integration-tests" {
                 # tmux: same private, config-less server pattern as the other

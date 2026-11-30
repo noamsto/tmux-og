@@ -4,6 +4,8 @@ package main
 
 import (
 	"context"
+	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -40,6 +42,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return status(args[1:], opts, stdout, stderr)
 	case "refresh":
 		return refresh(args[1:], opts, stdout, stderr)
+	case "open":
+		return open(args[1:], opts, stdout, stderr)
+	case "attach":
+		return attachDetach(args[1:], opts, stdout, stderr, project.Attach)
+	case "detach":
+		return attachDetach(args[1:], opts, stdout, stderr, project.Detach)
 	}
 	_, _ = fmt.Fprint(stderr, project.Usage)
 	return 2
@@ -64,4 +72,80 @@ func status(args []string, _ options, stdout, stderr io.Writer) int {
 		opt.Query = args[0]
 	}
 	return project.Status(context.Background(), stdout, stderr, cfg, project.ExecRunner{}, opt)
+}
+
+// parseInterspersed parses fs over args with flags and positionals in any order: flag.FlagSet stops at the first positional.
+func parseInterspersed(fs *flag.FlagSet, args []string) ([]string, error) {
+	fs.SetOutput(io.Discard)
+	positionals := []string{}
+	for len(args) > 0 {
+		if err := fs.Parse(args); err != nil {
+			return []string{}, err
+		}
+		if fs.NArg() == 0 {
+			break
+		}
+		positionals = append(positionals, fs.Arg(0))
+		args = fs.Args()[1:]
+	}
+	return positionals, nil
+}
+
+func parseOpenArgs(args []string) (branch, projectQuery, host string, err error) {
+	fs := flag.NewFlagSet("open", flag.ContinueOnError)
+	fs.StringVar(&projectQuery, "project", "", "")
+	fs.StringVar(&host, "host", "", "")
+	positionals, err := parseInterspersed(fs, args)
+	if err != nil {
+		return "", "", "", err
+	}
+	if len(positionals) != 1 {
+		return "", "", "", fmt.Errorf("open takes exactly one branch, got %d", len(positionals))
+	}
+	return positionals[0], projectQuery, host, nil
+}
+
+// usageFailure prints the usage text for a parse error: help goes to stdout with 0, anything else to stderr with 2.
+func usageFailure(err error, stdout, stderr io.Writer) int {
+	if errors.Is(err, flag.ErrHelp) {
+		_, _ = fmt.Fprint(stdout, project.Usage)
+		return 0
+	}
+	_, _ = fmt.Fprint(stderr, project.Usage)
+	return 2
+}
+
+func open(args []string, opts options, stdout, stderr io.Writer) int {
+	branch, projectQuery, host, err := parseOpenArgs(args)
+	if err != nil {
+		return usageFailure(err, stdout, stderr)
+	}
+	cfg, err := project.LoadConfig()
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "og project: %v\n", err)
+		return 1
+	}
+	return project.Open(context.Background(), stdout, stderr, cfg, project.ExecRunner{}, project.OpenOptions{
+		Branch: branch, Project: projectQuery, Host: host, RemoteOpen: opts.remoteOpen,
+	})
+}
+
+type attachFunc func(context.Context, io.Writer, io.Writer, project.Config, project.ScriptRunner, project.AttachOptions) int
+
+func attachDetach(args []string, opts options, stdout, stderr io.Writer, verb attachFunc) int {
+	positionals, err := parseInterspersed(flag.NewFlagSet("attach", flag.ContinueOnError), args)
+	if err != nil {
+		return usageFailure(err, stdout, stderr)
+	}
+	if len(positionals) != 2 {
+		return usageFailure(fmt.Errorf("want <project> <host>, got %d arguments", len(positionals)), stdout, stderr)
+	}
+	cfg, err := project.LoadConfig()
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "og project: %v\n", err)
+		return 1
+	}
+	return verb(context.Background(), stdout, stderr, cfg, project.ExecRunner{}, project.AttachOptions{
+		Project: positionals[0], Host: positionals[1], RemoteOpen: opts.remoteOpen,
+	})
 }

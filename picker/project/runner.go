@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os/exec"
 	"strings"
 	"syscall"
@@ -38,9 +39,15 @@ var ErrInvalidHost = errors.New("invalid host alias")
 // Run runs argv in its own session and SIGKILLs the whole process group on cancel, so a remote
 // shell's child (a ProxyCommand, a git it started) cannot outlive the deadline holding the pipes.
 func (ExecRunner) Run(ctx context.Context, argv []string) (string, string, error) {
-	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...) //nolint:gosec // G204: argv from ProbeArgv/HeadsArgv/SSHArgv, run without a shell
+	return runArgv(ctx, argv, nil)
+}
+
+// runArgv is Run with an optional stdin; a nil stdin leaves the child on /dev/null.
+func runArgv(ctx context.Context, argv []string, stdin io.Reader) (string, string, error) {
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...) //nolint:gosec // G204: argv from ProbeArgv/HeadsArgv/SSHArgv/remoteScriptArgv, run without a shell
 	stdout := &cappedBuffer{max: MaxOutput}
 	stderr := &cappedBuffer{max: maxStderr}
+	cmd.Stdin = stdin
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
 	cmd.WaitDelay = waitDelay

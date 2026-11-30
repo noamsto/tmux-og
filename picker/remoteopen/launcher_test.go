@@ -514,6 +514,55 @@ func TestLauncherRefusals(t *testing.T) {
 	}
 }
 
+func TestLauncherLeafGuard(t *testing.T) {
+	stamped := "sid=$1\nleaf=github.com/o/r\n" + probeOut
+	newStamped := func(t *testing.T) *harness {
+		h := newHarness(t)
+		h.answer = func(c cmdSpec, line string) (string, int, bool) {
+			if c.Name == "ssh" && c.Stdin != nil && strings.Contains(*c.Stdin, ": og-probe;") {
+				return stamped, 0, true
+			}
+			return "", 0, false
+		}
+		return h
+	}
+	sshCalls := func(h *harness) int {
+		n := 0
+		for _, c := range h.rec.recorded() {
+			if c.Name == "ssh" {
+				n++
+			}
+		}
+		return n
+	}
+
+	t.Run("dedicated open of a leaf is refused", func(t *testing.T) {
+		h := newStamped(t)
+		if code := h.run("h", "work"); code != 1 {
+			t.Fatalf("exit %d, want 1", code)
+		}
+		if got, want := h.stderr.String(), "og-remote-open: h/work is a project leaf — use og project open\n"; got != want {
+			t.Fatalf("stderr %q, want %q", got, want)
+		}
+		if n := sshCalls(h); n != 1 {
+			t.Fatalf("ssh calls = %d, want 1: %q", n, h.rec.lines())
+		}
+		if len(h.launches) != 0 {
+			t.Fatalf("launches = %d, want 0", len(h.launches))
+		}
+	})
+
+	t.Run("placed open with its own project is admitted", func(t *testing.T) {
+		h := newStamped(t)
+		if code := h.run("h", "work", "--into", "dispatch", "--project", "github.com/o/r"); code != 0 {
+			t.Fatalf("exit %d, stderr %q", code, h.stderr)
+		}
+		if len(h.launches) != 1 {
+			t.Fatalf("launches = %d, want 1", len(h.launches))
+		}
+	})
+}
+
 func TestLauncherProbeStatusIsTheExit(t *testing.T) {
 	h := newHarness(t)
 	h.answer = func(c cmdSpec, line string) (string, int, bool) {
