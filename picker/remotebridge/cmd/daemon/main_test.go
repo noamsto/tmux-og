@@ -1143,3 +1143,17 @@ func TestValidPlacedHost(t *testing.T) {
 		}
 	}
 }
+
+func TestDefaultGfxCache(t *testing.T) {
+	xdg := t.TempDir()
+	t.Setenv("XDG_RUNTIME_DIR", xdg)
+	if got, want := defaultGfxCache(), filepath.Join(xdg, "og-gfx"); got != want {
+		t.Errorf("XDG_RUNTIME_DIR set: got %q, want %q", got, want)
+	}
+
+	t.Setenv("XDG_RUNTIME_DIR", "")
+	want := filepath.Join(os.TempDir(), fmt.Sprintf("og-gfx-%d", os.Getuid()))
+	if got := defaultGfxCache(); got != want {
+		t.Errorf("XDG_RUNTIME_DIR empty: got %q, want %q", got, want)
+	}
+}

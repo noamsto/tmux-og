@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -34,6 +36,77 @@ exec cat -- "$p"`
 // errUnfetchable marks a failure that repeating the same fetch cannot fix: the
 // remote file is gone or unreadable, over the cap, or the reply is malformed.
 var errUnfetchable = errors.New("remote file cannot be fetched")
+
+// errTooLarge is a reply that outgrew the local cap, whatever the remote said.
+var errTooLarge = fmt.Errorf("%w: reply exceeds the size cap", errUnfetchable)
+
+// headerAllowance covers the "<mtime> <size>\n" line ahead of the body.
+const headerAllowance = 64
+
+// cacheDirUID is the uid a cache dir must belong to; tests override it.
+var cacheDirUID = os.Getuid
+
+// PrepareCacheDir creates dir and refuses one another user could have planted
+// or can write to: the cache holds bytes a local terminal later renders.
+func PrepareCacheDir(dir string) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("cache dir %s is not a directory", dir)
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || int(st.Uid) != cacheDirUID() {
+		return fmt.Errorf("cache dir %s is not owned by the current user", dir)
+	}
+	if info.Mode().Perm()&0o077 != 0 {
+		return fmt.Errorf("cache dir %s is accessible to group or others", dir)
+	}
+	return nil
+}
+
+// readCapped reads r to EOF but never past limit+1 bytes, so an unbounded
+// stream cannot be buffered whole.
+func readCapped(r io.Reader, limit int64) ([]byte, error) {
+	b, err := io.ReadAll(io.LimitReader(r, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(b)) > limit {
+		return nil, errTooLarge
+	}
+	return b, nil
+}
+
+// cacheName is the cache file name for a "<remote>\x00<header>" key.
+func cacheName(ck string) string {
+	sum := sha256.Sum256([]byte(ck))
+	return hex.EncodeToString(sum[:])[:32] + ".bin"
+}
+
+// writeCached publishes body at local via a temp file and rename, so a symlink
+// planted at local is replaced rather than followed.
+func writeCached(dir, local string, body []byte) error {
+	tmp, err := os.CreateTemp(dir, ".fetch-*")
+	if err != nil {
+		return err
+	}
+	_, err = tmp.Write(body)
+	if cerr := tmp.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(tmp.Name(), local)
+	}
+	if err != nil {
+		_ = os.Remove(tmp.Name())
+	}
+	return err
+}
 
 // cachePrune is the total-bytes ceiling for the fetch cache, and how often
 // (in fetches) it is enforced.
@@ -85,10 +158,31 @@ type fetchCall struct {
 func NewSSHFetcher(host string, ctlSock func() string, cacheDir string, maxBytes int64) *SSHFetcher {
 	f := &SSHFetcher{Host: host, CtlSock: ctlSock, CacheDir: cacheDir, MaxBytes: maxBytes}
 	f.Run = func(ctx context.Context, args ...string) ([]byte, error) {
-		return exec.CommandContext(ctx, "ssh", args...).Output() //nolint:gosec // argv is fixed or config-derived and exec'd directly, no shell
+		// Cancelling on overflow kills ssh instead of letting it stream on.
+		ctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, "ssh", args...) //nolint:gosec // argv is fixed or config-derived and exec'd directly, no shell
+		stdout, err := cmd.StdoutPipe()
+		if err != nil {
+			return nil, err
+		}
+		if err := cmd.Start(); err != nil {
+			return nil, err
+		}
+		out, err := readCapped(stdout, f.MaxBytes+headerAllowance)
+		if err != nil {
+			cancel()
+			_ = cmd.Wait()
+			return nil, err
+		}
+		if err := cmd.Wait(); err != nil {
+			return nil, err
+		}
+		return out, nil
 	}
-	_ = os.MkdirAll(cacheDir, 0o700)
-	f.prune()
+	if PrepareCacheDir(cacheDir) == nil {
+		f.prune()
+	}
 	return f
 }
 
@@ -175,7 +269,7 @@ func (f *SSHFetcher) LocalizeBatch(ctx context.Context, remotes []string) ([]str
 // caller's cached "<mtime> <size>" (empty when never fetched); the maps are
 // re-locked for the bookkeeping after the transfer.
 func (f *SSHFetcher) fetch(ctx context.Context, remote, key string) (string, error) {
-	if err := os.MkdirAll(f.CacheDir, 0o700); err != nil {
+	if err := PrepareCacheDir(f.CacheDir); err != nil {
 		return "", fmt.Errorf("fetch %s: %w", remote, err)
 	}
 
@@ -215,6 +309,10 @@ func (f *SSHFetcher) fetch(ctx context.Context, remote, key string) (string, err
 		return "", fmt.Errorf("fetch %s: %w: bad header %q", remote, errUnfetchable, hdr)
 	}
 
+	if int64(len(body)) > f.MaxBytes {
+		return "", fmt.Errorf("fetch %s: %w", remote, errTooLarge)
+	}
+
 	ck := remote + "\x00" + hdr
 	if len(body) == 0 {
 		// The remote skipped the transfer because our cached key matched.
@@ -240,9 +338,8 @@ func (f *SSHFetcher) fetch(ctx context.Context, remote, key string) (string, err
 		return "", fmt.Errorf("fetch %s: empty reply for an empty key, refetching next time", remote)
 	}
 
-	sum := sha256.Sum256([]byte(ck))
-	local := filepath.Join(f.CacheDir, hex.EncodeToString(sum[:])[:32]+".bin")
-	if err := os.WriteFile(local, body, 0o600); err != nil {
+	local := filepath.Join(f.CacheDir, cacheName(ck))
+	if err := writeCached(f.CacheDir, local, body); err != nil {
 		return "", fmt.Errorf("fetch %s: %w", remote, err)
 	}
 	f.mu.Lock()

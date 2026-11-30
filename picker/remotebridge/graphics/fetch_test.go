@@ -16,7 +16,7 @@ import (
 )
 
 func TestFetcherWritesBytesToCacheAndReturnsLocalPath(t *testing.T) {
-	dir := t.TempDir()
+	dir := privateTempDir(t)
 	var gotArgs []string
 	f := &SSHFetcher{
 		Host: "g6", CtlSock: func() string { return "/run/x.sock" }, CacheDir: dir, MaxBytes: 1 << 20,
@@ -47,7 +47,7 @@ func TestFetcherWritesBytesToCacheAndReturnsLocalPath(t *testing.T) {
 func TestFetcherRefusesBackslashWithoutRunningSSH(t *testing.T) {
 	var runs int
 	reply := "1700000000 5\nHELLO"
-	f := &SSHFetcher{Host: "g6", CacheDir: t.TempDir(), MaxBytes: 1 << 20,
+	f := &SSHFetcher{Host: "g6", CacheDir: privateTempDir(t), MaxBytes: 1 << 20,
 		Run: func(context.Context, ...string) ([]byte, error) {
 			runs++
 			return []byte(reply), nil
@@ -73,7 +73,7 @@ func TestFetcherRefusesBackslashWithoutRunningSSH(t *testing.T) {
 // that goes back to returning "" must omit -S exactly like the old
 // empty-string field did.
 func TestFetcherReadsCtlSockAtCallTimeAndFallsBackWhenEmpty(t *testing.T) {
-	dir := t.TempDir()
+	dir := privateTempDir(t)
 	sock := "/run/first.sock"
 	var gotArgs []string
 	f := &SSHFetcher{
@@ -111,7 +111,7 @@ func TestFetcherReadsCtlSockAtCallTimeAndFallsBackWhenEmpty(t *testing.T) {
 // A nil CtlSock (every caller with no ssh transport at all) must behave
 // exactly like the old empty-string field: no -S added.
 func TestFetcherNilCtlSockOmitsDashS(t *testing.T) {
-	dir := t.TempDir()
+	dir := privateTempDir(t)
 	var gotArgs []string
 	f := &SSHFetcher{Host: "g6", CacheDir: dir, MaxBytes: 1 << 20, Run: func(ctx context.Context, args ...string) ([]byte, error) {
 		gotArgs = args
@@ -132,7 +132,7 @@ func TestFetcherNilCtlSockOmitsDashS(t *testing.T) {
 // bounded one — not the caller's, whose deadline must not kill a transfer
 // that is warming the cache for the next repaint.
 func TestFetcherThreadsABoundedContextToRun(t *testing.T) {
-	dir := t.TempDir()
+	dir := privateTempDir(t)
 	var gotCtx context.Context
 	f := &SSHFetcher{Host: "g6", CacheDir: dir, MaxBytes: 1 << 20, Run: func(ctx context.Context, args ...string) ([]byte, error) {
 		gotCtx = ctx
@@ -158,7 +158,7 @@ func TestFetcherThreadsABoundedContextToRun(t *testing.T) {
 // header-only hit instead of paying a second full transfer that would time
 // out again (#558).
 func TestFetcherTimedOutFetchWarmsTheCache(t *testing.T) {
-	dir := t.TempDir()
+	dir := privateTempDir(t)
 	release := make(chan struct{})
 	var runs atomic.Int32
 	f := &SSHFetcher{Host: "g6", CacheDir: dir, MaxBytes: 1 << 20, Run: func(ctx context.Context, args ...string) ([]byte, error) {
@@ -200,7 +200,7 @@ func TestFetcherTimedOutFetchWarmsTheCache(t *testing.T) {
 }
 
 func TestFetcherSecondCallIsAHitAndTransfersNothing(t *testing.T) {
-	dir := t.TempDir()
+	dir := privateTempDir(t)
 	calls := 0
 	f := &SSHFetcher{
 		Host: "g6", CacheDir: dir, MaxBytes: 1 << 20,
@@ -228,7 +228,7 @@ func TestFetcherSecondCallIsAHitAndTransfersNothing(t *testing.T) {
 }
 
 func TestFetcherTreatsAChangedMtimeAsANewFile(t *testing.T) {
-	dir := t.TempDir()
+	dir := privateTempDir(t)
 	calls := 0
 	f := &SSHFetcher{
 		Host: "g6", CacheDir: dir, MaxBytes: 1 << 20,
@@ -252,7 +252,7 @@ func TestFetcherTreatsAChangedMtimeAsANewFile(t *testing.T) {
 }
 
 func TestFetcherRejectsOversizeAndBadReplies(t *testing.T) {
-	dir := t.TempDir()
+	dir := privateTempDir(t)
 	// Over the cap the remote script exits 3 without cat-ing, which surfaces as
 	// a non-zero ssh exit.
 	over := &SSHFetcher{Host: "g6", CacheDir: dir, MaxBytes: 4, Run: func(context.Context, ...string) ([]byte, error) {
@@ -273,7 +273,7 @@ func TestFetcherRejectsOversizeAndBadReplies(t *testing.T) {
 // or LocalizeBatch's goroutines would serialize behind the slowest fetch and
 // the batch would cost N round-trips again.
 func TestFetcherLocalizeRunsConcurrently(t *testing.T) {
-	dir := t.TempDir()
+	dir := privateTempDir(t)
 	started := make(chan string, 2)
 	release := make(chan struct{})
 	f := &SSHFetcher{Host: "g6", CacheDir: dir, MaxBytes: 1 << 20, Run: func(ctx context.Context, args ...string) ([]byte, error) {
@@ -314,7 +314,7 @@ func TestFetcherLocalizeRunsConcurrently(t *testing.T) {
 // Two concurrent fetches of the SAME path share one ssh round-trip: the
 // second waits on the first's outcome rather than double-transferring.
 func TestFetcherDedupsConcurrentFetchesOfOnePath(t *testing.T) {
-	dir := t.TempDir()
+	dir := privateTempDir(t)
 	var runs atomic.Int32
 	release := make(chan struct{})
 	f := &SSHFetcher{Host: "g6", CacheDir: dir, MaxBytes: 1 << 20, Run: func(ctx context.Context, args ...string) ([]byte, error) {
@@ -349,7 +349,7 @@ func TestFetcherDedupsConcurrentFetchesOfOnePath(t *testing.T) {
 }
 
 func TestFetcherRecoversWhenTheCachedCopyIsGone(t *testing.T) {
-	dir := t.TempDir()
+	dir := privateTempDir(t)
 	var calls atomic.Int32
 	f := &SSHFetcher{Host: "g6", CacheDir: dir, MaxBytes: 1 << 20, Run: func(_ context.Context, args ...string) ([]byte, error) {
 		calls.Add(1)
@@ -380,7 +380,7 @@ func TestFetcherRecoversWhenTheCachedCopyIsGone(t *testing.T) {
 // that branch would recurse forever.
 func TestFetcherZeroByteFileDoesNotLoop(t *testing.T) {
 	var calls atomic.Int32
-	f := &SSHFetcher{Host: "g6", CacheDir: t.TempDir(), MaxBytes: 1 << 20, Run: func(context.Context, ...string) ([]byte, error) {
+	f := &SSHFetcher{Host: "g6", CacheDir: privateTempDir(t), MaxBytes: 1 << 20, Run: func(context.Context, ...string) ([]byte, error) {
 		calls.Add(1)
 		return []byte("1700000000 0\n"), nil
 	}}
@@ -419,7 +419,7 @@ func TestFetcherClassifiesDefinitiveFailures(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			f := &SSHFetcher{Host: "g6", CacheDir: t.TempDir(), MaxBytes: 1 << 20, Run: func(context.Context, ...string) ([]byte, error) {
+			f := &SSHFetcher{Host: "g6", CacheDir: privateTempDir(t), MaxBytes: 1 << 20, Run: func(context.Context, ...string) ([]byte, error) {
 				return []byte(tt.out), tt.err
 			}}
 			_, err := f.Localize(context.Background(), "/tmp/a.png")
@@ -449,4 +449,190 @@ func TestShQuoteSurvivesSSHsDoubleParse(t *testing.T) {
 	if string(out) != weird {
 		t.Fatalf("round-trip = %q, want %q", out, weird)
 	}
+}
+
+func TestPrepareCacheDir(t *testing.T) {
+	mk := func(t *testing.T, mode os.FileMode) string {
+		d := filepath.Join(t.TempDir(), "c")
+		if err := os.Mkdir(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(d, mode); err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	cases := []struct {
+		name  string
+		setup func(t *testing.T) string
+		uid   func() int
+		ok    bool
+	}{
+		{"missing dir is created", func(t *testing.T) string { return filepath.Join(t.TempDir(), "new", "c") }, nil, true},
+		{"private dir", func(t *testing.T) string { return mk(t, 0o700) }, nil, true},
+		{"world-writable", func(t *testing.T) string { return mk(t, 0o777) }, nil, false},
+		{"group-readable", func(t *testing.T) string { return mk(t, 0o750) }, nil, false},
+		{"foreign owner", func(t *testing.T) string { return mk(t, 0o700) }, func() int { return os.Getuid() + 1 }, false},
+		{"symlink to a real dir", func(t *testing.T) string {
+			link := filepath.Join(t.TempDir(), "link")
+			if err := os.Symlink(t.TempDir(), link); err != nil {
+				t.Fatal(err)
+			}
+			return link
+		}, nil, false},
+		{"regular file", func(t *testing.T) string {
+			p := filepath.Join(t.TempDir(), "f")
+			if err := os.WriteFile(p, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			return p
+		}, nil, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			dir := c.setup(t)
+			if c.uid != nil {
+				old := cacheDirUID
+				cacheDirUID = c.uid
+				t.Cleanup(func() { cacheDirUID = old })
+			}
+			err := PrepareCacheDir(dir)
+			if (err == nil) != c.ok {
+				t.Fatalf("err=%v, want ok=%v", err, c.ok)
+			}
+			if c.name == "missing dir is created" {
+				if info, serr := os.Stat(dir); serr != nil || info.Mode().Perm() != 0o700 {
+					t.Fatalf("created dir: %v %v", info, serr)
+				}
+			}
+		})
+	}
+}
+
+func TestFetcherRefusedCacheDirNeverRunsSSH(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "c")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	var runs int
+	f := &SSHFetcher{Host: "g6", CacheDir: dir, MaxBytes: 1 << 20,
+		Run: func(context.Context, ...string) ([]byte, error) {
+			runs++
+			return []byte("1700000000 5\nHELLO"), nil
+		}}
+	if _, err := f.Localize(context.Background(), "/tmp/a.png"); err == nil || runs != 0 {
+		t.Fatalf("err=%v runs=%d", err, runs)
+	}
+}
+
+func TestFetcherReplacesAPlantedSymlinkWithoutFollowingIt(t *testing.T) {
+	dir := privateTempDir(t)
+	victim := filepath.Join(t.TempDir(), "victim")
+	if err := os.WriteFile(victim, []byte("KEEP"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(victim, filepath.Join(dir, cacheName("/tmp/a.png\x001700000000 5"))); err != nil {
+		t.Fatal(err)
+	}
+	f := &SSHFetcher{Host: "g6", CacheDir: dir, MaxBytes: 1 << 20,
+		Run: func(context.Context, ...string) ([]byte, error) {
+			return []byte("1700000000 5\nHELLO"), nil
+		}}
+	local, err := f.Localize(context.Background(), "/tmp/a.png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(victim); string(b) != "KEEP" {
+		t.Fatalf("symlink target overwritten: %q", b)
+	}
+	info, err := os.Lstat(local)
+	if err != nil || !info.Mode().IsRegular() {
+		t.Fatalf("local not a regular file: %v %v", info, err)
+	}
+	if b, _ := os.ReadFile(local); string(b) != "HELLO" {
+		t.Fatalf("local content = %q", b)
+	}
+}
+
+func TestFetcherRejectsBodyOverMaxBytesFromRun(t *testing.T) {
+	f := &SSHFetcher{Host: "g6", CacheDir: privateTempDir(t), MaxBytes: 4,
+		Run: func(context.Context, ...string) ([]byte, error) {
+			return []byte("1700000000 5\nHELLO"), nil
+		}}
+	if _, err := f.Localize(context.Background(), "/tmp/a.png"); !errors.Is(err, errUnfetchable) {
+		t.Fatalf("err=%v, want errUnfetchable", err)
+	}
+}
+
+type endlessReader struct{ read int64 }
+
+func (r *endlessReader) Read(p []byte) (int, error) {
+	r.read += int64(len(p))
+	return len(p), nil
+}
+
+func TestReadCappedNeverReadsPastLimitPlusOne(t *testing.T) {
+	r := &endlessReader{}
+	if _, err := readCapped(r, 1000); !errors.Is(err, errTooLarge) {
+		t.Fatalf("err=%v, want errTooLarge", err)
+	}
+	if r.read > 1001 {
+		t.Fatalf("read %d bytes, want <= 1001", r.read)
+	}
+	if b, err := readCapped(strings.NewReader("abc"), 3); err != nil || string(b) != "abc" {
+		t.Fatalf("at-limit read = %q, %v", b, err)
+	}
+}
+
+// privateTempDir is a 0700 dir: t.TempDir's subdirectories follow the umask,
+// and PrepareCacheDir refuses a cache dir open to group or others.
+func privateTempDir(t *testing.T) string {
+	d := t.TempDir()
+	if err := os.Chmod(d, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
+// fakeSSH puts an executable `ssh` running script ahead of the real one on PATH.
+func fakeSSH(t *testing.T, script string) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "ssh"), []byte("#!/bin/sh\n"+script+"\n"), 0o700); err != nil { //nolint:gosec // test stub must be executable
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+func TestSSHFetcherRun(t *testing.T) {
+	const header = "1700000000 9999\n"
+	run := func(t *testing.T, script string) (context.Context, []byte, error) {
+		fakeSSH(t, script)
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		t.Cleanup(cancel)
+		out, err := NewSSHFetcher("h", nil, privateTempDir(t), 1024).Run(ctx, "x")
+		return ctx, out, err
+	}
+
+	t.Run("overflow kills ssh", func(t *testing.T) {
+		ctx, _, err := run(t, "printf '"+header+"'; exec yes")
+		if !errors.Is(err, errTooLarge) || ctx.Err() != nil {
+			t.Fatalf("err = %v, ctx = %v; want errTooLarge before the deadline", err, ctx.Err())
+		}
+	})
+	t.Run("exactly the cap", func(t *testing.T) {
+		_, out, err := run(t, "printf '"+header+"'; head -c 1024 /dev/zero")
+		if err != nil || len(out) != len(header)+1024 {
+			t.Fatalf("len = %d, err = %v", len(out), err)
+		}
+	})
+	t.Run("exit code survives", func(t *testing.T) {
+		_, _, err := run(t, "exit 3")
+		var ec interface{ ExitCode() int }
+		if !errors.As(err, &ec) || ec.ExitCode() != 3 {
+			t.Fatalf("err = %v, want exit code 3", err)
+		}
+	})
 }

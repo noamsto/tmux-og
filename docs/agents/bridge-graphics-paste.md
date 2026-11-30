@@ -275,9 +275,9 @@ option.
 - **`Replay` re-localises a vanished cache copy (#1304).** It stats each
   retained file-backed store's local copy and refetches a missing one from its
   remote path, all in one batch under a single `fetchTimeout`. Files vanish
-  because the shared `/tmp/og-gfx` is pruned by every pane's fetcher, oldest
-  *write* first (a cache hit never refreshes mtime), and by OS tmp cleaners. A
-  definitive failure (remote exit 1/3, bad header) evicts the store; a
+  because the cache is pruned by every pane's fetcher, oldest *write* first (a
+  cache hit never refreshes mtime), and by OS tmp cleaners. A definitive failure
+  (remote exit 1/3, bad header, a reply over the cap) evicts the store; a
   transient one (deadline, ssh 255) keeps it and skips this replay. The sink
   refreshes `hasImages` after the replay too.
 - **Sixel over the bridge is megabytes per repaint**, not the short path
@@ -297,6 +297,13 @@ option.
   cache and a hung ssh dies at 60s. A header-only reply
   for a key whose local copy is gone refetches in the same call (#1304); an
   empty-key empty reply — a zero-byte file — errors transiently, no retry.
+  The cache defaults to `$XDG_RUNTIME_DIR/og-gfx`, else `os.TempDir()/og-gfx-<uid>`
+  (`-gfx-cache` / `OG_BRIDGE_GFX_CACHE` override it). The daemon refuses a dir
+  that is a symlink, not a directory, foreign-owned or group/other-accessible,
+  overrides included: fetching is disabled and every proxy runs relay-only.
+  Cache files are written via temp file + rename, so a planted symlink is
+  replaced, not followed. A reply over `-gfx-max-bytes` kills the ssh and is a
+  definitive failure; ssh stderr is discarded.
 - **Coalescing** drops a store a later one in the same batch supersedes — a
   batch is whatever one `Scanner.Feed` call returns, which in the daemon's
   wiring is one pump-drain's worth (every queued `FrameOutput` handed to the

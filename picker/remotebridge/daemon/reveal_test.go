@@ -504,7 +504,7 @@ func TestReseedRevealedReplaysBeforeSeed(t *testing.T) {
 		defer func() { _ = peer.Close() }()
 
 		png := []byte("\x89PNG fake")
-		cache := t.TempDir()
+		cache := privateTempDir(t)
 		f := &graphics.SSHFetcher{
 			Host: "fake", CacheDir: cache, MaxBytes: 1 << 20,
 			Run: func(_ context.Context, args ...string) ([]byte, error) {
@@ -582,7 +582,7 @@ func TestReseedRevealedReplaysBeforeSeed(t *testing.T) {
 		defer func() { _ = local.Close() }()
 		defer func() { _ = peer.Close() }()
 
-		cache := t.TempDir()
+		cache := privateTempDir(t)
 		f := &graphics.SSHFetcher{
 			Host: "fake", CacheDir: cache, MaxBytes: 1 << 20,
 			Run: func(_ context.Context, args ...string) ([]byte, error) {

@@ -12,8 +12,18 @@ import (
 	"github.com/noamsto/tmux-og/picker/remotebridge/graphics"
 )
 
+// privateTempDir is a 0700 dir: t.TempDir's subdirectories follow the umask,
+// and PrepareCacheDir refuses a cache dir open to group or others.
+func privateTempDir(t *testing.T) string {
+	d := t.TempDir()
+	if err := os.Chmod(d, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
 func TestGraphicsEndToEndThroughASink(t *testing.T) {
-	cache := t.TempDir()
+	cache := privateTempDir(t)
 	png := []byte("\x89PNG fake")
 	f := &graphics.SSHFetcher{
 		Host: "fake", CacheDir: cache, MaxBytes: 1 << 20,

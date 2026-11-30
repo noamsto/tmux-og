@@ -1,0 +1,14 @@
+direction: right
+flag: "main.go defaultGfxCache()\n$XDG_RUNTIME_DIR/og-gfx\nelse TempDir/og-gfx-<uid>" {style.stroke: "#40a02b"}
+prep: "graphics.PrepareCacheDir\nmkdir 0700 + Lstat:\nno symlink, dir, own uid, no g/o bits" {style.stroke: "#40a02b"}
+relay: "refused: log once,\nproxy relay-only" {style.stroke: "#40a02b"}
+run: "Run: stdout via LimitReader\n(MaxBytes + header + 1)" {style.stroke: "#40a02b"}
+remote: "remote sh: remoteFetch"
+check: "fetch: body > MaxBytes\n→ errUnfetchable" {style.stroke: "#40a02b"}
+write: "CreateTemp + Rename\n(replaces symlink, never follows)" {style.stroke: "#40a02b"}
+flag -> prep
+prep -> relay: "invalid"
+prep -> run: "ok (rechecked per fetch)"
+run -> remote
+remote -> run: "bounded read"
+run -> check -> write

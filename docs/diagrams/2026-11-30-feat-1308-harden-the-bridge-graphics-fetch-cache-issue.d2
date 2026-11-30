@@ -1,0 +1,13 @@
+direction: right
+flag: "main.go -gfx-cache\ndefault os.TempDir()/og-gfx\n(shared, no uid)"
+mk: "NewSSHFetcher / fetch\nos.MkdirAll(0700)\n(accepts foreign dir)"
+run: "Run: exec ... .Output()\n(buffers all stdout)"
+remote: "remote sh: remoteFetch\nexit 3 if size > MaxBytes"
+write: "os.WriteFile(local, 0600)\n(follows planted symlink)"
+attacker: "other local user" {style.stroke: "#d20f39"}
+flag -> mk
+mk -> run
+run -> remote: "MaxBytes only here"
+remote -> run: "unbounded body" {style.stroke: "#d20f39"}
+run -> write
+attacker -> flag: "pre-creates dir,\nplants symlinks" {style.stroke: "#d20f39"}
