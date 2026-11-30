@@ -773,8 +773,6 @@ func TestWatchRevealPublishesShownWindows(t *testing.T) {
 // with no hide/reveal in between.
 func TestRevealRetriesADeferredReplayWhenTheFetchLands(t *testing.T) {
 	local, peer := net.Pipe()
-	defer func() { _ = local.Close() }()
-	defer func() { _ = peer.Close() }()
 
 	png := []byte("\x89PNG fake")
 	release := make(chan struct{})
@@ -811,11 +809,19 @@ func TestRevealRetriesADeferredReplayWhenTheFetchLands(t *testing.T) {
 		default:
 		}
 	})
-	defer func() { sink.Close(); sink.Wait() }()
+	// The pipes close first so a pump blocked writing to an unread peer fails
+	// its write instead of leaving sink.Wait parked.
+	defer func() {
+		_ = local.Close()
+		_ = peer.Close()
+		sink.Close()
+		sink.Wait()
+	}()
 
 	_, _ = sink.Write(testKittyStore("9"))
+	_ = peer.SetDeadline(time.Now().Add(5 * time.Second))
 	if _, err := wire.ReadFrame(peer); err != nil {
-		t.Fatalf("read store: %v", err)
+		t.Fatalf("the store frame never reached the peer: %v", err)
 	}
 	entries, err := os.ReadDir(cache)
 	if err != nil || len(entries) == 0 {
