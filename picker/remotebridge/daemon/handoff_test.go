@@ -16,6 +16,7 @@ const (
 	hoPR     = "enter\t" + `{"repo":"o/n","kind":"pr","target":"feat/x","pr":7,"args":["switch","feat/x"],"key":"enter"}`
 	hoFork   = "enter\t" + `{"repo":"o/n","kind":"pr","target":"pr:7","pr":7,"args":["switch","pr:7"],"key":"enter"}`
 	hoIssue  = "enter\t" + `{"repo":"o/n","kind":"issue","target":"feat/9-x","args":["switch","-c","feat/9-x"],"key":"enter"}`
+	hoRepo   = "enter\t" + `{"repo":"o/n","kind":"repo","target":"^","args":["switch","^"],"key":"enter"}`
 	hoOdd    = "enter\t" + `{"repo":"o/n","kind":"pr","target":"feat/a+b@c.d-1","pr":7,"args":["switch","feat/a+b@c.d-1"],"key":"enter"}`
 	hoOddRef = "feat/a+b@c.d-1"
 )
@@ -35,6 +36,7 @@ func TestParseHandoffAccepts(t *testing.T) {
 	}{
 		{"same-repo pr", []string{hoPR}, []handoffEntry{{repo: "o/n", mode: "switch", target: "feat/x", pr: 7}}},
 		{"fork pr", []string{hoFork}, []handoffEntry{{repo: "o/n", mode: "switch", target: "pr:7", pr: 7}}},
+		{"repo default branch", []string{hoRepo}, []handoffEntry{{repo: "o/n", mode: "switch", target: "^"}}},
 		{"issue creates", []string{hoIssue}, []handoffEntry{{repo: "o/n", mode: "create", target: "feat/9-x"}}},
 		{"unusual in-charset branch", []string{hoOdd}, []handoffEntry{{repo: "o/n", mode: "switch", target: hoOddRef, pr: 7}}},
 		{"255-byte branch", []string{hoBranch(long)}, []handoffEntry{{repo: "o/n", mode: "switch", target: long, pr: 7}}},
@@ -96,6 +98,12 @@ func TestParseHandoffRejects(t *testing.T) {
 		{"args not a switch", []string{pr("o/n", "pr", "feat/x", `,"pr":7`, `["remove","feat/x"]`, "enter")}, `["remove" "feat/x"]`},
 		{"create on a pr kind", []string{pr("o/n", "pr", "x", `,"pr":7`, `["switch","-c","x"]`, "enter")}, `["switch" "-c" "x"]`},
 		{"target is not the last arg", []string{pr("o/n", "pr", "feat/x", `,"pr":7`, `["switch","feat/y"]`, "enter")}, `["switch" "feat/y"]`},
+		{"repo target not ^", []string{pr("o/n", "repo", "main", ``, `["switch","main"]`, "enter")}, "bad target"},
+		{"repo with a pr", []string{pr("o/n", "repo", "^", `,"pr":3`, `["switch","^"]`, "enter")}, "repo entry with pr 3"},
+		{"repo create", []string{pr("o/n", "repo", "^", ``, `["switch","-c","^"]`, "enter")}, `["switch" "-c" "^"]`},
+		{"^ on a pr", []string{pr("o/n", "pr", "^", `,"pr":7`, `["switch","^"]`, "enter")}, "bad target"},
+		{"^ on an issue", []string{pr("o/n", "issue", "^", ``, `["switch","^"]`, "enter")}, "bad target"},
+		{"^ create on an issue", []string{pr("o/n", "issue", "^", ``, `["switch","-c","^"]`, "enter")}, "bad target"},
 		{"command substitution", []string{hoBranch("$(touch pwned)")}, "entry 1"},
 		{"semicolon", []string{hoBranch("a;b")}, "entry 1"},
 		{"single quote", []string{hoBranch("a'b")}, "entry 1"},
@@ -400,6 +408,12 @@ func TestHandoffScriptRuns(t *testing.T) {
 			origins: [][2]string{{".", "git@github.com:o/n.git"}},
 			entries: []handoffEntry{{repo: "o/n", mode: "create", target: "feat/9-x"}},
 			want:    [][]string{{"-C", ".", "switch", "-c", "feat/9-x"}},
+		},
+		{
+			name:    "repo switches to the default branch",
+			origins: [][2]string{{".", "git@github.com:o/n.git"}},
+			entries: []handoffEntry{{repo: "o/n", mode: "switch", target: "^"}},
+			want:    [][]string{{"-C", ".", "switch", "^"}},
 		},
 		{
 			name:    "other repo under the root",

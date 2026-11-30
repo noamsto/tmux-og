@@ -11,7 +11,7 @@ import (
 )
 
 // handoffEntry is one validated prdash worktree hand-off: mode is "switch" or
-// "create" (wt switch -c), pr is 0 for an issue.
+// "create" (wt switch -c), pr is 0 for an issue or a repo.
 type handoffEntry struct {
 	repo, mode, target string
 	pr                 int
@@ -45,7 +45,9 @@ var (
 // line rejects the whole batch, so nothing runs on the remote unless every
 // entry would. Every value it returns is drawn from a charset holding nothing
 // tmux, fish or sh treats specially — no quote, backslash, #, $, space or
-// leading - — which is what lets handoffCommand single-quote them as-is.
+// leading - — which is what lets handoffCommand single-quote them as-is. The one
+// extra value is ^ (the default branch), for a repo entry only; it is just as
+// inert inside single quotes.
 func parseHandoff(lines []string) ([]handoffEntry, error) {
 	if len(lines) < 1 || len(lines) > maxHandoffEntries {
 		return nil, fmt.Errorf("handoff: want 1..%d entries, got %d", maxHandoffEntries, len(lines))
@@ -97,6 +99,10 @@ func parseHandoffLine(line string) (handoffEntry, error) {
 		if w.PR != 0 {
 			return handoffEntry{}, fmt.Errorf("issue entry with pr %d", w.PR)
 		}
+	case "repo":
+		if w.PR != 0 {
+			return handoffEntry{}, fmt.Errorf("repo entry with pr %d", w.PR)
+		}
 	default:
 		return handoffEntry{}, fmt.Errorf("bad kind %q", w.Kind)
 	}
@@ -120,9 +126,13 @@ func parseHandoffLine(line string) (handoffEntry, error) {
 	return handoffEntry{repo: w.Repo, mode: mode, target: w.Target, pr: w.PR}, nil
 }
 
-// validHandoffTarget accepts pr:<pr> for a pr entry, or a branch name that is
-// both in safeHeadRef's charset and one git could hold.
+// validHandoffTarget accepts ^ for a repo entry (and only there), pr:<pr> for a
+// pr entry, or a branch name that is both in safeHeadRef's charset and one git
+// could hold.
 func validHandoffTarget(t, kind string, pr int) bool {
+	if kind == "repo" {
+		return t == "^"
+	}
 	if handoffPRRe.MatchString(t) {
 		return kind == "pr" && t == "pr:"+strconv.Itoa(pr)
 	}
