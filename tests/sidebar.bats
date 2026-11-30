@@ -140,8 +140,15 @@ width_of() { tmux display-message -p -t "$1" '#{pane_width}'; }
 # manifest <pane>: a non-empty manifest for the pane's key.
 manifest() { echo '{}' >"$MANIFESTS/$SRV-${1#%}.jsonl"; }
 
-# no_crew: PATH without the crew stub.
-no_crew() { PATH="${PATH/"$CREW_DIR:"/}"; }
+# no_crew: PATH without any crew, the stub or one on the host's own PATH.
+no_crew() {
+	local dir kept=()
+	local IFS=:
+	for dir in $PATH; do
+		[[ -x $dir/crew ]] || kept+=("$dir")
+	done
+	PATH="${kept[*]}"
+}
 
 # side_pane <label|key> <owner> <axis>: a hand-made tiled side pane.
 hand_dash() {
@@ -361,6 +368,18 @@ float_pane() { tmux new-pane -d -t "$WIN" -P -F '#{pane_id}' 'sleep 3600'; }
 	[ "$(slot_id)" = "$s" ]
 	[ "$(opt "$s" @og_sidebar)" = dash ]
 	msg_logged "no pane beside the sidebar to hold the other view"
+}
+
+@test "a switch pressed in a float with no live owner picks the slot's left neighbour, not the first pane" {
+	# Layout A|B|dash: A is the first tiled pane, B is the one beside the slot.
+	local dash b f
+	dash="$(tmux split-window -h -d -l 64 -t "$OWNER" -P -F '#{pane_id}' 'sleep 3600')"
+	tmux set-option -p -t "$dash" @pane_label crew-dash-side
+	b="$(tmux split-window -h -d -l 84 -t "$OWNER" -P -F '#{pane_id}' 'sleep 3600')"
+	f="$(float_pane)"
+	manifest "$b"
+	sb images "$f"
+	[ "$(cat "$TOGGLE_LOG")" = "AEYE_SPLIT=side AEYE_FLOAT=never AEYE_BRIDGED= TMUX_PANE=$b" ]
 }
 
 @test "adoption: a hand-made side dash becomes the images slot" {
