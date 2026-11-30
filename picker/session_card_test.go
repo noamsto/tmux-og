@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/noamsto/tmux-og/picker/probekit"
 )
 
 func cardWin(idx int, name string, mod func(*windowData)) cardWindow {
@@ -154,6 +156,9 @@ func cardRow(sess string, idx int, name, pane string, extra ...string) string {
 	f := make([]string, 38)
 	f[0], f[1], f[2], f[3], f[4], f[5] = sess, strconv.Itoa(idx), name, "0", "zsh", "1"
 	f[37] = "@1"
+	if len(extra) == 0 {
+		extra = []string{""}
+	}
 	return strings.Join(append(f, append([]string{"1000", pane}, extra...)...), "|")
 }
 
@@ -326,5 +331,72 @@ func TestParseSessionCardMirrorPathAndActivity(t *testing.T) {
 	card, _, ok := parseSessionCard(out, testSep)
 	if !ok || card.path != "/remote/p" || card.windows[0].activity != 900 {
 		t.Errorf("mirror path/activity wrong: ok=%v %+v", ok, card)
+	}
+}
+
+func TestSessionCardPlacedWindowShowsHostColumn(t *testing.T) {
+	c := sessionCard{windows: []cardWindow{
+		cardWin(1, "editor", nil),
+		{w: cardWin(2, "日本語", func(w *windowData) { w.bridgeWin = true; w.bridgeHost = "lab"; w.bridgeName = "remote" }).w, activity: 1000 - 17*60 + 60, placed: true},
+	}}
+	lines := renderTestCard(c, 100)
+	var rows []string
+	for _, l := range lines {
+		if strings.HasSuffix(strings.TrimRight(l, " "), "17m") {
+			rows = append(rows, l)
+		}
+	}
+	if len(rows) != 2 {
+		t.Fatalf("expected 2 window rows, got %q", lines)
+	}
+	if strings.Contains(rows[0], "lab") || !strings.Contains(rows[1], "lab") {
+		t.Errorf("host belongs to the placed row only: %q", rows)
+	}
+	// The host cell is padded for the local row, so the branch column lines up.
+	col := func(r, s string) int { return visibleWidth(r[:strings.Index(r, s)]) }
+	if a, b := col(rows[0], "main"), col(rows[1], "remote"); a != b {
+		t.Errorf("branch column at %d vs %d: %q", a, b, rows)
+	}
+	end := visibleWidth(strings.TrimRight(rows[0], " "))
+	if got := visibleWidth(strings.TrimRight(rows[1], " ")); got != end {
+		t.Errorf("row ends at %d, want %d: %q", got, end, rows)
+	}
+	assertNoWiderThan(t, lines, 100)
+}
+
+func TestSessionCardWithoutPlacedWindowsIsUnchanged(t *testing.T) {
+	c := sessionCard{name: "proj", path: "/p", windows: []cardWindow{
+		cardWin(1, "editor", nil),
+		cardWin(2, "logs", func(w *windowData) { w.branch = "fix/logs"; w.prPlain = " # #418" }),
+	}}
+	const want = "\x1b[38;2;203;166;247mproj\x1b[0m\x1b[38;2;166;173;200m  ·  2 windows  ·  /p\x1b[0m\x1b[0m\n\n\x1b[38;2;127;132;156m1\x1b[0m   editor \x1b[38;2;127;132;156mmain\x1b[0m            \x1b[38;2;166;173;200m17m\x1b[0m\x1b[0m\n\x1b[38;2;127;132;156m2\x1b[0m   logs   \x1b[38;2;127;132;156mfix/logs\x1b[0m \x1b[38;2;166;227;161m# \x1b[0m\x1b[38;2;166;227;161m#418\x1b[0m \x1b[38;2;166;173;200m17m\x1b[0m\x1b[0m"
+	if got := renderSessionCard(c, nil, "dark", 80, 1060); got != want {
+		t.Errorf("card changed:\n got %q\nwant %q", got, want)
+	}
+}
+
+func TestParseSessionCardReadsPlacedFlag(t *testing.T) {
+	placed := cardRow("proj", 1, "p", "%1", "1")
+	local := cardRow("proj", 2, "l", "%2")
+	card, _, ok := parseSessionCard("\n"[1:]+placed+"\n"+local+"\n"+testSep+"\n/x", testSep)
+	if !ok || len(card.windows) != 2 || !card.windows[0].placed || card.windows[1].placed {
+		t.Fatalf("placed flag wrong: ok=%v %+v", ok, card.windows)
+	}
+	short := strings.TrimSuffix(local, "|")
+	if _, _, ok := parseSessionCard(short+"\n"+testSep+"\n/x", testSep); ok {
+		t.Error("a 40-field row must fail closed")
+	}
+	if !strings.HasSuffix(sessionCardArgv("proj", testSep)[7], "|#{@bridge_placed}") {
+		t.Errorf("argv format lacks @bridge_placed: %v", sessionCardArgv("proj", testSep))
+	}
+}
+
+func TestSessionCardHostColourUsesFullName(t *testing.T) {
+	const full = "workstation-01"
+	cw := cardWindow{w: cardWin(1, "x", func(w *windowData) { w.bridgeWin = true; w.bridgeHost = full; w.bridgeName = "remote" }).w, activity: 1000, placed: true}
+	out := renderSessionCard(sessionCard{name: "proj", windows: []cardWindow{cw}}, nil, "dark", 100, 1060)
+	trunc := probekit.TruncateCells(full, 12)
+	if want := hostColorFunc(nil)(full) + trunc; !strings.Contains(out, want) {
+		t.Errorf("host chip must carry the colour of the full name %q: %q", want, out)
 	}
 }

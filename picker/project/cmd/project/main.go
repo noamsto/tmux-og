@@ -38,6 +38,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 0
 	case "status":
 		return status(args[1:], opts, stdout, stderr)
+	case "refresh":
+		return refresh(args[1:], opts, stdout, stderr)
 	}
 	_, _ = fmt.Fprint(stderr, project.Usage)
 	return 2

@@ -102,13 +102,13 @@ pane_pipe_armed() { [ "$(t display-message -p -t "$1" '#{pane_pipe}')" = 1 ]; }
 pane_agent_is() { [ "$(t display-message -p -t "$1" '#{@og_pane_agent}')" = "$2" ]; }
 pane_agent_absent() { [ -z "$(t display-message -p -t "$1" '#{@og_pane_agent}')" ]; }
 
-@test "all four tick hooks register via show-hooks -g -B" {
+@test "all five tick hooks register via show-hooks -g -B" {
 	# show-hooks -g alone prints a monitor's COMMAND with no indication it is
 	# a monitor at all (tests/tmux-next38-readiness.bats); -B is the one
 	# listing form that reports the subscription itself.
 	run t show-hooks -g -B
 	[ "$status" -eq 0 ]
-	for name in @og-pr-tick @og-backfill-tick @og-sweep-tick @og-res-tick; do
+	for name in @og-pr-tick @og-backfill-tick @og-sweep-tick @og-res-tick @og-project-tick; do
 		[[ $output == *"$name::"* ]]
 	done
 	# Retired monitor: the config still clears it so a reloaded resident

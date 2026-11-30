@@ -1,0 +1,15 @@
+direction: right
+status: "og project status\npicker/project/status.go" {
+  probe: "ProbeHost per host (ssh, 8s)"
+  merge: "Merge(cfg, probes)"
+}
+status.probe -> status.merge
+status.merge -> out: "stdout, uncached"
+picker: "session picker\npicker/tui.go buildSessionItems" {
+  rows: "one row per session\nno project awareness"
+}
+hub: "hub session @og_project\n(P1b, not yet created)"
+gap: "MISSING: per-host cache,\nbackground tick,\nproject row in picker" {style.stroke: red}
+hub -> gap
+picker.rows -> gap
+status.merge -> gap: "nothing persisted"

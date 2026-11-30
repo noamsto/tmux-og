@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -3151,6 +3152,7 @@ func buildSessionItems(tmuxOpts map[string]string, snap panesSnapshot, agentPane
 	lblCPU := iCPU + " CPU"
 	lblMem := iMem + " Mem"
 	lblPath := "Path"
+	const lblHosts = "Hosts"
 
 	cMauve := ansiFg(thmMauve)
 	cDim := ansiFg(thmSubtext0)
@@ -3214,6 +3216,34 @@ func buildSessionItems(tmuxOpts map[string]string, snap panesSnapshot, agentPane
 		return color + host + reset + tail
 	}
 
+	// Hosts column: only when some session is a project hub, so a list with
+	// none reads no cache and renders exactly as before.
+	var keys []string
+	for i := range sessions {
+		if k := sessions[i].project; k != "" && !slices.Contains(keys, k) {
+			keys = append(keys, k)
+		}
+	}
+	var views map[string]projectView
+	hostsCol := 0
+	stripDisplay := make(map[string]string, len(keys))
+	stripPlain := make(map[string]string, len(keys))
+	if len(keys) > 0 {
+		views = loadProjectViews(keys)
+		st := stripStyle{local: cMauve, drift: cDim, dim: dim, quiet: cQuiet, live: cMauve, reset: reset, host: hostColor}
+		hostsCol = visibleWidth(lblHosts)
+		for _, k := range keys {
+			stripDisplay[k], stripPlain[k] = views[k].render(st)
+			hostsCol = max(hostsCol, visibleWidth(stripPlain[k]))
+		}
+	}
+	hostsCell := func(cell string, w int) string {
+		if hostsCol == 0 {
+			return ""
+		}
+		return cell + strings.Repeat(" ", max(0, hostsCol-w)) + "  "
+	}
+
 	// Pre-compute CPU and MEM strings separately so the gap and Path align
 	cpuStrs := make([]string, len(rows))
 	memStrs := make([]string, len(rows))
@@ -3247,16 +3277,17 @@ func buildSessionItems(tmuxOpts map[string]string, snap panesSnapshot, agentPane
 	hdrMemPad := strings.Repeat(" ", max(0, maxMem-visibleWidth(lblMem)))
 	hdrRes := hdrCPUPad + lblCPU + resGap + lblMem + hdrMemPad
 	hdrName := lblSess + strings.Repeat(" ", max(0, maxName-visibleWidth(lblSess)))
-	hdrDisplay := fmt.Sprintf("%s  %s%s  %s  %s",
+	hdrDisplay := fmt.Sprintf("%s  %s%s%s  %s  %s",
 		cDim+hdrName+reset,
 		hostCell(lblHost, cDim),
+		hostsCell(cDim+lblHosts+reset, visibleWidth(lblHosts)),
 		cDim+padToWidth(lblProcs, visibleWidth(lblProcs), iconCol)+reset,
 		cDim+hdrRes+reset,
 		cDim+lblPath+reset,
 	)
-	hdrPlain := fmt.Sprintf("%s  %s%s  %s  %s",
+	hdrPlain := fmt.Sprintf("%s  %s%s%s  %s  %s",
 		hdrName,
-		hostCell(lblHost, ""), padToWidth(lblProcs, visibleWidth(lblProcs), iconCol), hdrRes, lblPath,
+		hostCell(lblHost, ""), hostsCell(lblHosts, visibleWidth(lblHosts)), padToWidth(lblProcs, visibleWidth(lblProcs), iconCol), hdrRes, lblPath,
 	)
 
 	home := os.Getenv("HOME")
@@ -3281,10 +3312,16 @@ func buildSessionItems(tmuxOpts map[string]string, snap panesSnapshot, agentPane
 		cpuPad := strings.Repeat(" ", max(0, maxCPU-len(cpuStrs[i])))
 		memPad := strings.Repeat(" ", max(0, maxMem-len(memStrs[i])))
 		cCPU, cMem := sessionResourceColors(rc, cQuiet, *r.sess, withResources && !r.sess.resUnknown)
-		display := fmt.Sprintf("%s%s  %s%s  %s%s%s%s%s  %s",
+		hostsDisplay, hostsPlain, hostsW := "", "", 0
+		if r.sess.project != "" {
+			hostsDisplay, hostsPlain = stripDisplay[r.sess.project], stripPlain[r.sess.project]
+			hostsW = visibleWidth(hostsPlain)
+		}
+		display := fmt.Sprintf("%s%s  %s%s%s  %s%s%s%s%s  %s",
 			cMauve+r.name+reset,
 			pad,
 			hostCell(r.sess.bridgeHost, hostColor(r.sess.bridgeHost)),
+			hostsCell(hostsDisplay, hostsW),
 			icons,
 			cpuPad,
 			cCPU+cpuStrs[i]+reset,
@@ -3294,8 +3331,8 @@ func buildSessionItems(tmuxOpts map[string]string, snap panesSnapshot, agentPane
 			cQuiet+shortPath+reset,
 		)
 		resPlain := cpuPad + cpuStrs[i] + resGap + memPad + memStrs[i]
-		plain := fmt.Sprintf("%s%s  %s%s  %s  %s",
-			r.name, pad, hostCell(r.sess.bridgeHost, ""),
+		plain := fmt.Sprintf("%s%s  %s%s%s  %s  %s",
+			r.name, pad, hostCell(r.sess.bridgeHost, ""), hostsCell(hostsPlain, hostsW),
 			stripANSI(icons), resPlain, shortPath,
 		)
 		// A mirror is searchable by its host, like the Remote rows, even when
@@ -3303,6 +3340,11 @@ func buildSessionItems(tmuxOpts map[string]string, snap panesSnapshot, agentPane
 		search := r.sess.name
 		if h := r.sess.bridgeHost; h != "" && !strings.HasPrefix(search, h+"-") {
 			search += " " + h
+		}
+		if r.sess.project != "" {
+			for _, c := range views[r.sess.project].chips {
+				search += " " + c.host
+			}
 		}
 		items = append(items, listItem{
 			target:         r.sess.name,

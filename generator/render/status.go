@@ -105,6 +105,7 @@ var tickHookNames = []string{
 	"@og-usage-tick",
 	"@og-sweep-tick",
 	"@og-res-tick",
+	"@og-project-tick",
 }
 
 // tickHookIfShell arms the monitor-hook floor for the status-tick side effects
@@ -120,12 +121,13 @@ func tickHookIfShell(cfg *config.Config, p *paths.Paths) string {
 	// The target field is deliberately EMPTY ('<name>::<format>'): upstream
 	// 557967c3 turned an unrecognised non-empty target into a parse failure, and
 	// '::' is the one spelling both the pinned tmux and a later bump accept.
+	// @og_tick is epoch seconds, so the divisor is the period in seconds.
 	// Divisor 5 matches arm_agent_detect's own every-5th-tick cadence.
-	tick := func(name string) string {
-		return name + "::#{e|/|:#{T:@og_tick},5}"
+	tick := func(name string, period int) string {
+		return fmt.Sprintf("%s::#{e|/|:#{T:@og_tick},%d}", name, period)
 	}
-	setHook := func(name, cmd string) string {
-		return fmt.Sprintf(`set-hook -g -B '%s' 'run-shell -b "%s"'`, tick(name), cmd)
+	setHook := func(name string, period int, cmd string) string {
+		return fmt.Sprintf(`set-hook -g -B '%s' 'run-shell -b "%s"'`, tick(name, period), cmd)
 	}
 
 	var parts []string
@@ -136,19 +138,22 @@ func tickHookIfShell(cfg *config.Config, p *paths.Paths) string {
 	}
 	if cfg.Enrich.Enable {
 		parts = append(parts,
-			setHook("@og-pr-tick", p.Scripts["tmux-pr-enrich"]+" --tick"),
-			setHook("@og-backfill-tick", p.Scripts["tmux-issue-stamp"]+" --backfill"))
+			setHook("@og-pr-tick", 5, p.Scripts["tmux-pr-enrich"]+" --tick"),
+			setHook("@og-backfill-tick", 5, p.Scripts["tmux-issue-stamp"]+" --backfill"))
 	}
 	// Unconditional, and arming only. OG_TICK_SWEEP=1 rather than a --sweep
 	// argv flag: $1 is a session name at every other callsite, so a session
 	// literally named "--sweep" would misroute itself forever.
-	parts = append(parts, setHook("@og-sweep-tick", "OG_TICK_SWEEP=1 "+p.Scripts["tmux-update-icons"]))
+	parts = append(parts, setHook("@og-sweep-tick", 5, "OG_TICK_SWEEP=1 "+p.Scripts["tmux-update-icons"]))
 	// Unconditional too, and deliberately flagless: the session-resource
 	// stamp is the REMOTE half of a feature whose local half (the picker's
 	// CPU/Mem columns) is opted into on a different machine, so a host with
 	// no remote.hosts of its own is exactly the host someone bridges to.
-	parts = append(parts, setHook("@og-res-tick", p.Bin["tmux-session-resources"]+" --tick"))
+	parts = append(parts, setHook("@og-res-tick", 5, p.Bin["tmux-session-resources"]+" --tick"))
+	// Unconditional: the command is a no-op without a registry, hub session or
+	// cached host. A minute, not 5 s: it can ssh to remote hosts.
+	parts = append(parts, setHook("@og-project-tick", 60, p.Scripts["og-project"]+" refresh --tick"))
 
 	body := strings.ReplaceAll(strings.Join(parts, " \\; "), `"`, `\"`)
-	return fmt.Sprintf(`if-shell "tmux list-commands set-hook | grep -q -- -B" "%s" "display-message 'tmux-og: tmux predates 3.8 -B session monitors -- PR/backfill polling and the agent sweep only run while a real client has this session attached, and remote session resources are not stamped at all'"`, body)
+	return fmt.Sprintf(`if-shell "tmux list-commands set-hook | grep -q -- -B" "%s" "display-message 'tmux-og: tmux predates 3.8 -B session monitors -- PR/backfill polling and the agent sweep only run while a real client has this session attached, and remote session resources are not stamped at all, and project snapshots are not refreshed'"`, body)
 }

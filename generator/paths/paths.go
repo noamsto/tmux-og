@@ -40,6 +40,7 @@ var RequiredScripts = []string{
 	"og-notify",
 	"og-notify-center",
 	"og-open",
+	"og-project",
 	"og-remote-auth",
 	"og-remote-detach",
 	"og-remote-open",

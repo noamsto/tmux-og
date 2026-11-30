@@ -74,7 +74,7 @@ Hot-path functions set `REPLY` instead of echoing, to avoid a subshell fork.
 Three drivers, and picking the wrong one is a recurring bug:
 
 - **`#()` in `status-format[0]`, every 1s** — `tmux-update-icons`, `claude-status`, `tmux-branch-display`, `tmux-dir-display`. Runs only for a client that draws a status line.
-- **`-B` monitor hooks, every 5s, client-independent** — `@og-sweep-tick` (`tmux-update-icons` sweep), `@og-pr-tick` (`tmux-pr-enrich`), `@og-backfill-tick` (`tmux-issue-stamp --backfill`), `@og-res-tick` (`tmux-session-resources`).
+- **`-B` monitor hooks, client-independent** — every 5s: `@og-sweep-tick` (`tmux-update-icons` sweep), `@og-pr-tick` (`tmux-pr-enrich`), `@og-backfill-tick` (`tmux-issue-stamp --backfill`), `@og-res-tick` (`tmux-session-resources`); every 60s: `@og-project-tick` (`og-project refresh --tick`).
 - **tmux hooks / keybinds / external callers** — `tmux-reflow-windows` (window add/remove/resize), `tmux-status-fold` (`prefix + Z`), `tmux-reap-pane` (`pane-exited`/`pane-died`), `tmux-shell-prompt` (`pane-shell-prompt`, OSC 133), `tmux-float-refit` (`window-resized`), `tmux-grid-refit` (`window-resized[10]`/`window-layout-changed`), `tmux-dwindle` (`window-layout-changed[20]`), `tmux-client-theme` (`client-*-theme`), `tmux-splash-maybe` (`client-attached`), `claude-status-update` (Claude Code plugin hooks), `tmux-worktree-match` + `tmux-issue-stamp` (worktrunk `post-switch`), the pickers (`prefix + s`/`w`/`W`), the `og-remote-*` launchers.
 
 ### Claude Code plugin

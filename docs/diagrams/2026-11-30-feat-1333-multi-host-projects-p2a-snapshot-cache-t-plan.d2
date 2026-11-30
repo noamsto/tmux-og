@@ -1,0 +1,16 @@
+direction: right
+tick: "-B hook @og-project-tick (60s)\ngenerator/render/status.go" {style.stroke: green}
+refresh: "og-project refresh --tick\npicker/project/refresh.go (new)" {style.stroke: green}
+gate: "no projects + no @og_project\n=> exit 0, no probe" {style.stroke: green}
+probe: "ProbeHost + Merge\n(existing)"
+ts: "TailscalePeers/MatchPeers\nOnline=false => skip, dim"
+cache: "projects/<host>.json\npicker/project/cache.go (new)\nowner-only, host-checked" {style.stroke: green}
+tick -> refresh -> gate
+gate -> probe: "work to do"
+gate -> ts
+probe -> cache: "keeps rows if unreachable"
+ts -> cache: Offline flag
+picker: "buildSessionItems\npicker/projectrows.go (new)" {style.stroke: green}
+cache -> picker: "read only, no ssh"
+picker -> row: "Hosts column: chips, drift, state"
+card: "session_card.go\nhost column for placed windows" {style.stroke: green}

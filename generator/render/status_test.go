@@ -51,6 +51,7 @@ func tickPaths() *paths.Paths {
 		"tmux-pr-enrich":    "/store/pr/bin/tmux-pr-enrich",
 		"tmux-issue-stamp":  "/store/is/bin/tmux-issue-stamp",
 		"tmux-update-icons": "/store/ui/bin/tmux-update-icons",
+		"og-project":        "/store/sh/bin/og-project",
 	}, Bin: map[string]string{
 		"tmux-session-resources": "/store/sr/bin/tmux-session-resources",
 	}}
@@ -67,11 +68,13 @@ func TestTickHookIfShellJoinAndEscaping(t *testing.T) {
 		`set-hook -g -u -B '@og-usage-tick' \; set -gu '@og-usage-tick' \; ` +
 		`set-hook -g -u -B '@og-sweep-tick' \; set -gu '@og-sweep-tick' \; ` +
 		`set-hook -g -u -B '@og-res-tick' \; set -gu '@og-res-tick' \; ` +
+		`set-hook -g -u -B '@og-project-tick' \; set -gu '@og-project-tick' \; ` +
 		`set-hook -g -B '@og-pr-tick::#{e|/|:#{T:@og_tick},5}' 'run-shell -b \"/store/pr/bin/tmux-pr-enrich --tick\"' \; ` +
 		`set-hook -g -B '@og-backfill-tick::#{e|/|:#{T:@og_tick},5}' 'run-shell -b \"/store/is/bin/tmux-issue-stamp --backfill\"' \; ` +
 		`set-hook -g -B '@og-sweep-tick::#{e|/|:#{T:@og_tick},5}' 'run-shell -b \"OG_TICK_SWEEP=1 /store/ui/bin/tmux-update-icons\"' \; ` +
-		`set-hook -g -B '@og-res-tick::#{e|/|:#{T:@og_tick},5}' 'run-shell -b \"/store/sr/bin/tmux-session-resources --tick\"'" ` +
-		`"display-message 'tmux-og: tmux predates 3.8 -B session monitors -- PR/backfill polling and the agent sweep only run while a real client has this session attached, and remote session resources are not stamped at all'"`
+		`set-hook -g -B '@og-res-tick::#{e|/|:#{T:@og_tick},5}' 'run-shell -b \"/store/sr/bin/tmux-session-resources --tick\"' \; ` +
+		`set-hook -g -B '@og-project-tick::#{e|/|:#{T:@og_tick},60}' 'run-shell -b \"/store/sh/bin/og-project refresh --tick\"'" ` +
+		`"display-message 'tmux-og: tmux predates 3.8 -B session monitors -- PR/backfill polling and the agent sweep only run while a real client has this session attached, and remote session resources are not stamped at all, and project snapshots are not refreshed'"`
 	if got != want {
 		t.Fatalf("tickHookIfShell =\n%s\nwant\n%s", got, want)
 	}
@@ -101,6 +104,9 @@ func TestTickHookIfShellClearsSurviveFeaturesOff(t *testing.T) {
 	}
 	if !strings.Contains(got, "/store/sr/bin/tmux-session-resources --tick") {
 		t.Error("the session-resource hook is unconditional")
+	}
+	if !strings.Contains(got, "'@og-project-tick::#{e|/|:#{T:@og_tick},60}' 'run-shell -b \\\"/store/sh/bin/og-project refresh --tick\\\"'") {
+		t.Error("the project hook is unconditional")
 	}
 }
 

@@ -23,8 +23,9 @@ func (m tuiModel) renderList() string {
 	selStyle := lipgloss.NewStyle().
 		Background(selBg)
 	// ANSI reset (\033[0m) inside display strings kills the background.
-	// Replace resets with "reset fg + re-apply bg" so background persists.
-	selResetKeepBg := "\033[39m" + ansiBg(selBgHex) // reset fg only, re-set bg
+	// Replace resets with "reset faint+fg, re-apply bg" so background persists
+	// without a dim span carrying over to the rest of the row.
+	selResetKeepBg := "\033[22;39m" + ansiBg(selBgHex)
 
 	markGlyph := lipgloss.NewStyle().
 		Foreground(m.thmColor(palette.Highlight)).

@@ -43,7 +43,7 @@ func TestCollectTmuxArgv(t *testing.T) {
 }
 
 func TestParseTmuxDataSession(t *testing.T) {
-	out := "@catppuccin_flavor mocha\n@picker_layout list\n" + startupSep + "\n%1|s1|0|/p|1|||fish|1|||\n%2|s2|0|/q|2|||vim|2|||\n"
+	out := "@catppuccin_flavor mocha\n@picker_layout list\n" + startupSep + "\n%1|s1|0|/p|1|||fish|1||||\n%2|s2|0|/q|2|||vim|2||||\n"
 	d, ok := parseTmuxData(out, false, true)
 	if !ok {
 		t.Fatal("parseTmuxData declined a well-formed session read")
@@ -60,7 +60,7 @@ func TestParseTmuxDataSession(t *testing.T) {
 }
 
 func TestParseTmuxDataWindow(t *testing.T) {
-	out := "@a b\n" + startupSep + "\n%1|s1|0|/p|1|||fish|1|||\n" + startupSep + "\nwin-row-1\nwin-row-2\n" + startupSep + "\ns1|10\ns2|20\n"
+	out := "@a b\n" + startupSep + "\n%1|s1|0|/p|1|||fish|1||||\n" + startupSep + "\nwin-row-1\nwin-row-2\n" + startupSep + "\ns1|10\ns2|20\n"
 	d, ok := parseTmuxData(out, true, true)
 	if !ok {
 		t.Fatal("parseTmuxData declined a well-formed window read")
@@ -88,7 +88,7 @@ func TestParseTmuxDataRejectsWrongShape(t *testing.T) {
 }
 
 func TestParseTmuxDataSeparatorInsideAValueIsNotASeparator(t *testing.T) {
-	out := "@note before " + startupSep + " after\n" + startupSep + "\n%1|s1|0|/p|1|||fish|1|||\n"
+	out := "@note before " + startupSep + " after\n" + startupSep + "\n%1|s1|0|/p|1|||fish|1||||\n"
 	d, ok := parseTmuxData(out, false, true)
 	if !ok {
 		t.Fatal("parseTmuxData declined")
@@ -113,7 +113,7 @@ func TestCollectTmuxArgvWithoutOptions(t *testing.T) {
 }
 
 func TestParseTmuxDataWithoutOptions(t *testing.T) {
-	out := "%1|s1|0|/p|1|||fish|1|||\n" + startupSep + "\nwin-row\n" + startupSep + "\ns1|10\n"
+	out := "%1|s1|0|/p|1|||fish|1||||\n" + startupSep + "\nwin-row\n" + startupSep + "\ns1|10\n"
 	d, ok := parseTmuxData(out, true, false)
 	if !ok {
 		t.Fatal("declined a well-formed refresh read")
@@ -121,7 +121,7 @@ func TestParseTmuxDataWithoutOptions(t *testing.T) {
 	if d.opts != nil || len(d.snap) != 1 || !slices.Equal(d.windowRows, []string{"win-row"}) || d.activity["s1"] != 10 {
 		t.Errorf("parsed %+v", d)
 	}
-	if _, ok := parseTmuxData("%1|s1|0|/p|1|||fish|1|||\n", false, false); !ok {
+	if _, ok := parseTmuxData("%1|s1|0|/p|1|||fish|1||||\n", false, false); !ok {
 		t.Error("declined a session refresh read (snapshot only)")
 	}
 }
@@ -150,7 +150,7 @@ func TestDumpFirstFrameChainsTmuxReads(t *testing.T) {
 		t.Fatal(err)
 	}
 	paneRow := func(id, sess string) string {
-		return strings.Join([]string{id, sess, "0", plain, "100", "", "fish", "0", "", "", "", ""}, "|")
+		return strings.Join([]string{id, sess, "0", plain, "100", "", "fish", "0", "", "", "", "", ""}, "|")
 	}
 	winRow := func(sess, path string) string {
 		return windowPaneRow(sess, "0", "name", "0", "fish", "1", "", path)

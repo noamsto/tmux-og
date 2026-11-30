@@ -32,9 +32,9 @@ func TestComposeFrameMatchesLipgloss(t *testing.T) {
 		{"sessions", func() []listItem {
 			snap := panesSnapshot{}
 			for i := range 30 {
-				snap = append(snap, fmt.Sprintf("%%%d|sess%d|0|/home/u/proj%d|%d|||fish|%d|||", i, i, i, 1000+i, 100+i))
+				snap = append(snap, fmt.Sprintf("%%%d|sess%d|0|/home/u/proj%d|%d|||fish|%d||||", i, i, i, 1000+i, 100+i))
 			}
-			snap = append(snap, "%90|日本語|0|/tmp/日本|5|||vim|900|||")
+			snap = append(snap, "%90|日本語|0|/tmp/日本|5|||vim|900||||")
 			return buildSessionItems(map[string]string{}, snap, nil, "dark", false, "sess3")
 		}, false},
 		{"windows", func() []listItem {
