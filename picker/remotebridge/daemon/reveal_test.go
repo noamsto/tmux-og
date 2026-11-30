@@ -283,6 +283,7 @@ type revealHarness struct {
 	queryCalled chan struct{}
 	done        chan struct{}
 	geom        *geomSignal
+	q           *revealQueue
 }
 
 type queryResult struct {
@@ -300,6 +301,7 @@ func newRevealHarness(t *testing.T) *revealHarness {
 		queryCalled: make(chan struct{}),
 		done:        make(chan struct{}),
 		geom:        &geomSignal{},
+		q:           &revealQueue{},
 	}
 	query := func() (string, error) {
 		h.queryCalled <- struct{}{}
@@ -307,7 +309,7 @@ func newRevealHarness(t *testing.T) *revealHarness {
 		return r.out, r.err
 	}
 	go func() {
-		watchReveal(query, func(string) bool { return false }, false, &revealQueue{}, func() bool { return true }, nil, h.geom, h.stop, h.ticker)
+		watchReveal(query, func(string) bool { return false }, false, h.q, func() bool { return true }, nil, h.geom, h.stop, h.ticker)
 		close(h.done)
 	}()
 	return h
@@ -667,4 +669,226 @@ func TestReseedRevealedReplaysBeforeSeed(t *testing.T) {
 			t.Fatalf("peer read %q, want nothing written", got)
 		}
 	})
+}
+
+// owedHarness is a one-pane mirror window "@7" with a sink flagged as owed a
+// deferred replay, and an rt that fails the test on any round-trip.
+type owedHarness struct {
+	peer    net.Conn
+	sink    *outputSink
+	reg     *registry
+	router  *Router
+	reveals *revealQueue
+	rt      roundTrip
+}
+
+func newOwedHarness(t *testing.T, shownWin string) *owedHarness {
+	t.Helper()
+	local, peer := net.Pipe()
+	t.Cleanup(func() { _ = local.Close(); _ = peer.Close() })
+
+	sink := newOutputSink(local, nil)
+	sink.replayOwed.Store(true)
+	sink.gfxDeferred.Store(true)
+
+	router := NewRouter()
+	router.Register("%1", sink)
+
+	reg := newRegistry()
+	mw := reg.add("@1", "@7")
+	mw.remotePanes = []string{"%1"}
+
+	reveals := &revealQueue{}
+	reveals.setShown(map[string]string{"client|1": shownWin})
+
+	return &owedHarness{
+		peer: peer, sink: sink, reg: reg, router: router, reveals: reveals,
+		rt: func(cmds ...string) replies {
+			t.Fatal("reseedOwedReplays issued a round-trip")
+			return nil
+		},
+	}
+}
+
+func (h *owedHarness) run(t *testing.T) {
+	t.Helper()
+	reseedOwedReplays(h.reg, h.router, h.rt, h.reveals)
+	if got := readAllFrames(t, h.peer, 200*time.Millisecond); got != "" {
+		t.Fatalf("peer read %q, want nothing written", got)
+	}
+}
+
+func TestReseedOwedReplaysSkipsAHiddenPane(t *testing.T) {
+	h := newOwedHarness(t, "@8")
+	h.run(t)
+	if h.sink.replayOwed.Load() {
+		t.Fatal("replayOwed stayed set for a pane no client shows")
+	}
+}
+
+func TestReseedOwedReplaysSkipsAClosedPane(t *testing.T) {
+	h := newOwedHarness(t, "@7")
+	h.sink.Close()
+	h.run(t)
+}
+
+func TestReseedOwedReplaysSkipsWhenAnotherSeedAlreadyReplayed(t *testing.T) {
+	h := newOwedHarness(t, "@7")
+	h.sink.gfxDeferred.Store(false)
+	h.run(t)
+	if h.sink.replayOwed.Load() {
+		t.Fatal("replayOwed stayed set after another seed already replayed")
+	}
+}
+
+func TestReseedOwedReplaysWaitsForAPausedPane(t *testing.T) {
+	h := newOwedHarness(t, "@7")
+	h.sink.pause()
+	h.run(t)
+	if !h.sink.replayOwed.Load() {
+		t.Fatal("replayOwed was cleared for a paused pane; the retry would be lost")
+	}
+}
+
+func TestWatchRevealPublishesShownWindows(t *testing.T) {
+	h := newRevealHarness(t)
+	defer h.close()
+	if !h.q.shows("@7") {
+		t.Fatal("shows(@7) = false before any poll, want true while the set is unknown")
+	}
+	h.start()
+	h.poll("0|tty0|1|@7|focused|42|80|24|attached\n")
+	if !h.q.shows("@7") || h.q.shows("@8") {
+		t.Fatalf("after a poll showing @7: shows(@7)=%v shows(@8)=%v, want true false", h.q.shows("@7"), h.q.shows("@8"))
+	}
+	h.pollErr("", errors.New("boom"))
+	if !h.q.shows("@7") || h.q.shows("@8") {
+		t.Fatalf("a failed poll changed the set: shows(@7)=%v shows(@8)=%v", h.q.shows("@7"), h.q.shows("@8"))
+	}
+}
+
+// TestRevealRetriesADeferredReplayWhenTheFetchLands is the acceptance test for
+// #1307: a reveal whose re-localise misses its budget seeds without the image,
+// and the fetch that lands afterwards triggers a second reseed that replays it,
+// with no hide/reveal in between.
+func TestRevealRetriesADeferredReplayWhenTheFetchLands(t *testing.T) {
+	local, peer := net.Pipe()
+	defer func() { _ = local.Close() }()
+	defer func() { _ = peer.Close() }()
+
+	png := []byte("\x89PNG fake")
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseAll := func() { releaseOnce.Do(func() { close(release) }) }
+	defer releaseAll()
+
+	var mu sync.Mutex
+	calls := 0
+	cache := t.TempDir()
+	f := &graphics.SSHFetcher{
+		Host: "fake", CacheDir: cache, MaxBytes: 1 << 20,
+		Run: func(ctx context.Context, args ...string) ([]byte, error) {
+			mu.Lock()
+			calls++
+			first := calls == 1
+			mu.Unlock()
+			hdr := []byte("1700000000 9\n")
+			if first && args[len(args)-2] == "''" {
+				return append(hdr, png...), nil
+			}
+			select {
+			case <-release:
+				return append(hdr, png...), nil
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		},
+	}
+	wake := make(chan struct{}, 1)
+	sink := newPredictingSink(local, graphics.New(f, nil), nil, func() {
+		select {
+		case wake <- struct{}{}:
+		default:
+		}
+	})
+	defer func() { sink.Close(); sink.Wait() }()
+
+	_, _ = sink.Write(testKittyStore("9"))
+	if _, err := wire.ReadFrame(peer); err != nil {
+		t.Fatalf("read store: %v", err)
+	}
+	entries, err := os.ReadDir(cache)
+	if err != nil || len(entries) == 0 {
+		t.Fatalf("cache dir after store: %v, %d entries", err, len(entries))
+	}
+	for _, e := range entries {
+		if err := os.RemoveAll(filepath.Join(cache, e.Name())); err != nil {
+			t.Fatalf("clear cache: %v", err)
+		}
+	}
+
+	router := NewRouter()
+	router.Register("%1", sink)
+	reg := newRegistry()
+	mw := reg.add("@1", "@7")
+	mw.remotePanes = []string{"%1"}
+	reveals := &revealQueue{}
+	reveals.add("@7")
+
+	script := func(capture string) string {
+		return strings.Join([]string{
+			"%begin 1 1 1", "0 0 0 0 0 0 0 0 0", "%end 1 1 1",
+			"%begin 1 2 1", capture, "%end 1 2 1",
+		}, "\n") + "\n"
+	}
+	rt, _ := scriptedRT(script("FRESH-CAPTURE"))
+	reseedRevealed(reg, router, rt, reveals)
+
+	// The pump's re-localise pays the real fetchTimeout before it gives up.
+	_ = peer.SetDeadline(time.Now().Add(6 * time.Second))
+	first, err := wire.ReadFrame(peer)
+	if err != nil {
+		t.Fatalf("read first frame: %v", err)
+	}
+	if first.Type != wire.FrameSeed || !strings.Contains(string(first.Payload), "FRESH-CAPTURE") {
+		t.Fatalf("first frame = %v %q, want the seed with no replay before it", first.Type, first.Payload)
+	}
+
+	releaseAll()
+	select {
+	case <-wake:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the landed fetch never woke the main loop")
+	}
+
+	rt2, _ := scriptedRT(script("SECOND-CAPTURE"))
+	reseedOwedReplays(reg, router, rt2, reveals)
+
+	_ = peer.SetDeadline(time.Now().Add(5 * time.Second))
+	replay, seed := replayThenSeedFrames(t, peer)
+
+	var path string
+	for _, c := range graphics.NewScanner().Feed(replay.Payload) {
+		if c.Seq == nil {
+			continue
+		}
+		raw, err := base64.StdEncoding.DecodeString(string(c.Seq.Payload))
+		if err != nil {
+			t.Fatalf("decode replayed path: %v", err)
+		}
+		path = string(raw)
+	}
+	if path == "" {
+		t.Fatalf("replay carries no store: %q", replay.Payload)
+	}
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("replayed path %s is not readable: %v", path, err)
+	}
+	if !bytes.Equal(got, png) {
+		t.Fatalf("replayed file = %q, want %q", got, png)
+	}
+	if seed.Type != wire.FrameSeed || !strings.Contains(string(seed.Payload), "SECOND-CAPTURE") {
+		t.Fatalf("seed = %v %q", seed.Type, seed.Payload)
+	}
 }

@@ -20,6 +20,34 @@ import (
 type revealQueue struct {
 	mu   sync.Mutex
 	wins map[string]struct{}
+	// shown is the window ids local clients displayed at the last successful
+	// poll; shownKnown is false until the first one.
+	shown      map[string]struct{}
+	shownKnown bool
+}
+
+// setShown records the windows the polled client views display.
+func (q *revealQueue) setShown(views map[string]string) {
+	shown := make(map[string]struct{}, len(views))
+	for _, win := range views {
+		shown[win] = struct{}{}
+	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.shown = shown
+	q.shownKnown = true
+}
+
+// shows reports whether a local client displays win; true until the first
+// poll lands, so an early retry is not dropped.
+func (q *revealQueue) shows(win string) bool {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if !q.shownKnown {
+		return true
+	}
+	_, ok := q.shown[win]
+	return ok
 }
 
 // add queues win as revealed. Safe to call from the watcher goroutine.
@@ -235,6 +263,7 @@ func watchReveal(query func() (string, error), isMirror func(localWin string) bo
 				continue
 			}
 			cur := clientViews(out)
+			q.setShown(cur)
 			curGeom := clientGeoms(out)
 			if first || !maps.Equal(prevGeom, curGeom) {
 				if sizeDebug.Load() {
@@ -308,6 +337,50 @@ func reseedRevealed(reg *registry, router *Router, rt roundTrip, q *revealQueue)
 	PaneSeeds(rt, ids, func(i int, seed []byte, err error) {
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "daemon: re-seed after reveal for %s: %v\n", ids[i], err)
+			return
+		}
+		enqueueSeedWithReplay(sinks[i], seed)
+	})
+}
+
+// takeReplayOwed claims the retry owed to s's deferred replay. A closed sink
+// is not claimable; a paused or still-queued one keeps the flag set so a later
+// pass takes it once its %continue or the drain lets a seed through (#1307).
+func (s *outputSink) takeReplayOwed() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed || s.paused || len(s.ch) > 0 {
+		return false
+	}
+	return s.replayOwed.Swap(false)
+}
+
+// reseedOwedReplays re-seeds each pane whose deferred image replay became
+// fetchable (see the sink's retry hook), so the replay rides the seed. It
+// skips a pane no local client shows, or one another seed already replayed
+// (no longer deferred); like reseedRevealed it runs on the main loop.
+func reseedOwedReplays(reg *registry, router *Router, rt roundTrip, q *revealQueue) {
+	var ids []string
+	var sinks []*outputSink
+	for _, mw := range reg.all() {
+		for _, paneID := range mw.allRemotePanes() {
+			s := router.sink(paneID)
+			if s == nil || !s.takeReplayOwed() {
+				continue
+			}
+			if !s.gfxDeferred.Load() || !q.shows(mw.localWin) {
+				continue
+			}
+			ids = append(ids, paneID)
+			sinks = append(sinks, s)
+		}
+	}
+	if len(ids) == 0 {
+		return
+	}
+	PaneSeeds(rt, ids, func(i int, seed []byte, err error) {
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "daemon: re-seed for deferred replay for %s: %v\n", ids[i], err)
 			return
 		}
 		enqueueSeedWithReplay(sinks[i], seed)

@@ -44,6 +44,10 @@ type Router struct {
 	// predict is the latency estimate every predicting sink shares, set once
 	// by runMirror before any sink exists; nil (NewRouter's) builds plain sinks.
 	predict *predictShared
+	// gfxWake wakes the main loop so it can run the reseed pass a sink's
+	// deferred image replay is owed; written once by runMirror before any sink
+	// exists, read by sink construction. nil builds sinks with no retry hook.
+	gfxWake func()
 }
 
 func NewRouter() *Router {

@@ -770,7 +770,7 @@ func resetWindow(cfg Config, w *mirrorWindow, send func(string), router *Router,
 			// Output while unrouted is lost, and the pane may still be parked
 			// on a hold's alternate screen the fresh sink knows nothing of:
 			// the reseed repaints it, and its seed releases the hold.
-			s := newPredictingSink(oldConn, cfg.graphicsFor(remoteID), router.predict)
+			s := newPredictingSink(oldConn, cfg.graphicsFor(remoteID), router.predict, router.gfxWake)
 			s.oweReseed()
 			router.Register(remoteID, s)
 		}
