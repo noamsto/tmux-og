@@ -407,7 +407,9 @@ func (o *opener) pickup(ctx context.Context, remoteOpen string, hub Hub, host, s
 	}
 	ctx, cancel := context.WithTimeout(ctx, pickupTimeout)
 	defer cancel()
-	argv := append([]string{remoteOpen, host, sess, "--into", name}, extra...)
+	argv := make([]string, 5+len(extra))
+	copy(argv, []string{remoteOpen, host, sess, "--into", name})
+	copy(argv[5:], extra)
 	if _, stderr, err := o.r.Run(ctx, argv); err != nil {
 		msg := strings.TrimSpace(stderr)
 		if msg == "" {

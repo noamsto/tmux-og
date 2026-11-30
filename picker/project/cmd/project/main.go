@@ -77,10 +77,10 @@ func status(args []string, _ options, stdout, stderr io.Writer) int {
 // parseInterspersed parses fs over args with flags and positionals in any order: flag.FlagSet stops at the first positional.
 func parseInterspersed(fs *flag.FlagSet, args []string) ([]string, error) {
 	fs.SetOutput(io.Discard)
-	var positionals []string
+	positionals := []string{}
 	for len(args) > 0 {
 		if err := fs.Parse(args); err != nil {
-			return nil, err
+			return []string{}, err
 		}
 		if fs.NArg() == 0 {
 			break
@@ -134,11 +134,11 @@ type attachFunc func(context.Context, io.Writer, io.Writer, project.Config, proj
 
 func attachDetach(args []string, opts options, stdout, stderr io.Writer, verb attachFunc) int {
 	positionals, err := parseInterspersed(flag.NewFlagSet("attach", flag.ContinueOnError), args)
-	if err == nil && len(positionals) != 2 {
-		err = fmt.Errorf("want <project> <host>, got %d arguments", len(positionals))
-	}
 	if err != nil {
 		return usageFailure(err, stdout, stderr)
+	}
+	if len(positionals) != 2 {
+		return usageFailure(fmt.Errorf("want <project> <host>, got %d arguments", len(positionals)), stdout, stderr)
 	}
 	cfg, err := project.LoadConfig()
 	if err != nil {

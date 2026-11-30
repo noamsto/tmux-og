@@ -4,8 +4,7 @@ uid=$(id -u)
 tmux_bin=$(command -v tmux 2>/dev/null || echo /etc/profiles/per-user/$(id -un)/bin/tmux)
 tmpdir_lit='/run/user/1000'
 tmpdir="$tmpdir_lit"
-sess=$(env TMUX_TMPDIR="$tmpdir" "$tmux_bin" list-sessions -F '#{?#{@og_project_leaf},,#{?#{@og_project},,#{session_name}}}' | grep -v '^$' | head -1)
-[ -n "$sess" ] || sess=$(env TMUX_TMPDIR="$tmpdir" "$tmux_bin" list-sessions -F '#{session_name}' | head -1)
+sess=$(env TMUX_TMPDIR="$tmpdir" "$tmux_bin" list-sessions -F '#{?#{@og_project_leaf},p,#{?#{@og_project},p,s}}|#{session_name}' | awk '{n=substr($0,index($0,"|")+1)} NR==1{first=n} substr($0,1,2)=="s|"{print n; done=1; exit} END{if(!done && NR>0) print first}')
 win=""
 if [ -n "$sess" ]; then
 	win=$(env TMUX_TMPDIR="$tmpdir" "$tmux_bin" list-windows -t "$sess" -F '#{window_index} #{window_active}' | awk '$2==1{print $1; exit}')

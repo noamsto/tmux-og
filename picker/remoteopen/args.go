@@ -37,9 +37,9 @@ var (
 // trailing internal pair (--project or --expect-root) is split off first.
 func ParseArgs(args []string, env Env) (Opts, error) {
 	var pairFlag, pairValue string
-	if n := len(args); n >= 6 && (args[n-2] == "--project" || args[n-2] == "--expect-root") {
-		pairFlag, pairValue = args[n-2], args[n-1]
-		args = args[:n-2]
+	if len(args) >= 6 && (args[len(args)-2] == "--project" || args[len(args)-2] == "--expect-root") {
+		pairFlag, pairValue = args[len(args)-2], args[len(args)-1]
+		args = args[:len(args)-2]
 	}
 	o, err := parsePositional(args, env)
 	if err != nil || pairFlag == "" {

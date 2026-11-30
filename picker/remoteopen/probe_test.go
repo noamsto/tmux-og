@@ -192,3 +192,10 @@ func TestRealProbeFallsBackToProjectSession(t *testing.T) {
 		t.Fatalf("leafGuard = %v, want %q", err, want)
 	}
 }
+
+func TestRealProbeNoSessions(t *testing.T) {
+	pr := runRealProbe(t, func(func(args ...string)) {})
+	if pr.Sess != "" {
+		t.Fatalf("sess=%q want empty", pr.Sess)
+	}
+}
