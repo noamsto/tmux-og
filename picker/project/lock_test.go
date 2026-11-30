@@ -3,7 +3,9 @@ package project
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -75,5 +77,66 @@ func TestLockPathEnvOrder(t *testing.T) {
 	}
 	if p1 != LockPath("k1", getenv) {
 		t.Fatal("LockPath is not deterministic")
+	}
+}
+
+func TestLockRefusesSymlink(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "target")
+	if err := os.WriteFile(target, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "k.lock")
+	if err := os.Symlink(target, path); err != nil {
+		t.Fatal(err)
+	}
+	if l, err := AcquireLock(context.Background(), path, time.Second, 5*time.Millisecond); err == nil {
+		_ = l.Release()
+		t.Fatal("AcquireLock followed a symlink at the lock path")
+	}
+}
+
+func TestLockAcceptsExistingRegularFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "k.lock")
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	l, err := AcquireLock(context.Background(), path, time.Second, 5*time.Millisecond)
+	if err != nil {
+		t.Fatalf("AcquireLock on a regular file: %v", err)
+	}
+	if err := l.Release(); err != nil {
+		t.Fatalf("release: %v", err)
+	}
+}
+
+// fakeStat is an os.FileInfo carrying a chosen mode and owner.
+type fakeStat struct {
+	os.FileInfo
+	mode os.FileMode
+	uid  uint32
+}
+
+func (f fakeStat) Mode() os.FileMode { return f.mode }
+func (f fakeStat) Sys() any          { return &syscall.Stat_t{Uid: f.uid} }
+
+func TestLockCheckFileOwnerAndType(t *testing.T) {
+	cases := []struct {
+		name string
+		fi   fakeStat
+		ok   bool
+	}{
+		{"own regular file", fakeStat{mode: 0o600, uid: 1000}, true},
+		{"other owner", fakeStat{mode: 0o600, uid: 1001}, false},
+		{"root owner", fakeStat{mode: 0o600, uid: 0}, false},
+		{"directory", fakeStat{mode: os.ModeDir | 0o700, uid: 1000}, false},
+		{"fifo", fakeStat{mode: os.ModeNamedPipe | 0o600, uid: 1000}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := checkLockFile(tc.fi, 1000); (err == nil) != tc.ok {
+				t.Errorf("checkLockFile = %v, want ok %v", err, tc.ok)
+			}
+		})
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -196,8 +197,11 @@ func (d *detacher) detach(ctx context.Context) error {
 }
 
 // stop SIGTERMs the daemon behind sock, gives it detachWait to drop its windows, then kills the
-// windows still carrying sock.
+// windows still carrying sock. A sock that is not launcher-shaped is refused untouched.
 func (d *detacher) stop(ctx context.Context, sock string) error {
+	if !launcherSock(sock) {
+		return fmt.Errorf("refusing mirror daemon socket %s: not an absolute og-into-<n>.sock path", strconv.Quote(sock))
+	}
 	wait := time.Duration(0)
 	if pid, ok := readPid(sock + ".pid"); ok {
 		if err := d.opt.Signal(pid); err != nil {
@@ -241,6 +245,14 @@ func (d *detacher) killWindow(ctx context.Context, win string) error {
 		return fmt.Errorf("kill %s: %w: %s", win, err, strings.TrimSpace(stderr))
 	}
 	return nil
+}
+
+// launcherSock reports whether sock has the shape og-remote-open gives a daemon socket: an absolute
+// <base>/og-into-<n>.sock. Its pidfile is read and signalled, so nothing else qualifies.
+func launcherSock(sock string) bool {
+	n, ok := strings.CutPrefix(filepath.Base(sock), "og-into-")
+	n, ok2 := strings.CutSuffix(n, ".sock")
+	return ok && ok2 && n != "" && allBytes(n, isDigit) && filepath.IsAbs(sock)
 }
 
 // readPid reads a launcher-written pidfile: digits only, and above 1 so a corrupt file can never

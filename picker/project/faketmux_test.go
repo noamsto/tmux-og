@@ -6,12 +6,14 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // fakeCall is one recorded Run or RunScript call.
 type fakeCall struct {
-	Argv   []string
-	Script string // empty for Run
+	Argv     []string
+	Script   string    // empty for Run
+	Deadline time.Time // the call's context deadline; zero when it has none
 }
 
 // fakeReply answers one matched call.
@@ -74,6 +76,7 @@ func (f *fakeTmux) RunScript(ctx context.Context, argv []string, script string) 
 }
 
 func (f *fakeTmux) dispatch(ctx context.Context, c fakeCall) (string, string, error) {
+	c.Deadline, _ = ctx.Deadline()
 	f.mu.Lock()
 	f.calls = append(f.calls, c)
 	var reply fakeReply

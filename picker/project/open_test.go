@@ -112,8 +112,9 @@ func (x *openFixture) lastCall() []string {
 	return log[len(log)-1].Argv
 }
 
+// openScanRow is one pane's scan row and dir row; ParseScan merges them by pane id wherever they sit.
 func openScanRow(sid, win, pane, host, sess, remotePane, dir string) string {
-	return fmt.Sprintf("%s|%s|%s|%s|%s|1|%s|/tmp/og-into-1.sock|%s\n", sid, win, pane, host, sess, remotePane, dir)
+	return fmt.Sprintf("%s|%s|%s|1|%s|/tmp/og-into-1.sock|%s|%s\n%s|%s\n", sid, win, pane, remotePane, host, sess, pane, dir)
 }
 
 func openLab(wins ...Window) HostProbe {
@@ -494,13 +495,37 @@ func TestOpenNoProjectIsUsageError(t *testing.T) {
 	}
 }
 
-func TestOpenEnsureHostVisibleBetweenWaitAndSelect(t *testing.T) {
+func TestOpenBoundsEveryRemoteScript(t *testing.T) {
+	x := newOpenFixture(t, openLab())
+	x.hub()
+	x.focusOK()
+	x.scan(fakeOut(""), fakeOut(openScanRow(openHubID, leafMirrorWindow, "%30", "lab", openLeaf, "%1", openLabPath)))
+	x.f.on([]string{"ssh"}, leafScriptMark, fakeOut("created|@1|%1\n"))
+	x.f.on([]string{openRO}, "", fakeOut(""))
+	start := time.Now()
+	if code := x.run(); code != 0 {
+		t.Fatalf("exit %d; stderr %q", code, x.stderr.String())
+	}
+	scripts := 0
+	for _, c := range x.f.log() {
+		if c.Script == "" {
+			continue
+		}
+		scripts++
+		if c.Deadline.IsZero() || c.Deadline.After(start.Add(remoteScriptTimeout+time.Second)) {
+			t.Errorf("remote script %q ran with deadline %v, want within %s", c.Argv, c.Deadline, remoteScriptTimeout)
+		}
+	}
+	if scripts == 0 {
+		t.Fatal("no remote script ran")
+	}
+}
+
+func TestOpenHostVisibleBetweenWaitAndSelect(t *testing.T) {
 	x := newOpenFixture(t, openLab())
 	var host string
 	at := -1
-	orig := ensureHostVisible
-	ensureHostVisible = func(h string) { host, at = h, len(x.f.log()) }
-	t.Cleanup(func() { ensureHostVisible = orig })
+	x.opt.HostVisible = func(h string) { host, at = h, len(x.f.log()) }
 	x.hub()
 	x.focusOK()
 	x.scan(fakeOut(""), fakeOut(openScanRow(openHubID, leafMirrorWindow, "%30", "lab", openLeaf, "%1", openLabPath)))
@@ -510,7 +535,7 @@ func TestOpenEnsureHostVisibleBetweenWaitAndSelect(t *testing.T) {
 		t.Fatalf("exit %d; stderr %q", code, x.stderr.String())
 	}
 	if host != "lab" {
-		t.Errorf("ensureHostVisible(%q), want lab", host)
+		t.Errorf("HostVisible(%q), want lab", host)
 	}
 	log := x.f.log()
 	lastScan := -1
@@ -520,7 +545,7 @@ func TestOpenEnsureHostVisibleBetweenWaitAndSelect(t *testing.T) {
 		}
 	}
 	if sel := x.f.index("tmux", "select-window"); at <= lastScan || at > sel {
-		t.Errorf("ensureHostVisible at %d, last scan %d, select-window %d", at, lastScan, sel)
+		t.Errorf("HostVisible at %d, last scan %d, select-window %d", at, lastScan, sel)
 	}
 }
 

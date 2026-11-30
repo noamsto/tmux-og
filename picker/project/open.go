@@ -18,6 +18,9 @@ const (
 	mirrorPoll = 100 * time.Millisecond
 	// pickupTimeout bounds the og-remote-open exec: its own placed budget plus slack.
 	pickupTimeout = lockWait + 30*time.Second
+	// remoteScriptTimeout bounds one remote script, sized like the snapshot probe, so a wedged ssh
+	// cannot hold the project lock.
+	remoteScriptTimeout = 8 * time.Second
 )
 
 // OpenOptions selects what Open opens and carries its seams.
@@ -29,14 +32,13 @@ type OpenOptions struct {
 	Getenv     func(string) string
 	Wait, Poll time.Duration // the mirror wait; zero means mirrorWait/mirrorPoll
 	Probe      ProbeFunc     // nil means probeHosts
+	// HostVisible is the P5 host-views seam (design "What P1b must expose" item 2): it runs after
+	// the mirror exists and before focus. nil means a no-op until host views exist.
+	HostVisible func(host string)
 }
 
 // ProbeFunc is the routing probe: it probes hosts and reports the ones that failed.
 type ProbeFunc func(ctx context.Context, c Config, r Runner, hosts []string) (folded []HostProbe, unreachable []string)
-
-// ensureHostVisible is the P5 host-views seam (design "What P1b must expose" item 2): it runs after
-// the mirror exists and before focus. A no-op until host views exist.
-var ensureHostVisible = func(string) {}
 
 // usageError is an invocation Open refuses before touching anything; it exits 2.
 type usageError struct{ msg string }
@@ -80,6 +82,9 @@ func newOpener(stdout, stderr io.Writer, cfg Config, r ScriptRunner, opt OpenOpt
 	}
 	if opt.Probe == nil {
 		opt.Probe = probeHosts
+	}
+	if opt.HostVisible == nil {
+		opt.HostVisible = func(string) {}
 	}
 	return &opener{stdout: stdout, stderr: stderr, cfg: cfg, r: r, opt: opt}
 }
@@ -160,7 +165,7 @@ func (o *opener) open(ctx context.Context) error {
 			return err
 		}
 	}
-	ensureHostVisible(route.Host)
+	o.opt.HostVisible(route.Host)
 	return o.focus(ctx, target)
 }
 
@@ -390,8 +395,10 @@ func (o *opener) warnStamp(host, win string) {
 	_, _ = fmt.Fprintf(o.stderr, "og project: warning: could not stamp @git_root on %s window %s; it is matched by its pane path\n", host, win)
 }
 
-// remote runs script under sh on host.
+// remote runs script under sh on host, for at most remoteScriptTimeout.
 func (o *opener) remote(ctx context.Context, host, script string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, remoteScriptTimeout)
+	defer cancel()
 	out, stderr, err := o.r.RunScript(ctx, remoteScriptArgv(host), script)
 	if err != nil {
 		return "", fmt.Errorf("ssh %s: %w: %s", host, err, clean(stderr))

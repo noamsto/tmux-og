@@ -37,11 +37,20 @@ func LockPath(key string, getenv func(string) string) string {
 }
 
 // AcquireLock takes the exclusive lock at path, polling every poll for at most wait.
-// O_CLOEXEC keeps og-remote-open and the daemon from inheriting the lock.
+// O_CLOEXEC keeps og-remote-open and the daemon from inheriting the lock. The lock dir may be the
+// shared /tmp, so O_NOFOLLOW and the owner check refuse a file another user planted there.
 func AcquireLock(ctx context.Context, path string, wait, poll time.Duration) (*Lock, error) {
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|syscall.O_CLOEXEC, 0o600) //nolint:gosec // G304: path is LockPath's derived lock file, never user input
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|syscall.O_CLOEXEC|syscall.O_NOFOLLOW, 0o600) //nolint:gosec // G304: path is LockPath's derived lock file, never user input
 	if err != nil {
 		return nil, fmt.Errorf("open lock: %w", err)
+	}
+	fi, err := f.Stat()
+	if err == nil {
+		err = checkLockFile(fi, os.Getuid())
+	}
+	if err != nil {
+		_ = f.Close()
+		return nil, fmt.Errorf("lock %s: %w", path, err)
 	}
 	deadline := time.Now().Add(wait)
 	for {
@@ -64,6 +73,21 @@ func AcquireLock(ctx context.Context, path string, wait, poll time.Duration) (*L
 		case <-time.After(poll):
 		}
 	}
+}
+
+// checkLockFile refuses a lock file that is not a regular file owned by uid.
+func checkLockFile(fi os.FileInfo, uid int) error {
+	if !fi.Mode().IsRegular() {
+		return fmt.Errorf("not a regular file (%s)", fi.Mode().Type())
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !ok {
+		return errors.New("no owner in its stat")
+	}
+	if int(st.Uid) != uid {
+		return fmt.Errorf("owned by uid %d, not %d", st.Uid, uid)
+	}
+	return nil
 }
 
 // Release unlocks and closes the lock file.

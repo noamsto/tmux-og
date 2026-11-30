@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
@@ -147,13 +148,14 @@ func TestAttachPresentLeafPicksUpWithoutWindowOrWait(t *testing.T) {
 
 // detachRow is a local pane with explicit sock; an empty host makes it a native window.
 func detachRow(sid, win, pane, host, sess, placed, sock string) string {
-	return sid + "|" + win + "|" + pane + "|" + host + "|" + sess + "|" + placed + "|%1|" + sock + "|/d\n"
+	return sid + "|" + win + "|" + pane + "|" + placed + "|%1|" + sock + "|" + host + "|" + sess + "\n" + pane + "|/d\n"
 }
 
-// pidFile writes <sock>.pid under a temp dir and returns the sock path.
-func pidFile(t *testing.T, name, content string) string {
+// pidFile writes <sock>.pid for the launcher-shaped sock og-into-<n>.sock under a temp dir and
+// returns the sock path.
+func pidFile(t *testing.T, n, content string) string {
 	t.Helper()
-	sock := t.TempDir() + "/" + name + ".sock"
+	sock := t.TempDir() + "/og-into-" + n + ".sock"
 	if err := os.WriteFile(sock+".pid", []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -198,7 +200,7 @@ func TestDetachNothingMirrored(t *testing.T) {
 }
 
 func TestDetachSignalsEachSockOnceAndLeavesGoneWindows(t *testing.T) {
-	sockA, sockB := pidFile(t, "a", "4242\n"), pidFile(t, "b", "4343")
+	sockA, sockB := pidFile(t, "1", "4242\n"), pidFile(t, "2", "4343")
 	scanRows := detachRow("$3", "@10", "%10", "lab", openLeaf, "0", sockA) +
 		detachRow("$3", "@10", "%11", "lab", openLeaf, "0", sockA) +
 		detachRow(openHubID, "@11", "%12", "lab", "work", "1", sockB) +
@@ -226,7 +228,7 @@ func TestDetachSignalsEachSockOnceAndLeavesGoneWindows(t *testing.T) {
 }
 
 func TestDetachFallsBackToKillWindowWhenDaemonLingers(t *testing.T) {
-	sockA, sockB := pidFile(t, "a", "4242"), pidFile(t, "b", "4343")
+	sockA, sockB := pidFile(t, "1", "4242"), pidFile(t, "2", "4343")
 	rows := detachRow("$3", "@10", "%10", "lab", openLeaf, "0", sockA) +
 		detachRow("$3", "@10", "%11", "lab", openLeaf, "0", sockA) +
 		detachRow(openHubID, "@11", "%12", "lab", "work", "1", sockB) +
@@ -260,7 +262,7 @@ func TestDetachFallsBackToKillWindowWhenDaemonLingers(t *testing.T) {
 func TestDetachBadPidfileIsNotSignalledButWindowsAreKilled(t *testing.T) {
 	for name, content := range map[string]string{"non-digits": "12abc", "pid one": "1", "empty": "", "negative": "-5"} {
 		t.Run(name, func(t *testing.T) {
-			sock := pidFile(t, "a", content)
+			sock := pidFile(t, "1", content)
 			x := newAttachFixture(t)
 			x.hub()
 			x.scan(fakeOut(detachRow("$3", "@10", "%10", "lab", openLeaf, "0", sock)))
@@ -279,8 +281,8 @@ func TestDetachBadPidfileIsNotSignalledButWindowsAreKilled(t *testing.T) {
 }
 
 func TestDetachMissingPidfileAndSignalErrorStillKill(t *testing.T) {
-	missing := t.TempDir() + "/none.sock"
-	stale := pidFile(t, "stale", "4242")
+	missing := t.TempDir() + "/og-into-9.sock"
+	stale := pidFile(t, "3", "4242")
 	x := newAttachFixture(t)
 	x.hub()
 	x.signal = func(int) error { return syscall.ESRCH }
@@ -292,6 +294,39 @@ func TestDetachMissingPidfileAndSignalErrorStillKill(t *testing.T) {
 	x.f.assertCount(t, 2, "tmux", "kill-window")
 	if !slices.Equal(x.signals, []int{4242}) {
 		t.Errorf("signals = %v", x.signals)
+	}
+}
+
+func TestDetachRefusesUnexpectedSock(t *testing.T) {
+	dir := t.TempDir()
+	for name, sock := range map[string]string{
+		"not og-into":   dir + "/evil",
+		"relative":      "og-into-1.sock",
+		"suffix":        dir + "/og-into-1.sock.bak",
+		"no digits":     dir + "/og-into-.sock",
+		"non-digit":     dir + "/og-into-1a.sock",
+		"dir component": dir + "/og-into-1.sock/x",
+	} {
+		t.Run(name, func(t *testing.T) {
+			if filepath.IsAbs(sock) {
+				if err := os.MkdirAll(filepath.Dir(sock), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(sock+".pid", []byte("4242"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			x := newAttachFixture(t)
+			x.hub()
+			x.scan(fakeOut(detachRow("$3", "@10", "%10", "lab", openLeaf, "0", sock)))
+			if code := x.detach(); code != 1 {
+				t.Errorf("exit %d, want 1; stderr %q", code, x.stderr.String())
+			}
+			if len(x.signals) != 0 {
+				t.Errorf("signalled %v for sock %q", x.signals, sock)
+			}
+			x.f.assertCount(t, 0, "tmux", "kill-window")
+		})
 	}
 }
 

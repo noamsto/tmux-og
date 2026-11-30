@@ -15,10 +15,12 @@ func leafGuard(o Opts, pr probeResult) error {
 	if pr.Leaf != "" && o.Project != pr.Leaf {
 		return &UsageError{where + " is a project leaf — use og project open"}
 	}
-	if pr.Hub == "" {
+	// --expect-root marks a window og project placed: it is checked even in an
+	// unstamped session, where a stale @N may now be another worktree or a mirror.
+	if pr.Hub == "" && o.ExpectRoot == "" {
 		return nil
 	}
-	if !selectIDRe.MatchString(o.Selector) {
+	if pr.Hub != "" && !selectIDRe.MatchString(o.Selector) {
 		return &UsageError{where + " is a project hub — only --window @<id> may place one of its windows"}
 	}
 	if pr.WinBridge != "" {
