@@ -197,6 +197,17 @@ hub_ids() {
 
 lines() { grep -c . "$1" || true; }
 
+# attach does not wait for its mirror: the daemon places the window after the launcher returns.
+# Polls up to 5 s, the product's own mirrorWait.
+wait_hub_mirrors() {
+	local i
+	for ((i = 0; i < 50; i++)); do
+		[ "$(tmux list-windows -t "$1" -F '#{@bridge_host}' | grep -c '^lab$')" -ge 1 ] && return 0
+		sleep 0.1
+	done
+	return 1
+}
+
 @test "open twice: one leaf window, one hub mirror, one daemon" {
 	run bash "$SHIM" open feat/x --project demo
 	[ "$status" -eq 0 ]
@@ -297,6 +308,7 @@ lines() { grep -c . "$1" || true; }
 	run bash "$SHIM" attach demo lab
 	[ "$status" -eq 0 ]
 	[ "$(lines "$DAEMON_LOG")" -eq 2 ]
+	wait_hub_mirrors "$hub"
 	[ "$(tmux list-windows -t "$hub" -F '#{@bridge_host}' | grep -c '^lab$')" -eq 1 ]
 	[ "$(remote_tmux list-windows -t "=$leaf:" -F '#{window_id}')" = "$remote_windows" ]
 }
