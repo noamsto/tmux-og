@@ -1,0 +1,20 @@
+direction: down
+
+reveal: "reseedRevealed\n(reveal.go)"
+pump: "sink pump\nFrameSeed case\n(daemon.go)"
+replay: "Proxy.Replay\n→ relocaliseVanished\n(proxy.go)"
+fetch: "SSHFetcher.Localize\ndetached ssh\n(bgFetchTimeout 60s)"
+cache: "/tmp/og-gfx cache" {shape: cylinder}
+skip: "store skipped\nfor this replay" {class: warn}
+blank: "image stays blank\nuntil next hide/reveal" {class: warn}
+idle: "idle aeye:\nno output, no seed" {class: warn}
+
+reveal -> pump: "enqueueSeedWithReplay" {style.animated: true}
+pump -> replay: "before seed"
+replay -> fetch: "missing file, 2s budget"
+fetch -> replay: "deadline / ssh 255"
+replay -> skip: transient miss
+fetch -> cache: "completes later, warms" {style.animated: true}
+cache -> blank: "nobody notices" {class: warn}
+skip -> blank
+idle -> blank: "no reseed trigger"
