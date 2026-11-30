@@ -20,7 +20,7 @@
     # landed as tmux/tmux#5398, the other was rejected upstream.
     # Bump: repoint rev, then `nix flake lock --update-input tmux-upstream`.
     tmux-upstream = {
-      url = "github:tmux/tmux/a94699c3108fe1467446d62b2b0532bffd8bd4ad";
+      url = "github:tmux/tmux/ce276a1d26271725d8164967cccba4ed11fe2bec";
       flake = false;
     };
     flake-parts.url = "github:hercules-ci/flake-parts";
