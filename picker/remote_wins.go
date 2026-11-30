@@ -32,8 +32,11 @@ type remoteWindow struct {
 // window, except a mirror window (@bridge_win), which emits an `M|` marker
 // instead of a blank line, so a remote's own mirror windows (a mirror of a
 // mirror) never reach the window picker (#1060) while the probe still knows
-// the server answered. The name stays last so it may hold `|`.
-const remoteWindowRowsFormat = "#{?#{@bridge_win},M|,W|#{session_id}|#{window_id}|#{window_index}|#{pane_id}|#{window_name}}"
+// the server answered. A window of a project leaf or hub session
+// (@og_project_leaf, @og_project) emits `M|` too, hidden like a host's own
+// mirrors; the launcher guard is what actually refuses a direct open. The name
+// stays last so it may hold `|`.
+const remoteWindowRowsFormat = "#{?#{@og_project_leaf},M|,#{?#{@og_project},M|,#{?#{@bridge_win},M|,W|#{session_id}|#{window_id}|#{window_index}|#{pane_id}|#{window_name}}}}"
 
 // remoteListWindowsBody lists sessions and every window in one chained tmux
 // command. Each free-text field sits last on its own line kind (S or W), so a

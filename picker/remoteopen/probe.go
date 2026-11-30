@@ -2,7 +2,10 @@ package remoteopen
 
 import "strings"
 
-type probeResult struct{ OS, UID, Tmux, Tmpdir, Sess, Win, Want string }
+type probeResult struct {
+	OS, UID, Tmux, Tmpdir, Sess, Win, Want string
+	SID, Leaf, Hub, WinBridge, WinRoot     string
+}
 
 const probeHead = `: og-probe;
 os=$(uname -s)
@@ -24,7 +27,8 @@ else
 fi`
 
 const probeSessLatest = `
-sess=$(env TMUX_TMPDIR="$tmpdir" "$tmux_bin" list-sessions -F '#{session_name}' | head -1)`
+sess=$(env TMUX_TMPDIR="$tmpdir" "$tmux_bin" list-sessions -F '#{?#{@og_project_leaf},,#{?#{@og_project},,#{session_name}}}' | grep -v '^$' | head -1)
+[ -n "$sess" ] || sess=$(env TMUX_TMPDIR="$tmpdir" "$tmux_bin" list-sessions -F '#{session_name}' | head -1)`
 
 const probeWant = `
 win=""
@@ -43,8 +47,29 @@ if [ -n "$sess" ]; then
 	win=$(env TMUX_TMPDIR="$tmpdir" "$tmux_bin" list-windows -t "$sess" -F '#{window_index} #{window_active}' | awk '$2==1{print $1; exit}')
 fi`
 
+const probeStamps = `
+sid=""; leaf=""; hub=""
+if [ -n "$sess" ]; then
+	sid=$(env TMUX_TMPDIR="$tmpdir" "$tmux_bin" display-message -p -t "=$sess:" '#{session_id}' 2>/dev/null)
+	case "$sid" in
+	'$'[0-9]*)
+		leaf=$(env TMUX_TMPDIR="$tmpdir" "$tmux_bin" show-options -qv -t "$sid" @og_project_leaf 2>/dev/null)
+		hub=$(env TMUX_TMPDIR="$tmpdir" "$tmux_bin" show-options -qv -t "$sid" @og_project 2>/dev/null) ;;
+	*) sid="" ;;
+	esac
+fi
+printf 'sid=%s\nleaf=%s\nhub=%s\n' "$sid" "$leaf" "$hub"`
+
 const probePrintf = `
 printf 'os=%s\nuid=%s\ntmux=%s\ntmpdir=%s\nsess=%s\nwin=%s\nwant=%s\n' "$os" "$uid" "$tmux_bin" "$tmpdir" "$sess" "$win" "$want_ok"`
+
+// probeWinStamps embeds the selector id literally: selectIDRe admits only
+// digits after the "@".
+func probeWinStamps(id string) string {
+	return "\nwbridge=$(env TMUX_TMPDIR=\"$tmpdir\" \"$tmux_bin\" show-options -wqv -t " + id + " @bridge_win 2>/dev/null)" +
+		"\nwroot=$(env TMUX_TMPDIR=\"$tmpdir\" \"$tmux_bin\" show-options -wqv -t " + id + " @git_root 2>/dev/null)" +
+		"\nprintf 'wbridge=%s\\nwroot=%s\\n' \"$wbridge\" \"$wroot\""
+}
 
 // buildProbeScript returns the remote one-round-trip probe, without the
 // trailing newline the herestring adds.
@@ -79,6 +104,10 @@ func buildProbeScript(o Opts) string {
 		b.WriteString(probeWinActive)
 	}
 
+	b.WriteString(probeStamps)
+	if selectIDRe.MatchString(o.Selector) {
+		b.WriteString(probeWinStamps(o.Selector))
+	}
 	b.WriteString(probePrintf)
 	return b.String()
 }
@@ -103,6 +132,16 @@ func parseProbe(out string) probeResult {
 			r.Win = line[len("win="):]
 		case strings.HasPrefix(line, "want="):
 			r.Want = line[len("want="):]
+		case strings.HasPrefix(line, "sid="):
+			r.SID = line[len("sid="):]
+		case strings.HasPrefix(line, "leaf="):
+			r.Leaf = line[len("leaf="):]
+		case strings.HasPrefix(line, "hub="):
+			r.Hub = line[len("hub="):]
+		case strings.HasPrefix(line, "wbridge="):
+			r.WinBridge = line[len("wbridge="):]
+		case strings.HasPrefix(line, "wroot="):
+			r.WinRoot = line[len("wroot="):]
 		}
 	}
 	return r

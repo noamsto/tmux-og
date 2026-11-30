@@ -16,6 +16,8 @@ type Opts struct {
 	NewDir          string
 	Restore         string
 	Tmpdir          string
+	Project         string
+	ExpectRoot      string
 }
 
 const (
@@ -26,12 +28,48 @@ const (
 var (
 	hostRe      = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._@-]*$`)
 	selectIDRe  = regexp.MustCompile(`^@(0|[1-9][0-9]*)$`)
+	pairValueRe = regexp.MustCompile(`^[A-Za-z0-9._/@+:-]{1,255}$`)
 	selectOptRe = regexp.MustCompile(`^@[A-Za-z_][A-Za-z0-9_-]{0,63}=[A-Za-z0-9._/@+:-]{1,255}$`)
 	windowRe    = regexp.MustCompile(`^@?[0-9]+$`)
 )
 
-// ParseArgs covers the argv refusals that run before any tmux read.
+// ParseArgs covers the argv refusals that run before any tmux read. One
+// trailing internal pair (--project or --expect-root) is split off first.
 func ParseArgs(args []string, env Env) (Opts, error) {
+	var pairFlag, pairValue string
+	if n := len(args); n >= 6 && (args[n-2] == "--project" || args[n-2] == "--expect-root") {
+		pairFlag, pairValue = args[n-2], args[n-1]
+		args = args[:n-2]
+	}
+	o, err := parsePositional(args, env)
+	if err != nil || pairFlag == "" {
+		return o, err
+	}
+	switch pairFlag {
+	case "--project":
+		if !o.Placed {
+			return Opts{}, &UsageError{"--project needs --into"}
+		}
+		if o.Selector != "" {
+			return Opts{}, &UsageError{"--project takes no --window"}
+		}
+		if !pairValueRe.MatchString(pairValue) {
+			return Opts{}, &UsageError{"--project needs a project key, got: " + bashQuote(pairValue)}
+		}
+		o.Project = pairValue
+	case "--expect-root":
+		if !o.Placed || !selectIDRe.MatchString(o.Selector) {
+			return Opts{}, &UsageError{"--expect-root needs --window @<id>"}
+		}
+		if !validRemotePath(pairValue) || !pairValueRe.MatchString(pairValue) {
+			return Opts{}, &UsageError{"--expect-root needs an absolute path, got: " + bashQuote(pairValue)}
+		}
+		o.ExpectRoot = pairValue
+	}
+	return o, nil
+}
+
+func parsePositional(args []string, env Env) (Opts, error) {
 	if len(args) < 1 {
 		return Opts{}, &UsageError{"usage: og-remote-open <host> [<sess> [<win>]]"}
 	}
