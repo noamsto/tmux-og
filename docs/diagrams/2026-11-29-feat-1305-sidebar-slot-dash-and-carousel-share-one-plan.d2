@@ -1,0 +1,27 @@
+direction: right
+keys: "prefix + H / I / B" {class: accent}
+h: "prefix + h"
+sidebar: "tmux-sidebar.sh\nopen / switch / hide" {class: good}
+dash: "tmux-crew-dash.sh\nfloat + fallbacks"
+toggle: "aeye tmux-claude-images\nAEYE_SPLIT=side"
+slot: "one slot pane\n@og_sidebar" {class: good}
+ctl: "og-remote-bridge-ctl\nsidebar verb" {class: good}
+daemon: "daemon ctl.go\nif-shell @sidebar_bin" {class: good}
+remote: "remote tmux-sidebar\n--bridged"
+legacy: "carousel / tool crew-dash\n(old remote or daemon)"
+ship: "agentstatus.go\n@bridge_sidebar_view" {class: good}
+border: "pane-border-format\ntab strip" {class: good}
+keys -> sidebar: local
+h -> dash
+sidebar -> toggle: images
+sidebar -> slot: dash split
+toggle -> slot
+sidebar -> dash: grid / zoom / narrow
+sidebar -> ctl: mirror {style.animated: true}
+ctl -> daemon {style.animated: true}
+daemon -> remote: new remote {style.animated: true}
+daemon -> legacy: old remote
+sidebar -> legacy: unknown verb
+remote -> ship: "@og_sidebar"
+slot -> border
+ship -> border

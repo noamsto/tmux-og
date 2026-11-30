@@ -196,6 +196,7 @@ style() {
 	tmux split-window -h -d -t "$anchor"
 	aeye_pane="$(tmux list-panes -t "$WIN" -F '#{pane_id}' | grep -v "^${anchor}$")"
 	tmux set -p -t "$aeye_pane" @claude_img_src '1-%1'
+	tmux set -p -t "$aeye_pane" @claude_img_axis bottom
 
 	out="$(render "$aeye_pane")"
 	[ "$out" = "━━ aeye ━━" ]
@@ -876,4 +877,144 @@ wait_stamp() {
 	[ "$cmd" != "$before" ]
 	expect_linux_cmd sleep
 	[ "$(resolved_fmt "$float")" = "━━ $cmd ━━" ]
+}
+
+# --- sidebar slot tab strip ---
+
+# A split-off pane in $WIN that is not the active one; sets $sb to its id.
+mksidebar() {
+	tmux split-window -h -d -t "$WIN"
+	sb="$(tmux list-panes -t "$WIN" -F '#{pane_id} #{pane_active}' | awk '$2==0{print $1}')"
+	main="$(tmux list-panes -t "$WIN" -F '#{pane_id} #{pane_active}' | awk '$2==1{print $1}')"
+}
+
+# Unstripped render, so a test can read the #[...] colour directives.
+render_raw() {
+	tmux -u display-message -p -t "$1" -F "$FMT"
+}
+
+@test "sidebar slot: dash active, both names, hint over the width threshold" {
+	tmux set -g @carousel_bin /x/aeye
+	mksidebar
+	tmux set -p -t "$sb" @og_sidebar dash
+	tmux resize-pane -t "$sb" -x 41
+	[ "$(tmux display -p -t "$sb" '#{pane_width}')" = 41 ]
+	out="$(render "$sb")"
+	[[ $out == *"● dash"* ]]
+	[[ $out == *"images"* ]]
+	[[ $out != *"● images"* ]]
+	[[ $out == *"B hide · H/I switch"* ]]
+	tmux resize-pane -t "$sb" -x 40
+	[[ "$(render "$sb")" != *"B hide"* ]]
+}
+
+@test "sidebar slot: images active" {
+	tmux set -g @carousel_bin /x/aeye
+	mksidebar
+	tmux set -p -t "$sb" @og_sidebar images
+	out="$(render "$sb")"
+	[[ $out == *"● images"* ]]
+	[[ $out != *"● dash"* ]]
+	[[ $out == *"dash"* ]]
+}
+
+@test "sidebar slot: a narrow pane keeps the tab names and drops the hint" {
+	tmux set -g @carousel_bin /x/aeye
+	mksidebar
+	tmux set -p -t "$sb" @og_sidebar dash
+	tmux resize-pane -t "$sb" -x 30
+	out="$(render "$sb")"
+	[[ $out == *"● dash"* ]]
+	[[ $out == *"images"* ]]
+	[[ $out != *"B hide"* ]]
+}
+
+@test "sidebar slot: without @carousel_bin the hint names only dash" {
+	mksidebar
+	tmux set -p -t "$sb" @og_sidebar dash
+	tmux resize-pane -t "$sb" -x 50
+	out="$(render "$sb")"
+	[[ $out == *"B hide · H dash"* ]]
+	[[ $out != *"H/I"* ]]
+}
+
+@test "sidebar slot: a mirrored slot draws from @bridge_sidebar_view, which wins over @og_sidebar" {
+	mksidebar
+	tmux set -p -t "$sb" @bridge_sidebar_view dash
+	[[ "$(render "$sb")" == *"● dash"* ]]
+	tmux set -p -t "$sb" @og_sidebar images
+	[[ "$(render "$sb")" == *"● dash"* ]]
+}
+
+@test "sidebar slot: a bare @bridge_img_src stays the aeye branch" {
+	mksidebar
+	tmux set -p -t "$sb" @bridge_img_src 1
+	[ "$(render "$sb")" = "━━ aeye ━━" ]
+}
+
+@test "sidebar slot: an unmarked side carousel adopts as images, a bottom-axis one stays aeye" {
+	mksidebar
+	tmux set -p -t "$sb" @claude_img_src x
+	tmux set -p -t "$sb" @claude_img_axis side
+	[[ "$(render "$sb")" == *"● images"* ]]
+	tmux set -p -t "$sb" @claude_img_axis bottom
+	[ "$(render "$sb")" = "━━ aeye ━━" ]
+}
+
+@test "sidebar slot: a tiled crew-dash-side pane draws as the dash view" {
+	mksidebar
+	tmux set -p -t "$sb" @pane_label crew-dash-side
+	[[ "$(render "$sb")" == *"● dash"* ]]
+}
+
+@test "sidebar slot: border style never takes a crew colour" {
+	tmux setw -t "$WIN" @crew_color colour99
+	tmux setw -t "$WIN" @window_has_agent 1
+	mksidebar
+	tmux set -p -t "$sb" @og_sidebar dash
+	tmux set -p -t "$sb" @crew_role_color colour114
+	[[ "$(style "$sb" inactive)" == *"fg=#7f849c"* ]]
+	[[ "$(style "$sb" inactive)" != *"colour"* ]]
+	tmux select-pane -t "$sb"
+	[[ "$(style "$sb" active)" == *"fg=#cba6f7"* ]]
+	[[ "$(style "$sb" active)" != *"colour"* ]]
+}
+
+@test "sidebar slot: active and inactive colours come from the @thm_* values, dark and Latte" {
+	tmux set -g @carousel_bin /x/aeye
+	mksidebar
+	tmux set -p -t "$sb" @og_sidebar dash
+	tmux resize-pane -t "$sb" -x 50
+	tmux select-pane -t "$sb"
+	raw="$(render_raw "$sb")"
+	[[ $raw == *"#[fg=#cba6f7]#[bold]● dash#[nobold]"* ]]
+	[[ $raw == *"#[fg=#7f849c]images"* ]]
+
+	tmux select-pane -t "$main"
+	[ "$(tmux display -p -t "$sb" '#{pane_active}')" = 0 ]
+	raw="$(render_raw "$sb")"
+	[[ $raw == *"#[bg=#1e1e2e]#[fg=#7f849c]━━"* ]]
+
+	tmux set -g @thm_crust '#dce0e8'
+	tmux set -g @thm_bg '#eff1f5'
+	tmux set -g @thm_overlay_1 '#8c8fa1'
+	tmux set -g @thm_mauve '#8839ef'
+	tmux set -g @thm_green '#40a02b'
+	tmux set -g @thm_teal '#179299'
+	tmux set -g @thm_yellow '#df8e1d'
+	tmux set -g @thm_surface_1 '#bcc0cc'
+	tmux set -g @thm_peach '#fe640b'
+	tmux set -g @thm_red '#d20f39'
+	tmux set -g @thm_blue '#1e66f5'
+	bash "$SCRIPT"
+	FMT="$(tmux -u show -gv pane-border-format)"
+	tmux select-pane -t "$sb"
+	raw="$(render_raw "$sb")"
+	[[ $raw == *"#[fg=#8839ef]#[bold]● dash#[nobold]"* ]]
+	[[ $raw == *"#[fg=#8c8fa1]images"* ]]
+	[[ $raw != *"#cba6f7"* ]]
+	[[ "$(style "$sb" active)" == *"bg=#eff1f5"*"fg=#8839ef"* ]]
+	tmux select-pane -t "$main"
+	raw="$(render_raw "$sb")"
+	[[ $raw == *"#[bg=#eff1f5]#[fg=#8c8fa1]━━"* ]]
 }

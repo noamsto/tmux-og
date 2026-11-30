@@ -41,14 +41,18 @@ const agentStatusBackstopInterval = 30 * time.Second
 // (#956) — the same walk @og_session_res uses. It is pipe-stripped on the
 // REMOTE like the crew trio, because it is an option a socket holder can set
 // even though the poller only ever writes a manifest command name.
+// @og_sidebar is the remote tmux-sidebar's view stamp; only the exact words
+// dash and images survive parsing, and it is pipe-stripped on the remote like
+// the crew trio so it cannot shift the row.
+//
 // Unquoted: it is both a -F argument and a subscription format, and only the
 // call site knows which quoting each needs.
 const agentStatusFormat = "#{pane_id}|#{pane_current_command}|#{@claude_status}|#{@agent_screen}|#{@claude_issues}|" +
-	"#{s/[|]/ /:@crew_role}|#{s/[|]/ /:@crew_state}|#{s/[|]/ /:@crew_role_color}|#{?@claude_img_src,1,}|#{s/[|]/ /:@og_pane_agent}|#{@claude_task}"
+	"#{s/[|]/ /:@crew_role}|#{s/[|]/ /:@crew_state}|#{s/[|]/ /:@crew_role_color}|#{?@claude_img_src,1,}|#{s/[|]/ /:@og_pane_agent}|#{s/[|]/ /:@og_sidebar}|#{@claude_task}"
 
 // agentStatusFields is agentStatusFormat's field count, shared with the test
 // fixture so the parser and the fixture cannot drift apart.
-const agentStatusFields = 11
+const agentStatusFields = 12
 
 const (
 	crewRoleMaxRunes  = 24
@@ -101,6 +105,9 @@ type paneStatus struct {
 	crewState string
 	crewColor string
 	imgSrc    bool // an aeye carousel viewer runs on the remote pane
+	// sidebarView is the view the remote tmux-sidebar shows in this pane, "dash"
+	// or "images", "" for anything else.
+	sidebarView string
 
 	// screenState/screenTS/screenFlags mirror agent-detect's screen/<pane_id>
 	// file for a non-Claude agent (#635). screenFlags holds the raw
@@ -141,7 +148,10 @@ func parseAgentStatus(body string) []paneStatus {
 			crewColor: matching(cleanLabelValueExact(at(7), crewColorMaxRunes), crewColorRe),
 			imgSrc:    at(8) == "1",
 			treeAgent: matching(cleanLabelValueExact(at(9), agentNameMaxRunes), agentNameRe),
-			task:      at(10),
+			task:      at(11),
+		}
+		if v := at(10); v == "dash" || v == "images" {
+			row.sidebarView = v
 		}
 		row.readStatus(at(2))
 		row.readScreen(at(3))
@@ -443,7 +453,8 @@ func (a *agentShipper) stamp(cfg Config, rows []paneStatus) (map[string]bool, bo
 	return live, true
 }
 
-// bridgePaneOptions maps each carried crew value and the carousel marker to the
+// bridgePaneOptions maps each carried crew value, the carousel marker and the
+// sidebar view to the
 // daemon-owned @bridge_* option it is stamped into. The daemon never writes
 // @crew_* or @claude_img_src: those are the local names, and a mirror that
 // carried them would have a local tmux-og reading a remote pane's role as its
@@ -462,6 +473,7 @@ var bridgePaneOptions = []struct {
 		}
 		return ""
 	}},
+	{"@bridge_sidebar_view", func(r paneStatus) string { return r.sidebarView }},
 }
 
 // stampPaneOptions writes the carried values that moved onto one mirror pane, as

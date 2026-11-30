@@ -301,16 +301,28 @@ option.
   batch is whatever one `Scanner.Feed` call returns, which in the daemon's
   wiring is one pump-drain's worth (every queued `FrameOutput` handed to the
   proxy in one call). Never coalesced across an `a=d` delete for the same id.
-- **`prefix + I`** is gated on `bridgeGate`: inside a mirror window it runs the
-  toggle on the remote (ctl verb `carousel`), so the carousel is a remote
-  split mirrored back like any other structural change.
+- **`prefix + I`** runs `tmux-sidebar images` (#1305; see `scripts.md`), which
+  owns the mirror branch: inside a mirror window it asks the remote (ctl verb
+  `sidebar`, `carousel` on a daemon without it), so the carousel is a remote
+  split mirrored back like any other structural change. Locally the viewer is
+  the window's sidebar slot, shared with the crew dash: launched with
+  `AEYE_SPLIT=side AEYE_FLOAT=never` so it is always a side split, never a
+  float. aeye's toggle is session-wide, keyed on `@claude_img_src`, so any
+  viewer for the owner is killed first and the new one found by key and
+  stamped (`@og_sidebar images`, `@pane_pref_width 40,20,0,40` on a fresh open; a switch
+  carries the previous view's `@pane_pref_width`) before tmux-sidebar's own
+  resize. Switching dash -> images always kills and relaunches the viewer on a
+  visible pane, so its kitty stores are re-sent rather than painted into a
+  hidden one. aeye has no start-position flag, hence no way to ask for a
+  particular image on open. A kitty (non-tmux-pane) host falls back to the
+  plain launcher and leaves the slot untouched.
 - **A press that opens nothing still reports itself, as a local status
   message** (#593). Nothing the remote can say reaches the user: its only
   client is the daemon's control client, which renders no status line, so a
   `display-message` there evaporates — which is why the empty-manifest and
   missing-binary paths used to open a 90%x90% float on the remote and mirror
   it home to say one sentence. The remote script now stamps its outcome
-  (`ok` / `noimages` / `nobin`) on the ctl pane as `@og_carousel` (the
+  (`ok` / `noimages` / `nobin`, plus `nocrew` / `nosidebar` / `noslot` / `nopane` from `tmux-sidebar`, see `bridge-daemon.md`) on the ctl pane as `@og_carousel` (the
   `dwindle-toggle` verb's daemon-sent `if-shell` stamps `dwindle-on` / `dwindle-off` /
   `dwindle-grid` on the same option) and
   `daemon/carouselprobe.go` reads it back: a session-lifetime seam like
@@ -327,7 +339,7 @@ option.
   instead of burning that budget.
 - Remote host needs `tmux-claude-images` and `resvg` on PATH.
 - **A squeezed carousel is restored by `tmux-pane-pref-width`** (#1056, #1221;
-  see `scripts.md`): a tiled carousel pane outside its `40,20,0,40` band grows
+  see `scripts.md`): a tiled carousel pane outside its band (`40,20,0,40` on a fresh open) grows
   back to a usable width. A mirror window skips it, because its geometry is the
   remote's, so the remote host must run a tmux-og build with the guard and have
   reloaded its conf.

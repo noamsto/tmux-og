@@ -30,6 +30,12 @@ const (
 // table changes at all — a new verb included, since an old daemon answers one
 // with "unknown verb" and the new keybind looks broken rather than stale — so
 // the mismatch is a message rather than a silently-ignored gesture.
+//
+// One exception: a verb whose every caller falls back on an "unknown verb"
+// reply (or, where no older verb exists, reports the reopen message itself) may
+// skip the bump. The sidebar verb is that case — its local caller
+// retries with the older tool/carousel verbs — so bumping would turn a daemon
+// that merely predates it into a "reopen the bridge" error on every other press.
 const CtlProtocolVersion = "11"
 
 // EncodeArgv packs argv as NUL-separated fields. NUL-separated rather than

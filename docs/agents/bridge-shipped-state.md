@@ -558,6 +558,14 @@ bridged window as agent-free. The bridge ships the remote's state instead:
   goes away). Never the real name: a local `@claude_img_src` on a mirror pane
   reads as a local carousel to `tmux-update-icons`, which would stamp
   `@remux_relaunch` on it.
+- **`@bridge_sidebar_view` is the remote sidebar slot's view (#1305).**
+  `agentStatusFormat` carries the remote's `@og_sidebar` (pipe-stripped on the
+  remote); the shipper keeps only the exact words `dash` and `images` (closed
+  set, anything else becomes unset) and stamps it as `@bridge_sidebar_view`
+  through the same `bridgePaneOptions` table, cleared by the same tombstone
+  when the remote option goes away. Never `@og_sidebar`: a mirror pane that
+  carried the real name would read as a local slot to `tmux-sidebar`. Its only
+  reader is `tmux-apply-theme-colors`' sidebar border (see `status-bar.md`).
 - **Screen-scraped agents (pi, codex, cursor) cross the bridge too** (#635),
   on a second pane option: `agent-detect`'s `statefile.Writer` mirrors its
   verdict into `@agent_screen` (`"<state> <epoch> [name=count ...]"`) the same

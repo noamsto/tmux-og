@@ -1,0 +1,23 @@
+direction: right
+H: "prefix + H"
+h: "prefix + h"
+I: "prefix + I"
+dash: "tmux-crew-dash.sh"
+toggle: "aeye tmux-claude-images"
+ctl: "og-remote-bridge-ctl"
+daemon: "daemon ctl.go\ncarousel / tool verbs"
+float: "dash float\n(crew-dash label)"
+side: "crew-dash-side split" {class: warn}
+viewer: "carousel split\n@claude_img_src" {class: warn}
+border: "pane-border-format\nAEYE_BRANCH: aeye only"
+H -> dash: plain press
+h -> dash: --side --toggle
+I -> toggle: local
+I -> ctl: mirror
+dash -> float
+dash -> side
+dash -> ctl: mirror
+ctl -> daemon
+toggle -> viewer
+side <-> viewer: "two side panels\ncompete for width" {class: warn}
+viewer -> border: names one view

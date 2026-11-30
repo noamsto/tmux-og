@@ -264,3 +264,22 @@ func TestCarouselProbeReportsDwindleVerdicts(t *testing.T) {
 		})
 	}
 }
+
+func TestCarouselProbeReportsSidebarVerdicts(t *testing.T) {
+	for verdict, want := range map[string]string{
+		carouselVerdictNoCrew:    "crew is not on PATH on g6",
+		carouselVerdictNoSidebar: "tmux-sidebar is not installed on g6 — update tmux-og there",
+		carouselVerdictNoSlot:    "could not open the sidebar on g6",
+		carouselVerdictNoPane:    "the image carousel does not open in a tmux pane on g6",
+	} {
+		rt, _ := scriptedRT(verdictReplies(verdict))
+		spy := &notifySpy{}
+		var sent []string
+		p := newCarouselProbe()
+		p.arm("%7")
+		p.poll(spy.cfg("g6"), rt, sinkSend(&sent))
+		if len(spy.msgs) != 1 || spy.msgs[0] != want {
+			t.Errorf("%s: messages = %q, want %q", verdict, spy.msgs, want)
+		}
+	}
+}

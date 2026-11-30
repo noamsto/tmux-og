@@ -25,10 +25,10 @@ func privateDir(t *testing.T) string {
 }
 
 func TestParseAgentStatus(t *testing.T) {
-	// row builds an 11-field agentStatusFormat line. The free-form task is last,
+	// row builds a 12-field agentStatusFormat line. The free-form task is last,
 	// so a '|' inside it is absorbed by the final field instead of shifting.
 	row := func(pane, proc, status, screen, issues, role, state, color, img, tree, task string) string {
-		return strings.Join([]string{pane, proc, status, screen, issues, role, state, color, img, tree, task}, "|")
+		return strings.Join([]string{pane, proc, status, screen, issues, role, state, color, img, tree, "", task}, "|")
 	}
 	body := strings.Join([]string{
 		row("%1", "claude", "processing 1700000000 ", "", "", "", "", "", "", "", ""),
@@ -239,7 +239,8 @@ func TestAgentShipperClearsAfterForgetWhilePaneSurvives(t *testing.T) {
 		"set-option", "-p", "-t", "%7", "-u", "@bridge_crew_role", ";",
 		"set-option", "-p", "-t", "%7", "-u", "@bridge_crew_state", ";",
 		"set-option", "-p", "-t", "%7", "-u", "@bridge_crew_role_color", ";",
-		"set-option", "-p", "-t", "%7", "-u", "@bridge_img_src",
+		"set-option", "-p", "-t", "%7", "-u", "@bridge_img_src", ";",
+		"set-option", "-p", "-t", "%7", "-u", "@bridge_sidebar_view",
 	}
 	if len(calls) != 2 || !reflect.DeepEqual(calls[1], want) {
 		t.Fatalf("re-seen pane stamps = %v, want one clear sequence %v", calls, want)
@@ -809,5 +810,41 @@ func TestAgentShipperResyncsOnceRootBecomesTrusted(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "screen", "7")); err != nil {
 		t.Errorf("screen/7 was never written after the root became trusted: %v", err)
+	}
+}
+
+func TestParseAgentStatusSidebarView(t *testing.T) {
+	row := func(sidebar string) string {
+		f := make([]string, agentStatusFields)
+		f[0], f[1] = "%1", "fish"
+		f[10], f[11] = sidebar, "a|task"
+		return strings.Join(f, "|")
+	}
+	for in, want := range map[string]string{"dash": "dash", "images": "images", "junk": "", "dash x": "", "": ""} {
+		got := parseAgentStatus(row(in))
+		if len(got) != 1 || got[0].sidebarView != want || got[0].task != "a|task" {
+			t.Errorf("sidebar %q -> %+v, want view %q and task kept", in, got, want)
+		}
+	}
+}
+
+func TestAgentShipperStampsSidebarView(t *testing.T) {
+	a := &agentShipper{dir: privateDir(t), sess: "lab-mono", written: map[string]paneStatus{}}
+	var calls [][]string
+	cfg := mirrorCfg(&calls)
+
+	a.apply(cfg, []paneStatus{{pane: "%1", proc: "fish", sidebarView: "images"}})
+	want := []string{"set-option", "-p", "-t", "%7", "@bridge_sidebar_view", "images"}
+	if len(calls) != 2 || !slices.ContainsFunc(calls, func(c []string) bool { return slices.Contains(c, "@bridge_sidebar_view") }) {
+		t.Fatalf("calls = %v, want a @bridge_sidebar_view stamp", calls)
+	}
+	if !slices.Contains(calls[1], "images") {
+		t.Errorf("stamp = %v, want %v somewhere in the sequence", calls[1], want)
+	}
+
+	calls = nil
+	a.apply(cfg, []paneStatus{{pane: "%1", proc: "fish"}})
+	if len(calls) != 1 || !slices.Contains(calls[0], "@bridge_sidebar_view") || !slices.Contains(calls[0], "-u") {
+		t.Errorf("dropped field must unset the option, got %v", calls)
 	}
 }

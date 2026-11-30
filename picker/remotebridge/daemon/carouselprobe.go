@@ -26,6 +26,14 @@ const (
 	carouselVerdictOK       = "ok"
 	carouselVerdictNoImages = "noimages"
 	carouselVerdictNoBin    = "nobin"
+	// nocrew is stamped by the sidebar's dash view when crew is missing; nosidebar
+	// by the sidebar verb's script when @sidebar_bin names no executable.
+	carouselVerdictNoCrew    = "nocrew"
+	carouselVerdictNoSidebar = "nosidebar"
+	// noslot: the sidebar could not open a pane; nopane: the carousel opens a
+	// window on that host, not a tmux pane.
+	carouselVerdictNoSlot = "noslot"
+	carouselVerdictNoPane = "nopane"
 
 	carouselVerdictDwindleOn   = "dwindle-on"
 	carouselVerdictDwindleOff  = "dwindle-off"
@@ -168,6 +176,14 @@ func carouselVerdictMessage(verdict, host string) string {
 		return fmt.Sprintf("no images yet for this pane on %s", host)
 	case carouselVerdictNoBin:
 		return fmt.Sprintf("tmux-claude-images is not on PATH on %s", host)
+	case carouselVerdictNoCrew:
+		return fmt.Sprintf("crew is not on PATH on %s", host)
+	case carouselVerdictNoSidebar:
+		return fmt.Sprintf("tmux-sidebar is not installed on %s — update tmux-og there", host)
+	case carouselVerdictNoSlot:
+		return fmt.Sprintf("could not open the sidebar on %s", host)
+	case carouselVerdictNoPane:
+		return fmt.Sprintf("the image carousel does not open in a tmux pane on %s", host)
 	case carouselVerdictDwindleOn:
 		return "dwindle auto-balance: on (remote window)"
 	case carouselVerdictDwindleOff:

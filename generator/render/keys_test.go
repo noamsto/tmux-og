@@ -15,6 +15,7 @@ func keysPaths() *paths.Paths {
 			"tmux-issue-stamp":   "/store/tmux-issue-stamp",
 			"og-remote-detach":   "/store/og-remote-detach",
 			"tmux-prdash-mirror": "/store/tmux-prdash-mirror",
+			"tmux-sidebar":       "/store/tmux-sidebar",
 		},
 		Bin: map[string]string{
 			"og-remote-bridge-ctl": "/store/ctl",
@@ -93,6 +94,10 @@ func TestOptionalBindsCarryNoTrailingNewline(t *testing.T) {
 		if got == "" || strings.HasSuffix(got, "\n") {
 			t.Fatalf("%s = %q, want one line with no trailing newline", name, got)
 		}
+	}
+	want := "bind -N 'Sidebar: image carousel' I run-shell '/store/tmux-sidebar images #{q:pane_id}'"
+	if got := carouselBind(p); got != want {
+		t.Fatalf("carouselBind = %q, want %q", got, want)
 	}
 }
 
