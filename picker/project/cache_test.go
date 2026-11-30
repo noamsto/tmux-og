@@ -252,6 +252,9 @@ func TestReadAllCachesSkipRules(t *testing.T) {
 	if want := []string{"a/b", "alpha", "zeta"}; !reflect.DeepEqual(hosts, want) {
 		t.Errorf("hosts = %v, want %v", hosts, want)
 	}
+	if len(got) < 2 || len(got[1].Snapshots) < 2 {
+		t.Fatalf("got %d caches, want rows to inspect", len(got))
+	}
 	if got[1].Snapshots[1].Err == nil {
 		t.Error("ReadAllCaches did not rebuild Err")
 	}
