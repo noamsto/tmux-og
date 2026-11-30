@@ -298,6 +298,14 @@ func (p *Proxy) Filter(data []byte) []byte {
 		}
 		wrapped := q.EncodeWrapped()
 		if isStore(q) {
+			if q.Get("m") == "1" {
+				// Replay would re-emit the head without its continuation
+				// chunks, leaving the terminal's chain open to swallow the
+				// next store. The upload also replaces whatever was retained.
+				p.evict(q.Get("i"))
+				out = append(out, wrapped...)
+				continue
+			}
 			p.retainStore(q.Get("i"), usedRemote, usedLocal, q, wrapped)
 		}
 		out = append(out, wrapped...)

@@ -1,6 +1,7 @@
 package graphics
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -39,6 +40,23 @@ func TestFetcherWritesBytesToCacheAndReturnsLocalPath(t *testing.T) {
 	joined := strings.Join(gotArgs, " ")
 	if !strings.Contains(joined, "-S /run/x.sock") || !strings.Contains(joined, "g6") {
 		t.Fatalf("did not use the ControlMaster socket: %v", gotArgs)
+	}
+}
+
+// An o=z upload names a zlib file; the fetcher must cache its bytes untouched,
+// whatever newlines or NULs they hold.
+func TestFetcherCachesBinaryZlibBodyByteForByte(t *testing.T) {
+	z, _ := zlibPayloads(t, 1)
+	body := append([]byte("1700000000 "+strconv.Itoa(len(z))+"\n"), z...)
+	f := &SSHFetcher{Host: "g6", CacheDir: privateTempDir(t), MaxBytes: 1 << 20,
+		Run: func(context.Context, ...string) ([]byte, error) { return body, nil }}
+	local, err := f.Localize(context.Background(), "/tmp/a.z")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(local)
+	if err != nil || !bytes.Equal(got, z) {
+		t.Fatalf("cache file differs from the body: len %d vs %d, err=%v", len(got), len(z), err)
 	}
 }
 

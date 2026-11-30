@@ -35,7 +35,9 @@ func Coalesce(in []Chunk) []Chunk {
 		case isDelete(q):
 			delete(seen, id)
 		case isStore(q):
-			if seen[id] {
+			// A chunked head (m=1) is followed by continuation chunks that
+			// carry no a= or i=; dropping only the head would orphan them.
+			if seen[id] && q.Get("m") != "1" {
 				superseded[i] = true
 				continue
 			}
