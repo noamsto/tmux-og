@@ -148,7 +148,9 @@ func TestFloatMoveArgv(t *testing.T) {
 // exempt floats and the gate skips the compensation), and on one where it does
 // not: both the float-geom verb's remote command and the reconcile's
 // resize+move argv must land on exactly the requested box, whichever row the
-// float starts from.
+// float starts from. CI runs only the pinned tmux, which skips the
+// compensation; the older-server branch is checked by hand with a tmux from
+// before upstream 440ed9b7 first on PATH.
 func TestFloatResizeExactUnderPaneBorderStatusLiveTmux(t *testing.T) {
 	if _, err := exec.LookPath("tmux"); err != nil {
 		if os.Getenv("OG_REQUIRE_TMUX") != "" {
