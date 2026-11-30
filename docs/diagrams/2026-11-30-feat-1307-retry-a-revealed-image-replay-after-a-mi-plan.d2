@@ -1,0 +1,22 @@
+direction: down
+
+reveal: "reseedRevealed\n(reveal.go)"
+pump: "sink pump\nFrameSeed case\n(daemon.go)"
+replay: "Proxy.Replay\n→ relocaliseVanished\n(proxy.go)"
+waiter: "startWaiter\none per missed batch\n≤3 misses per id" {class: good}
+fetch: "LocalizeBatch\njoins in-flight fetch"
+ready: "ready map\nkeyed by *retained" {class: good}
+hook: "retry hook\nreplayOwed + gfxDeferred\nhas-session wake" {class: good}
+pass: "reseedOwedReplays\nopen, unpaused, drained\nstill deferred, shown" {class: good}
+drop: "dropped\n(hidden / closed /\nalready replayed)"
+
+reveal -> pump: "enqueueSeedWithReplay" {style.animated: true}
+pump -> replay: "before seed"
+replay -> waiter: "transient miss" {class: good}
+waiter -> fetch: "bgFetchTimeout ctx"
+fetch -> ready: "success"
+ready -> hook: "once per batch"
+hook -> pass: "main loop wakes" {style.animated: true}
+pass -> pump: "enqueueSeedWithReplay" {class: good; style.animated: true}
+pass -> drop: "gate fails"
+replay -> ready: "consumed on retry"

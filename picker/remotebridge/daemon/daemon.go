@@ -1097,6 +1097,7 @@ func runMirror(cfg Config) error {
 	// paths take sendCtl, since they act on whether the line was written.
 	send := func(s string) { hold.send(s) }
 	sendCtl := hold.send
+	router.gfxWake = func() { sendCtl(wakeCmd(cfg.RemoteSession)) }
 	rt := hold.roundTrip
 	cfg.SendCtl = sendCtl
 
@@ -1831,6 +1832,7 @@ func runMirror(cfg Config) error {
 			reseedReshaped(router, rt)
 			seedPredictModels(router, rt)
 			reseedRevealed(reg, router, rt, reveals)
+			reseedOwedReplays(reg, router, rt, reveals)
 			// Enable pause-after only now that every window is set up. Setup does
 			// drain the stream (its round-trips route, and so does the hello wait),
 			// but only dispatch runs handlePause — so a %pause arriving mid-setup is
@@ -2955,7 +2957,7 @@ func seedRenderer(rt roundTrip, router *Router, conn net.Conn, remotePane string
 // seed-before-output guarantee binds a seed and the output of the same pane, it
 // does not require a seed to exist. The pane starts blank rather than stale.
 func wireRenderer(router *Router, conn net.Conn, remotePane string, seed []byte, err error, dims controlmode.PaneCell, gfx *graphics.Proxy) bool {
-	sink := newPredictingSink(conn, gfx, router.predict)
+	sink := newPredictingSink(conn, gfx, router.predict, router.gfxWake)
 	router.Register(remotePane, sink)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "daemon: seed %s: %v (wired unseeded; trailing reseed will repair)\n", remotePane, err)
@@ -3019,6 +3021,13 @@ type outputSink struct {
 	// gfx.Filter and gfx.Replay call; the main loop's reveal pass reads it to
 	// decide whether a revealed pane is worth re-seeding.
 	hasImages atomic.Bool
+	// gfxDeferred mirrors gfx.Deferred(), published by the pump beside
+	// hasImages: some retained image was left out of a replay and awaits a
+	// retry. reseedOwedReplays only re-seeds a pane that still has one.
+	gfxDeferred atomic.Bool
+	// replayOwed is set by gfx's retry hook when a background fetch landed for
+	// a deferred replay and taken by the main loop's reseedOwedReplays.
+	replayOwed atomic.Bool
 	// mouse reconstructs the pane's negotiated mouse encoding from the bytes
 	// this sink writes to the renderer, so pumpInput can disambiguate an
 	// ESC[M report the bytes alone cannot (#814).
@@ -3047,19 +3056,31 @@ type outputSink struct {
 // newOutputSink constructs the sink and starts its pump immediately; see
 // start's doc for what the pump does and why it's a separate method.
 func newOutputSink(conn net.Conn, gfx *graphics.Proxy) *outputSink {
-	return newPredictingSink(conn, gfx, nil)
+	return newPredictingSink(conn, gfx, nil, nil)
 }
 
 // newPredictingSink is newOutputSink with a predictor fed by shared; a nil
 // shared (prediction off) builds the plain sink. The predictor's paused probe
 // takes s.mu from the pump, which never holds it, so it cannot deadlock.
-func newPredictingSink(conn net.Conn, gfx *graphics.Proxy, shared *predictShared) *outputSink {
+// A non-nil wake with a gfx installs gfx's retry hook: a deferred image replay
+// that later becomes fetchable marks the sink owed and wakes the main loop.
+func newPredictingSink(conn net.Conn, gfx *graphics.Proxy, shared *predictShared, wake func()) *outputSink {
 	s := &outputSink{ch: make(chan sinkFrame, outputSinkBuf), gfx: gfx}
 	if shared != nil {
 		s.pred = newPredictor(shared,
 			func() { s.modelWanted.Store(true) },
 			s.isPaused,
 			func() bool { return s.keysLost.Swap(false) })
+	}
+	if gfx != nil && wake != nil {
+		// The hook stores gfxDeferred itself: its waiter starts inside Replay,
+		// before the pump's own publish, and a main-loop pass winning that race
+		// would otherwise see !gfxDeferred and drop the retry.
+		gfx.SetRetryHook(func() {
+			s.gfxDeferred.Store(true)
+			s.replayOwed.Store(true)
+			wake()
+		})
 	}
 	s.start(conn)
 	return s
@@ -3267,6 +3288,7 @@ func (s *outputSink) start(conn net.Conn) {
 				if gfx != nil {
 					buf = gfx.Filter(buf)
 					s.hasImages.Store(gfx.Retained())
+					s.gfxDeferred.Store(gfx.Deferred())
 				}
 				f.payload = buf
 				// While held, nothing but the release may move the parked
@@ -3301,6 +3323,7 @@ func (s *outputSink) start(conn net.Conn) {
 						}
 					}
 					s.hasImages.Store(gfx.Retained())
+					s.gfxDeferred.Store(gfx.Deferred())
 				}
 				if s.pred != nil {
 					s.pred.observe(f.payload)

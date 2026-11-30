@@ -5,8 +5,10 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
+	"sync"
 	"time"
 )
 
@@ -24,6 +26,12 @@ const fetchTimeout = 2 * time.Second
 // high enough for the aeye carousel: one preview id plus one id per visible
 // filmstrip thumbnail — an LRU cap any tighter would evict the preview first.
 const retainMaxIDs = 32
+
+// maxReplayRetries caps how many consecutive transient replay misses of one
+// id may each start a background waiter. It bounds a fetch that keeps landing
+// while its file vanishes again before the replay, each landing costing a
+// reseed; an ordinary later reveal still re-tries the re-localise.
+const maxReplayRetries = 3
 
 // Proxy filters one pane's output stream. It is owned by that pane's output
 // sink and called only from the sink's pump goroutine — Filter on every
@@ -46,6 +54,11 @@ const retainMaxIDs = 32
 // so narrowing it under a held partial sixel just makes the existing
 // overflow-discard path (already exercised at every value of n) fire sooner
 // — it cannot corrupt a sequence in flight.
+//
+// The replay retry (#1307) is the other exception: a waiter goroutine started
+// by Replay finishes a missed re-localise in the background. It shares only
+// retry (under retry.mu) and loc with the pump; misses and deferred stay
+// pump-confined, and a *retained crosses to the waiter only as a ready-map key.
 type Proxy struct {
 	sc        *Scanner
 	loc       Localizer
@@ -74,6 +87,35 @@ type Proxy struct {
 	// pane — a viewer repaints at frame rate, so a per-sequence line at
 	// multi-MB rates is spam.
 	loggedRelayOff bool
+
+	retry retryState
+	// misses counts each id's consecutive transient replay misses, bounding
+	// how many waiters it may start (maxReplayRetries).
+	misses map[string]int
+	// deferred holds the ids a replay left out that still await a retry.
+	deferred map[string]bool
+}
+
+// retryState is the replay retry state a waiter goroutine shares with the
+// pump. Its maps stay nil until SetRetryHook: a proxy without a hook starts no
+// waiter.
+type retryState struct {
+	mu      sync.Mutex
+	hook    func()
+	ctx     context.Context // parent of every waiter; Close cancels it
+	cancel  context.CancelFunc
+	closed  bool
+	waiting map[string]bool // remote paths an outstanding waiter covers
+	// ready maps an entry to the local file a waiter fetched for it. Keyed by
+	// the entry, not the remote: aeye rewrites frames at a stable path, so a
+	// newer store for the same path must never consume an older fetch.
+	ready map[*retained]string
+}
+
+// waitItem is one missed entry a waiter fetches for.
+type waitItem struct {
+	remote string
+	e      *retained
 }
 
 // retained is one replayable store. A file-backed entry keeps the sequence it
@@ -97,7 +139,29 @@ func New(loc Localizer, logf func(format string, args ...any)) *Proxy {
 		timeout:   fetchTimeout,
 		retainCap: retainMaxIDs,
 		retain:    make(map[string]*retained),
+		misses:    make(map[string]int),
+		deferred:  make(map[string]bool),
 	}
+}
+
+// SetRetryHook enables the replay retry: when a background waiter fetches a
+// store a replay left out, fn is called once for its batch so the owner can
+// re-seed (and so re-Replay) the pane. Call it before the pump starts. fn runs
+// on a waiter goroutine, so it must be goroutine-safe and non-blocking, and
+// the Localizer must be goroutine-safe too (SSHFetcher is).
+func (p *Proxy) SetRetryHook(fn func()) {
+	p.retry.mu.Lock()
+	defer p.retry.mu.Unlock()
+	p.retry.hook = fn
+	p.retry.ctx, p.retry.cancel = context.WithCancel(context.Background())
+	p.retry.waiting = make(map[string]bool)
+	p.retry.ready = make(map[*retained]string)
+}
+
+// Deferred reports whether some retained id was left out of a replay and
+// still awaits its retry. Pump-confined like Replay.
+func (p *Proxy) Deferred() bool {
+	return len(p.deferred) > 0
 }
 
 // NewRelay creates a Proxy with the raster relay policy enabled, wired to src
@@ -227,6 +291,8 @@ func (p *Proxy) Filter(data []byte) []byte {
 					// cannot resurrect images the sender already killed.
 					p.retain = make(map[string]*retained)
 					p.order = nil
+					clear(p.misses)
+					clear(p.deferred)
 				}
 			}
 		}
@@ -306,7 +372,9 @@ func (p *Proxy) localizePaths(ctx context.Context, paths []string) map[string]fe
 // the pane was hidden is re-localised first, so Replay may block for at most
 // p.timeout, like Filter, and only in that case. A store the remote can no
 // longer serve is evicted; a transient failure keeps it for the next replay
-// and omits it from this one.
+// and omits it from this one. With a retry hook set, that miss also starts a
+// background waiter whose success calls the hook, so the owner can replay
+// again without waiting for another reveal.
 func (p *Proxy) Replay() []byte {
 	skip := p.relocaliseVanished()
 	var out []byte
@@ -319,58 +387,186 @@ func (p *Proxy) Replay() []byte {
 }
 
 // relocaliseVanished refetches every retained file-backed store whose local
-// file is gone and returns the ids to leave out of this replay.
+// file is gone and returns the ids to leave out of this replay. A file a
+// waiter already fetched for the entry is used without a round-trip, and a
+// path an outstanding waiter covers is left out without fetching or counting
+// a miss: that waiter's hook brings the next replay.
 func (p *Proxy) relocaliseVanished() map[string]bool {
 	if p.loc == nil {
 		return nil
 	}
+	p.retry.mu.Lock()
+	if len(p.retry.ready) > 0 {
+		live := make(map[*retained]bool, len(p.retain))
+		for _, e := range p.retain {
+			live[e] = true
+		}
+		maps.DeleteFunc(p.retry.ready, func(e *retained, _ string) bool { return !live[e] })
+	}
+	ready := maps.Clone(p.retry.ready)
+	waiting := maps.Clone(p.retry.waiting)
+	p.retry.mu.Unlock()
+
+	skip := map[string]bool{}
+	var consumed []*retained // entries whose ready key this replay settles
 	var missing []string
 	for _, id := range p.order {
 		e, ok := p.retain[id]
 		if !ok || e.local == "" {
 			continue
 		}
-		if _, err := os.Stat(e.local); err != nil && !slices.Contains(missing, e.remote) {
+		if _, err := os.Stat(e.local); err == nil {
+			// A fetch that rewrote the same cache path (unchanged remote file)
+			// lands here too, so this settles the retry as a success.
+			p.settled(id)
+			if _, ok := ready[e]; ok {
+				consumed = append(consumed, e)
+			}
+			continue
+		}
+		if local, ok := ready[e]; ok {
+			consumed = append(consumed, e)
+			if _, err := os.Stat(local); err == nil {
+				p.relocalised(id, e, local)
+				continue
+			}
+		}
+		if waiting[e.remote] {
+			skip[id] = true
+			p.deferred[id] = true
+			continue
+		}
+		if !slices.Contains(missing, e.remote) {
 			missing = append(missing, e.remote)
 		}
 	}
-	if len(missing) == 0 {
-		return nil
+	var outcomes map[string]fetchOutcome
+	if len(missing) > 0 {
+		ctx, cancel := context.WithTimeout(context.Background(), p.timeout)
+		outcomes = p.localizePaths(ctx, missing)
+		cancel()
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), p.timeout)
-	outcomes := p.localizePaths(ctx, missing)
-	cancel()
 
-	skip := map[string]bool{}
+	var batch []waitItem
 	for _, id := range slices.Clone(p.order) {
 		e, ok := p.retain[id]
-		if !ok || e.local == "" {
+		if !ok || e.local == "" || skip[id] {
 			continue
 		}
 		if _, err := os.Stat(e.local); err == nil {
+			p.settled(id)
+			if _, ok := ready[e]; ok {
+				consumed = append(consumed, e)
+			}
 			continue
 		}
 		oc, ok := outcomes[e.remote]
-		if !ok {
-			// Vanished after the first pass: not fetched this time, so the next
-			// replay picks it up rather than a zero outcome blanking its path.
-			skip[id] = true
-			continue
-		}
 		switch {
+		case !ok:
+			// Vanished after the first pass: not fetched this time, so a
+			// waiter or the next replay picks it up rather than a zero
+			// outcome blanking its path.
 		case oc.err == nil:
-			cp := e.seq
-			cp.Payload = []byte(base64.StdEncoding.EncodeToString([]byte(oc.local)))
-			e.local, e.seq, e.wrapped = oc.local, cp, cp.EncodeWrapped()
+			consumed = append(consumed, e)
+			p.relocalised(id, e, oc.local)
+			continue
 		case errors.Is(oc.err, errUnfetchable):
 			p.evict(id)
 			p.logf("graphics: replay dropped i=%s: %v", id, oc.err)
+			continue
 		default:
-			skip[id] = true
 			p.logf("graphics: replay deferred i=%s: %v", id, oc.err)
 		}
+		skip[id] = true
+		p.misses[id]++
+		if p.misses[id] > maxReplayRetries {
+			delete(p.deferred, id)
+			p.logf("graphics: replay retries exhausted i=%s", id)
+			continue
+		}
+		batch = append(batch, waitItem{e.remote, e})
+		p.deferred[id] = true
+	}
+	if len(consumed) > 0 {
+		p.retry.mu.Lock()
+		for _, e := range consumed {
+			delete(p.retry.ready, e)
+		}
+		p.retry.mu.Unlock()
+	}
+	if len(batch) > 0 {
+		p.startWaiter(batch)
 	}
 	return skip
+}
+
+// relocalised points entry e (id) at its fresh local file.
+func (p *Proxy) relocalised(id string, e *retained, local string) {
+	cp := e.seq
+	cp.Payload = []byte(base64.StdEncoding.EncodeToString([]byte(local)))
+	e.local, e.seq, e.wrapped = local, cp, cp.EncodeWrapped()
+	p.settled(id)
+}
+
+// settled ends id's replay retry: its store replays from a present file.
+func (p *Proxy) settled(id string) {
+	delete(p.misses, id)
+	delete(p.deferred, id)
+}
+
+// startWaiter fetches one replay's missed batch in the background and calls
+// the retry hook once if any of it lands. Going through localizePaths joins a
+// still-in-flight detached fetch instead of starting a second ssh for it. The
+// goroutine touches only retry (under its lock) and loc, never pump state.
+func (p *Proxy) startWaiter(batch []waitItem) {
+	p.retry.mu.Lock()
+	if p.retry.hook == nil || p.retry.closed {
+		p.retry.mu.Unlock()
+		return
+	}
+	var items []waitItem
+	var remotes []string
+	for _, it := range batch {
+		ours := slices.Contains(remotes, it.remote)
+		if !ours && p.retry.waiting[it.remote] {
+			continue
+		}
+		items = append(items, it)
+		if !ours {
+			remotes = append(remotes, it.remote)
+			p.retry.waiting[it.remote] = true
+		}
+	}
+	ctx := p.retry.ctx
+	p.retry.mu.Unlock()
+	if len(items) == 0 {
+		return
+	}
+	go func() {
+		wctx, cancel := context.WithTimeout(ctx, bgFetchTimeout)
+		outcomes := p.localizePaths(wctx, remotes)
+		cancel()
+		p.retry.mu.Lock()
+		if p.retry.closed {
+			p.retry.mu.Unlock()
+			return
+		}
+		for _, r := range remotes {
+			delete(p.retry.waiting, r)
+		}
+		landed := 0
+		for _, it := range items {
+			if oc, ok := outcomes[it.remote]; ok && oc.err == nil {
+				p.retry.ready[it.e] = oc.local
+				landed++
+			}
+		}
+		hook := p.retry.hook
+		p.retry.mu.Unlock()
+		if landed > 0 {
+			hook()
+		}
+	}()
 }
 
 // Retained reports whether any store is currently retained for replay.
@@ -393,6 +589,9 @@ func (p *Proxy) retainStore(id, remote, local string, q *Seq, wrapped []byte) {
 	seq.Payload = slices.Clone(q.Payload)
 	p.retain[id] = &retained{remote: remote, local: local, seq: seq, wrapped: slices.Clone(wrapped)}
 	p.order = append(p.order, id)
+	// The old entry's ready file, if any, is pruned at the next Replay.
+	delete(p.misses, id)
+	delete(p.deferred, id)
 }
 
 func (p *Proxy) evict(id string) {
@@ -401,6 +600,8 @@ func (p *Proxy) evict(id string) {
 	}
 	delete(p.retain, id)
 	p.removeFromOrder(id)
+	delete(p.misses, id)
+	delete(p.deferred, id)
 }
 
 func (p *Proxy) removeFromOrder(id string) {
@@ -413,7 +614,11 @@ func (p *Proxy) removeFromOrder(id string) {
 }
 
 // Close flushes any held partial sequence so it isn't swallowed when the pane
-// goes away, and drops retained replay state with the pane.
+// goes away, drops retained replay state with the pane, and stops every
+// outstanding waiter. The closed flag, checked by a waiter under the same
+// lock, keeps a success racing the cancel from refilling ready. A hook the
+// waiter already took may still fire once after Close, so the owner must
+// tolerate that (the daemon's sink does: a closed sink is never claimable).
 func (p *Proxy) Close() []byte {
 	var out []byte
 	for _, c := range p.sc.Flush() {
@@ -421,5 +626,15 @@ func (p *Proxy) Close() []byte {
 	}
 	p.retain = make(map[string]*retained)
 	p.order = nil
+	clear(p.misses)
+	clear(p.deferred)
+	p.retry.mu.Lock()
+	p.retry.closed = true
+	if p.retry.cancel != nil {
+		p.retry.cancel()
+	}
+	p.retry.ready = nil
+	p.retry.waiting = nil
+	p.retry.mu.Unlock()
 	return out
 }

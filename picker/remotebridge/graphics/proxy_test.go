@@ -6,11 +6,13 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -624,5 +626,488 @@ func TestProxyReplayLeavesDirectDataStoresAlone(t *testing.T) {
 	}
 	if got := p.Replay(); !bytes.Equal(got, out) || loc.calls != 0 {
 		t.Fatalf("Replay() = %q after %d calls, want %q with no fetch", got, loc.calls, out)
+	}
+}
+
+// gateLocalizer is a goroutine-safe Localizer: it numbers every call (from 1)
+// and delegates to fn, so a test can tell the Filter, replay-time and waiter
+// calls apart by ordinal or by the context they carry.
+type gateLocalizer struct {
+	mu sync.Mutex
+	n  int
+	fn func(ctx context.Context, remote string, call int) (string, error)
+}
+
+func (g *gateLocalizer) Localize(ctx context.Context, remote string) (string, error) {
+	g.mu.Lock()
+	g.n++
+	call := g.n
+	g.mu.Unlock()
+	return g.fn(ctx, remote, call)
+}
+
+func (g *gateLocalizer) calls() int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.n
+}
+
+// touchErr is touch for goroutines other than the test's.
+func touchErr(p string) (string, error) {
+	if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
+		return "", err
+	}
+	return p, nil
+}
+
+// hookCounter is a retry hook that counts its calls and signals each one.
+type hookCounter struct {
+	n  atomic.Int32
+	ch chan struct{}
+}
+
+func newHookCounter() *hookCounter { return &hookCounter{ch: make(chan struct{}, 32)} }
+
+func (h *hookCounter) fire() {
+	h.n.Add(1)
+	h.ch <- struct{}{}
+}
+
+func (h *hookCounter) wait(t *testing.T, d time.Duration) bool {
+	t.Helper()
+	select {
+	case <-h.ch:
+		return true
+	case <-time.After(d):
+		return false
+	}
+}
+
+func TestProxyReplayRetriesWhenTheBackgroundFetchLands(t *testing.T) {
+	dir := t.TempDir()
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	g := &gateLocalizer{fn: func(ctx context.Context, _ string, call int) (string, error) {
+		if call == 1 {
+			return touchErr(path.Join(dir, "a1"))
+		}
+		select {
+		case <-release:
+			return touchErr(path.Join(dir, "a2"))
+		case <-ctx.Done():
+			return "", ctx.Err()
+		}
+	}}
+	p := New(g, nil)
+	hook := newHookCounter()
+	p.SetRetryHook(hook.fire)
+	t.Cleanup(func() {
+		releaseOnce.Do(func() { close(release) })
+		p.Close()
+	})
+
+	p.Filter([]byte(bareSeq))
+	p.timeout = 20 * time.Millisecond
+	if err := os.Remove(path.Join(dir, "a1")); err != nil {
+		t.Fatal(err)
+	}
+	if got := p.Replay(); len(got) != 0 {
+		t.Fatalf("Replay() = %q, want empty while the re-localise is outstanding", got)
+	}
+	if !p.Deferred() {
+		t.Fatal("Deferred() false after a replay left the store out")
+	}
+
+	releaseOnce.Do(func() { close(release) })
+	if !hook.wait(t, 2*time.Second) {
+		t.Fatal("retry hook never fired after the background fetch landed")
+	}
+	want := path.Join(dir, "a2")
+	if got := string(p.Replay()); !strings.Contains(got, b64(want)) {
+		t.Fatalf("retry Replay() = %q, want it to name %s", got, want)
+	}
+	if p.Deferred() {
+		t.Fatal("Deferred() true after the retry replayed the store")
+	}
+	if n := g.calls(); n != 3 {
+		t.Fatalf("localizer called %d times, want 3 (Filter, replay, waiter; the retry used the ready file)", n)
+	}
+}
+
+func TestProxyReplayRetryEndsWhenTheFetchKeepsFailing(t *testing.T) {
+	dir := t.TempDir()
+	g := &gateLocalizer{fn: func(_ context.Context, _ string, call int) (string, error) {
+		if call == 1 {
+			return touchErr(path.Join(dir, "a1"))
+		}
+		return "", context.DeadlineExceeded
+	}}
+	p := New(g, nil)
+	hook := newHookCounter()
+	p.SetRetryHook(hook.fire)
+	t.Cleanup(func() { p.Close() })
+
+	p.Filter([]byte(bareSeq))
+	p.timeout = 20 * time.Millisecond
+	if err := os.Remove(path.Join(dir, "a1")); err != nil {
+		t.Fatal(err)
+	}
+	if got := p.Replay(); len(got) != 0 {
+		t.Fatalf("Replay() = %q, want empty", got)
+	}
+	if hook.wait(t, 200*time.Millisecond) {
+		t.Fatal("retry hook fired although the background fetch failed")
+	}
+	if n := g.calls(); n != 3 {
+		t.Fatalf("localizer called %d times, want 3 (Filter, replay, one waiter)", n)
+	}
+}
+
+func TestProxyReplayRetryIsCapped(t *testing.T) {
+	dir := t.TempDir()
+	var mu sync.Mutex
+	var lastWaiterFile string
+	g := &gateLocalizer{fn: func(ctx context.Context, _ string, call int) (string, error) {
+		if call == 1 {
+			return touchErr(path.Join(dir, "a1"))
+		}
+		// The replay's own fetch carries p.timeout; a waiter's carries bgFetchTimeout.
+		if dl, ok := ctx.Deadline(); ok && time.Until(dl) <= time.Second {
+			return "", context.DeadlineExceeded
+		}
+		f, err := touchErr(path.Join(dir, fmt.Sprintf("w%d", call)))
+		mu.Lock()
+		lastWaiterFile = f
+		mu.Unlock()
+		return f, err
+	}}
+	p := New(g, nil)
+	hook := newHookCounter()
+	p.SetRetryHook(func() {
+		mu.Lock()
+		f := lastWaiterFile
+		mu.Unlock()
+		_ = os.Remove(f)
+		hook.fire()
+	})
+	t.Cleanup(func() { p.Close() })
+
+	p.Filter([]byte(bareSeq))
+	p.timeout = 20 * time.Millisecond
+	if err := os.Remove(path.Join(dir, "a1")); err != nil {
+		t.Fatal(err)
+	}
+	for range 10 {
+		p.Replay()
+		if !hook.wait(t, 200*time.Millisecond) {
+			break
+		}
+	}
+	if got := int(hook.n.Load()); got != maxReplayRetries {
+		t.Fatalf("hook fired %d times, want exactly %d", got, maxReplayRetries)
+	}
+	if p.Deferred() {
+		t.Fatal("Deferred() true after the retries were exhausted")
+	}
+}
+
+// batchRetry stores n distinct images through an SSHFetcher, clears its
+// cache, and runs one Replay whose fetches block on release. It closes
+// release after settle, waits for the retry hook, and returns the per-path
+// Run counts since the cache was cleared, the proxy and the original cache
+// files. It fails unless the hook fires exactly once.
+func batchRetry(t *testing.T, n int, settle time.Duration) (map[string]int, *Proxy, []string) {
+	t.Helper()
+	var mu sync.Mutex
+	runs := map[string]int{}
+	blocking := false
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	f := &SSHFetcher{Host: "fake", CacheDir: privateTempDir(t), MaxBytes: 1 << 20,
+		Run: func(ctx context.Context, args ...string) ([]byte, error) {
+			remote := strings.Trim(args[len(args)-3], "'")
+			mu.Lock()
+			runs[remote]++
+			block := blocking
+			mu.Unlock()
+			if block {
+				select {
+				case <-release:
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				}
+			}
+			return []byte("1700000000 5\nHELLO"), nil
+		}}
+	p := New(f, nil)
+	hook := newHookCounter()
+	p.SetRetryHook(hook.fire)
+	t.Cleanup(func() {
+		releaseOnce.Do(func() { close(release) })
+		p.Close()
+	})
+
+	for i := range n {
+		p.Filter([]byte(fmt.Sprintf("\x1b_Ga=T,i=%d,f=100,t=f;%s\x1b\\", 100+i, b64(fmt.Sprintf("/remote/%d.png", i)))))
+	}
+	entries, err := os.ReadDir(f.CacheDir)
+	if err != nil || len(entries) != n {
+		t.Fatalf("cache holds %d files (err %v), want %d after the stores", len(entries), err, n)
+	}
+	locals := make([]string, 0, n)
+	for _, e := range entries {
+		local := path.Join(f.CacheDir, e.Name())
+		locals = append(locals, local)
+		if err := os.Remove(local); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mu.Lock()
+	clear(runs)
+	blocking = true
+	mu.Unlock()
+
+	p.timeout = 20 * time.Millisecond
+	if got := p.Replay(); len(got) != 0 {
+		t.Fatalf("Replay() = %q, want empty while the fetches are blocked", got)
+	}
+	time.Sleep(settle)
+	releaseOnce.Do(func() { close(release) })
+	if !hook.wait(t, 5*time.Second) {
+		t.Fatal("retry hook never fired after the batch landed")
+	}
+	if hook.wait(t, 300*time.Millisecond) {
+		t.Fatal("retry hook fired more than once for one batch")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	return maps.Clone(runs), p, locals
+}
+
+// assertReplaysLocals checks that the retry Replay names every local file,
+// each still on disk.
+func assertReplaysLocals(t *testing.T, p *Proxy, locals []string) {
+	t.Helper()
+	got := string(p.Replay())
+	if c := strings.Count(got, "\x1b_G"); c != len(locals) {
+		t.Fatalf("retry Replay() holds %d stores, want %d", c, len(locals))
+	}
+	for _, local := range locals {
+		if _, err := os.Stat(local); err != nil || !strings.Contains(got, b64(local)) {
+			t.Errorf("retry Replay() does not name an existing %s (stat err %v)", local, err)
+		}
+	}
+}
+
+func TestProxyReplayRetryJoinsInflightFetches(t *testing.T) {
+	const n = 8 // every replay-time fetch starts and stays in flight within one call's slots
+	// The settle lets the waiter goroutine register on every in-flight fetch
+	// before release lets those fetches finish.
+	runs, p, locals := batchRetry(t, n, 200*time.Millisecond)
+	for i := range n {
+		r := fmt.Sprintf("/remote/%d.png", i)
+		if runs[r] != 1 {
+			t.Errorf("%s saw %d ssh runs after the reset, want exactly 1 (the waiter joins the in-flight fetch)", r, runs[r])
+		}
+	}
+	assertReplaysLocals(t, p, locals)
+}
+
+func TestProxyReplayRetryBatchNotifiesOnce(t *testing.T) {
+	const n = 12
+	runs, p, locals := batchRetry(t, n, 0)
+	for i := range n {
+		r := fmt.Sprintf("/remote/%d.png", i)
+		// LocalizeBatch's slots are per call, so a waiter goroutine queued for
+		// a slot can start after the detached fetch finished; the second Run is
+		// a cache-key header round trip.
+		if runs[r] < 1 || runs[r] > 2 {
+			t.Errorf("%s saw %d ssh runs after the reset, want 1 or 2", r, runs[r])
+		}
+	}
+	assertReplaysLocals(t, p, locals)
+}
+
+// SSHFetcher names its cache file after the remote path and header, so an
+// unchanged remote file lands at the store's old local path on every fetch.
+// Each rescued replay must still settle its retry, or the cap ends the retry
+// after maxReplayRetries reveals.
+func TestProxyReplayRetrySettlesWhenTheFetchReusesTheCachePath(t *testing.T) {
+	var mu sync.Mutex
+	var gate chan struct{}
+	f := &SSHFetcher{Host: "fake", CacheDir: privateTempDir(t), MaxBytes: 1 << 20,
+		Run: func(ctx context.Context, _ ...string) ([]byte, error) {
+			mu.Lock()
+			g := gate
+			mu.Unlock()
+			if g != nil {
+				select {
+				case <-g:
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				}
+			}
+			return []byte("1700000000 5\nHELLO"), nil
+		}}
+	p := New(f, nil)
+	hook := newHookCounter()
+	p.SetRetryHook(hook.fire)
+	var gates []chan struct{}
+	t.Cleanup(func() {
+		for _, g := range gates {
+			select {
+			case <-g:
+			default:
+				close(g)
+			}
+		}
+		p.Close()
+	})
+
+	p.Filter([]byte("\x1b_Ga=T,i=100,f=100,t=f;" + b64("/remote/same.png") + "\x1b\\"))
+	p.timeout = 20 * time.Millisecond
+	for cycle := range maxReplayRetries + 2 {
+		entries, err := os.ReadDir(f.CacheDir)
+		if err != nil || len(entries) != 1 {
+			t.Fatalf("cycle %d: cache holds %d files (err %v), want 1", cycle, len(entries), err)
+		}
+		local := path.Join(f.CacheDir, entries[0].Name())
+		if err := os.Remove(local); err != nil {
+			t.Fatal(err)
+		}
+		g := make(chan struct{})
+		gates = append(gates, g)
+		mu.Lock()
+		gate = g
+		mu.Unlock()
+
+		if got := p.Replay(); len(got) != 0 {
+			t.Fatalf("cycle %d: Replay() = %q, want empty while the fetch is blocked", cycle, got)
+		}
+		if !p.Deferred() {
+			t.Fatalf("cycle %d: Deferred() false after a replay left the store out", cycle)
+		}
+		close(g)
+		if !hook.wait(t, 5*time.Second) {
+			t.Fatalf("cycle %d: retry hook never fired after the fetch landed", cycle)
+		}
+		if got := string(p.Replay()); !strings.Contains(got, b64(local)) {
+			t.Fatalf("cycle %d: retry Replay() = %q, want it to name %s", cycle, got, local)
+		}
+		if p.Deferred() {
+			t.Fatalf("cycle %d: Deferred() true after the retry replayed the store", cycle)
+		}
+	}
+}
+
+func TestProxyStaleReadyFileIsNotReplayedAfterAFreshStore(t *testing.T) {
+	dir := t.TempDir()
+	g := &gateLocalizer{fn: func(_ context.Context, _ string, call int) (string, error) {
+		switch call {
+		case 1:
+			return touchErr(path.Join(dir, "a0"))
+		case 2:
+			return "", context.DeadlineExceeded
+		case 3:
+			return touchErr(path.Join(dir, "old"))
+		case 4:
+			return touchErr(path.Join(dir, "new"))
+		default:
+			return touchErr(path.Join(dir, "new2"))
+		}
+	}}
+	p := New(g, nil)
+	hook := newHookCounter()
+	p.SetRetryHook(hook.fire)
+	t.Cleanup(func() { p.Close() })
+
+	p.Filter([]byte(bareSeq))
+	p.timeout = 20 * time.Millisecond
+	if err := os.Remove(path.Join(dir, "a0")); err != nil {
+		t.Fatal(err)
+	}
+	p.Replay()
+	if !hook.wait(t, 2*time.Second) {
+		t.Fatal("retry hook never fired")
+	}
+
+	// The fresh store and the replay that re-localises it must both land.
+	p.timeout = fetchTimeout
+	p.Filter([]byte(bareSeq))
+	if err := os.Remove(path.Join(dir, "new")); err != nil {
+		t.Fatal(err)
+	}
+	got := string(p.Replay())
+	if strings.Contains(got, b64(path.Join(dir, "old"))) {
+		t.Fatalf("Replay() = %q names the stale ready file", got)
+	}
+	if want := path.Join(dir, "new2"); !strings.Contains(got, b64(want)) {
+		t.Fatalf("Replay() = %q, want it to name %s", got, want)
+	}
+}
+
+func TestProxyCloseStopsWaiters(t *testing.T) {
+	dir := t.TempDir()
+	started := make(chan struct{}, 4)
+	cancelled := make(chan struct{}, 4)
+	g := &gateLocalizer{fn: func(ctx context.Context, _ string, call int) (string, error) {
+		switch call {
+		case 1:
+			return touchErr(path.Join(dir, "a1"))
+		case 2:
+			return "", context.DeadlineExceeded
+		}
+		started <- struct{}{}
+		<-ctx.Done()
+		cancelled <- struct{}{}
+		return "", ctx.Err()
+	}}
+	p := New(g, nil)
+	hook := newHookCounter()
+	p.SetRetryHook(hook.fire)
+	t.Cleanup(func() { p.Close() })
+
+	p.Filter([]byte(bareSeq))
+	p.timeout = 20 * time.Millisecond
+	if err := os.Remove(path.Join(dir, "a1")); err != nil {
+		t.Fatal(err)
+	}
+	p.Replay()
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("waiter never started")
+	}
+	p.Close()
+	select {
+	case <-cancelled:
+	case <-time.After(time.Second):
+		t.Fatal("waiter's Localize did not observe cancellation after Close")
+	}
+	if hook.wait(t, 100*time.Millisecond) {
+		t.Fatal("retry hook fired after Close")
+	}
+}
+
+func TestProxyNoHookStartsNoWaiter(t *testing.T) {
+	dir := t.TempDir()
+	g := &gateLocalizer{fn: func(_ context.Context, _ string, call int) (string, error) {
+		if call == 1 {
+			return touchErr(path.Join(dir, "a1"))
+		}
+		return "", context.DeadlineExceeded
+	}}
+	p := New(g, nil)
+	t.Cleanup(func() { p.Close() })
+
+	p.Filter([]byte(bareSeq))
+	p.timeout = 20 * time.Millisecond
+	if err := os.Remove(path.Join(dir, "a1")); err != nil {
+		t.Fatal(err)
+	}
+	p.Replay()
+	time.Sleep(100 * time.Millisecond)
+	if n := g.calls(); n != 2 {
+		t.Fatalf("localizer called %d times, want 2 (Filter and replay; no waiter without a hook)", n)
 	}
 }

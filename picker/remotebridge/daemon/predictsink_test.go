@@ -20,7 +20,7 @@ import (
 func newPipeSink(t *testing.T) (*outputSink, net.Conn) {
 	t.Helper()
 	conn, peer := net.Pipe()
-	s := newPredictingSink(conn, nil, newPredictShared(PredictOn))
+	s := newPredictingSink(conn, nil, newPredictShared(PredictOn), nil)
 	t.Cleanup(func() {
 		s.Close()
 		_ = peer.Close()

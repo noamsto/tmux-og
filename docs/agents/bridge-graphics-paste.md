@@ -269,16 +269,34 @@ option.
   preview plus one per filmstrip thumbnail, and the old LRU evicted the
   preview first. Residual: a B→A→B flip inside one poll interval (1s)
   produces no edge; relay-only mode (`--test-local`) retains nothing, so
-  reveal is a no-op; after a transient miss (below) nothing re-triggers the
-  replay until the next reveal or reseed, even once the background fetch has
-  warmed the cache.
+  reveal is a no-op.
 - **`Replay` re-localises a vanished cache copy (#1304).** It stats each
   retained file-backed store's local copy and refetches a missing one from its
   remote path, all in one batch under a single `fetchTimeout`. Files vanish
   because the cache is pruned by every pane's fetcher, oldest *write* first (a
   cache hit never refreshes mtime), and by OS tmp cleaners. A definitive failure
   (remote exit 1/3, bad header, a reply over the cap) evicts the store; a
-  transient one (deadline, ssh 255) keeps it and skips this replay. The sink
+  transient one (deadline, ssh 255) keeps it, skips this replay and starts one
+  background waiter per missed batch (#1307). Through `LocalizeBatch` it joins
+  still-in-flight detached fetches (no second ssh for an in-flight path; its
+  8-slot cap is per call, so a path queued for a slot after its fetch finished
+  pays one more header round trip). A landed fetch is recorded for the entry
+  it was started for (a newer store for the same path never uses it) and
+  calls the sink's retry hook once per batch. The hook marks the sink
+  `replayOwed` and wakes the main loop with the output-less `has-session`
+  wake (`wakeCmd`); `reseedOwedReplays` (beside `reseedRevealed`) re-seeds the
+  pane only when it is open, unpaused, drained, still deferred (`gfxDeferred`)
+  and shown by a local client (`revealQueue.shows`, from the reveal poll). The
+  retry `Replay` uses the fetched file with no round trip. At most
+  `maxReplayRetries` (3) consecutive misses per id start a waiter; a waiter
+  whose batch all fails notifies nothing. Residuals: the shown set is up to
+  one poll (1s) stale, so a hide just before the retry can still replay into
+  the hidden pane; a finished ssh 255 is re-fetched once by the waiter; a
+  proxy built without the hook (`newOutputSink`, tests) retries nothing, as
+  before. Pinned by `TestRevealRetriesADeferredReplayWhenTheFetchLands`,
+  `TestReseedOwedReplays*`, `TestWatchRevealPublishesShownWindows`,
+  `TestProxyReplayRetry*`, `TestProxyStaleReadyFileIsNotReplayedAfterAFreshStore`,
+  `TestProxyCloseStopsWaiters`, `TestProxyNoHookStartsNoWaiter`. The sink
   refreshes `hasImages` after the replay too.
 - **Sixel over the bridge is megabytes per repaint**, not the short path
   kitty's `t=f` sends — a real cost, not parity with kitty. A sink frame
