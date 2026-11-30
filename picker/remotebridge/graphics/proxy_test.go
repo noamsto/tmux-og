@@ -823,7 +823,7 @@ func batchRetry(t *testing.T, n int, settle time.Duration) (map[string]int, *Pro
 	blocking := false
 	release := make(chan struct{})
 	var releaseOnce sync.Once
-	f := &SSHFetcher{Host: "fake", CacheDir: t.TempDir(), MaxBytes: 1 << 20,
+	f := &SSHFetcher{Host: "fake", CacheDir: privateTempDir(t), MaxBytes: 1 << 20,
 		Run: func(ctx context.Context, args ...string) ([]byte, error) {
 			remote := strings.Trim(args[len(args)-3], "'")
 			mu.Lock()
@@ -935,7 +935,7 @@ func TestProxyReplayRetryBatchNotifiesOnce(t *testing.T) {
 func TestProxyReplayRetrySettlesWhenTheFetchReusesTheCachePath(t *testing.T) {
 	var mu sync.Mutex
 	var gate chan struct{}
-	f := &SSHFetcher{Host: "fake", CacheDir: t.TempDir(), MaxBytes: 1 << 20,
+	f := &SSHFetcher{Host: "fake", CacheDir: privateTempDir(t), MaxBytes: 1 << 20,
 		Run: func(ctx context.Context, _ ...string) ([]byte, error) {
 			mu.Lock()
 			g := gate

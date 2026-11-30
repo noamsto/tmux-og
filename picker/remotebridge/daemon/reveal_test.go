@@ -784,7 +784,7 @@ func TestRevealRetriesADeferredReplayWhenTheFetchLands(t *testing.T) {
 
 	var mu sync.Mutex
 	calls := 0
-	cache := t.TempDir()
+	cache := privateTempDir(t)
 	f := &graphics.SSHFetcher{
 		Host: "fake", CacheDir: cache, MaxBytes: 1 << 20,
 		Run: func(ctx context.Context, args ...string) ([]byte, error) {
