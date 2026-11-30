@@ -28,9 +28,11 @@ type OpenOptions struct {
 	RemoteOpen string // og-remote-open path; "" looks it up on PATH
 	Getenv     func(string) string
 	Wait, Poll time.Duration // the mirror wait; zero means mirrorWait/mirrorPoll
-	// Probe is the routing probe; nil means probeHosts.
-	Probe func(ctx context.Context, c Config, r Runner, hosts []string) (folded []HostProbe, unreachable []string)
+	Probe      ProbeFunc     // nil means probeHosts
 }
+
+// ProbeFunc is the routing probe: it probes hosts and reports the ones that failed.
+type ProbeFunc func(ctx context.Context, c Config, r Runner, hosts []string) (folded []HostProbe, unreachable []string)
 
 // ensureHostVisible is the P5 host-views seam (design "What P1b must expose" item 2): it runs after
 // the mirror exists and before focus. A no-op until host views exist.
@@ -62,20 +64,28 @@ type opener struct {
 // Open opens or focuses the worktree of opt.Branch on the host that owns it and returns the exit
 // code. Every tmux, ssh and og-remote-open call goes through r.
 func Open(ctx context.Context, stdout, stderr io.Writer, cfg Config, r ScriptRunner, opt OpenOptions) int {
-	if opt.Getenv == nil {
-		opt.Getenv = os.Getenv
-	}
-	if opt.Probe == nil {
-		opt.Probe = probeHosts
-	}
 	if opt.Wait == 0 {
 		opt.Wait = mirrorWait
 	}
 	if opt.Poll == 0 {
 		opt.Poll = mirrorPoll
 	}
-	o := &opener{stdout: stdout, stderr: stderr, cfg: cfg, r: r, opt: opt}
-	err := o.open(ctx)
+	o := newOpener(stdout, stderr, cfg, r, opt)
+	return exitCode(stderr, o.open(ctx))
+}
+
+func newOpener(stdout, stderr io.Writer, cfg Config, r ScriptRunner, opt OpenOptions) *opener {
+	if opt.Getenv == nil {
+		opt.Getenv = os.Getenv
+	}
+	if opt.Probe == nil {
+		opt.Probe = probeHosts
+	}
+	return &opener{stdout: stdout, stderr: stderr, cfg: cfg, r: r, opt: opt}
+}
+
+// exitCode reports err on stderr and maps it to an exit code: 0 for nil, 2 for a usageError, else 1.
+func exitCode(stderr io.Writer, err error) int {
 	if err == nil {
 		return 0
 	}
@@ -90,29 +100,16 @@ func (o *opener) open(ctx context.Context) error {
 	if !SafeBranch(o.opt.Branch) {
 		return usageError{"unsafe branch name " + strconv.Quote(o.opt.Branch)}
 	}
-	if o.opt.Host != "" && !validHostAlias(o.opt.Host) {
-		return usageError{"invalid host alias " + strconv.Quote(o.opt.Host)}
-	}
-	o.tmpdir = o.opt.Getenv("OG_REMOTE_TMPDIR")
-	if o.tmpdir != "" && !SafePath(o.tmpdir) {
-		return usageError{"unsafe OG_REMOTE_TMPDIR " + strconv.Quote(o.tmpdir)}
+	if err := o.checkEnv(); err != nil {
+		return err
 	}
 	query, currentHost, err := o.callerContext(ctx)
 	if err != nil {
 		return err
 	}
-
-	probes, unreachable := o.opt.Probe(ctx, o.cfg, o.r, routeHosts(o.cfg, o.opt.Host))
-	if o.opt.Host != "" {
-		for _, p := range probes {
-			if p.Err != nil {
-				return fmt.Errorf("%s: %s", p.Host, probeState(p))
-			}
-		}
-	}
-	projects, errs := Merge(o.cfg, probes)
-	for _, err := range errs {
-		_, _ = fmt.Fprintf(o.stderr, "og project: %s\n", clean(err.Error()))
+	projects, unreachable, err := o.discover(ctx)
+	if err != nil {
+		return err
 	}
 	i := slices.IndexFunc(projects, func(p Project) bool { return p.Matches(query) })
 	if i < 0 {
@@ -134,19 +131,9 @@ func (o *opener) open(ctx context.Context) error {
 		}
 	}
 
-	lock, err := AcquireLock(ctx, LockPath(p.Key, o.opt.Getenv), lockWait, lockPoll)
-	if errors.Is(err, ErrLockTimeout) {
-		return fmt.Errorf("another og project command for %s is still running", p.Key)
-	}
+	release, err := o.lock(ctx, p.Key)
 	if err != nil {
 		return err
-	}
-	held := true
-	release := func() {
-		if held {
-			held = false
-			_ = lock.Release()
-		}
 	}
 	defer release()
 
@@ -175,6 +162,55 @@ func (o *opener) open(ctx context.Context) error {
 	}
 	ensureHostVisible(route.Host)
 	return o.focus(ctx, target)
+}
+
+// checkEnv validates --host and OG_REMOTE_TMPDIR before any runner call, and records the latter.
+func (o *opener) checkEnv() error {
+	if o.opt.Host != "" && !validHostAlias(o.opt.Host) {
+		return usageError{"invalid host alias " + strconv.Quote(o.opt.Host)}
+	}
+	o.tmpdir = o.opt.Getenv("OG_REMOTE_TMPDIR")
+	if o.tmpdir != "" && !SafePath(o.tmpdir) {
+		return usageError{"unsafe OG_REMOTE_TMPDIR " + strconv.Quote(o.tmpdir)}
+	}
+	return nil
+}
+
+// discover probes the hosts routeHosts names and merges them into projects. With --host set, an
+// unreachable host fails with its state text; otherwise it only lands in unreachable.
+func (o *opener) discover(ctx context.Context) (projects []Project, unreachable []string, err error) {
+	probes, unreachable := o.opt.Probe(ctx, o.cfg, o.r, routeHosts(o.cfg, o.opt.Host))
+	if o.opt.Host != "" {
+		for _, p := range probes {
+			if p.Err != nil {
+				return nil, nil, fmt.Errorf("%s: %s", p.Host, probeState(p))
+			}
+		}
+	}
+	projects, errs := Merge(o.cfg, probes)
+	for _, err := range errs {
+		_, _ = fmt.Fprintf(o.stderr, "og project: %s\n", clean(err.Error()))
+	}
+	return projects, unreachable, nil
+}
+
+// lock takes the project's per-key lock and returns an idempotent release; the caller defers it
+// and may call it earlier.
+func (o *opener) lock(ctx context.Context, key string) (release func(), err error) {
+	l, err := AcquireLock(ctx, LockPath(key, o.opt.Getenv), lockWait, lockPoll)
+	if errors.Is(err, ErrLockTimeout) {
+		return nil, fmt.Errorf("another og project command for %s is still running", key)
+	}
+	if err != nil {
+		return nil, err
+	}
+	held := true
+	return func() {
+		if held {
+			held = false
+			_ = l.Release()
+		}
+	}, nil
 }
 
 // callerContext returns the project query (--project, else the current session's @og_project,
