@@ -39,7 +39,7 @@ func LockPath(key string, getenv func(string) string) string {
 // AcquireLock takes the exclusive lock at path, polling every poll for at most wait.
 // O_CLOEXEC keeps og-remote-open and the daemon from inheriting the lock.
 func AcquireLock(ctx context.Context, path string, wait, poll time.Duration) (*Lock, error) {
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|syscall.O_CLOEXEC, 0o600)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|syscall.O_CLOEXEC, 0o600) //nolint:gosec // G304: path is LockPath's derived lock file, never user input
 	if err != nil {
 		return nil, fmt.Errorf("open lock: %w", err)
 	}
