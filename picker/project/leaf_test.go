@@ -27,9 +27,9 @@ func mustScript(t *testing.T, s string, err error) string {
 
 func TestLeafScriptText(t *testing.T) {
 	path := "/srv/o/repo"
-	create, err := leafScript("/run/x", testLeaf, testKey, path, true)
+	create, err := leafCreateScript("/run/x", testLeaf, testKey, path)
 	create = mustScript(t, create, err)
-	inspect, err := leafScript("", testLeaf, testKey, path, false)
+	inspect, err := leafInspectScript("", testLeaf, testKey)
 	inspect = mustScript(t, inspect, err)
 	nw, err := newWindowScript("", testLeaf, path)
 	nw = mustScript(t, nw, err)
@@ -69,16 +69,16 @@ func TestLeafScriptText(t *testing.T) {
 func TestLeafBuildersRefuseUnvalidated(t *testing.T) {
 	bad := []string{"", "a b", "x'y", "x;y", "$(id)", "a\nb", "`id`"}
 	for _, b := range bad {
-		if _, err := leafScript("", b, testKey, "/p/q", true); err == nil {
+		if _, err := leafCreateScript("", b, testKey, "/p/q"); err == nil {
 			t.Errorf("leaf %q accepted", b)
 		}
-		if _, err := leafScript("", testLeaf, b, "/p/q", true); err == nil {
+		if _, err := leafCreateScript("", testLeaf, b, "/p/q"); err == nil {
 			t.Errorf("key %q accepted", b)
 		}
-		if _, err := leafScript("", testLeaf, testKey, b, true); err == nil {
+		if _, err := leafCreateScript("", testLeaf, testKey, b); err == nil {
 			t.Errorf("path %q accepted", b)
 		}
-		if _, err := leafScript(b, testLeaf, testKey, "/p/q", true); b != "" && err == nil {
+		if _, err := leafCreateScript(b, testLeaf, testKey, "/p/q"); b != "" && err == nil {
 			t.Errorf("tmpdir %q accepted", b)
 		}
 		if _, err := newWindowScript("", b, "/p/q"); err == nil {
@@ -265,15 +265,15 @@ func TestLeafScriptsAgainstRealTmux(t *testing.T) {
 		}
 	}
 
-	st, err := parseLeaf(run(leafScript(dir, testLeaf, testKey, wt, false)))
+	st, err := parseLeaf(run(leafInspectScript(dir, testLeaf, testKey)))
 	if err != nil || st.Kind != LeafAbsent {
 		t.Fatalf("before create = %+v, %v", st, err)
 	}
-	st, err = parseLeaf(run(leafScript(dir, testLeaf, testKey, wt, true)))
+	st, err = parseLeaf(run(leafCreateScript(dir, testLeaf, testKey, wt)))
 	if err != nil || st.Kind != LeafCreated || st.StampFailed || !isWindowID(st.Window) || !isPaneID(st.Pane) {
 		t.Fatalf("create = %+v, %v", st, err)
 	}
-	st, err = parseLeaf(run(leafScript(dir, testLeaf, testKey, wt, true)))
+	st, err = parseLeaf(run(leafCreateScript(dir, testLeaf, testKey, wt)))
 	if err != nil || st.Kind != LeafPresent {
 		t.Fatalf("re-run = %+v, %v", st, err)
 	}
@@ -286,7 +286,7 @@ func TestLeafScriptsAgainstRealTmux(t *testing.T) {
 	if err != nil || nw.Window == w.ID {
 		t.Fatalf("new window = %+v, %v", nw, err)
 	}
-	st, err = parseLeaf(run(leafScript(dir, testLeaf, testKey, wt2, false)))
+	st, err = parseLeaf(run(leafInspectScript(dir, testLeaf, testKey)))
 	if err != nil || len(st.Windows) != 2 {
 		t.Fatalf("after new window = %+v, %v", st, err)
 	}
@@ -302,7 +302,7 @@ func TestLeafScriptsAgainstRealTmux(t *testing.T) {
 		t.Errorf("panes of a missing window = %q", got)
 	}
 
-	st, err = parseLeaf(run(leafScript(dir, testLeaf, "github.com/o/other", wt, true)))
+	st, err = parseLeaf(run(leafCreateScript(dir, testLeaf, "github.com/o/other", wt)))
 	if err != nil || st.Kind != LeafForeign {
 		t.Fatalf("other key = %+v, %v", st, err)
 	}

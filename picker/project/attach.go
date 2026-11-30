@@ -13,11 +13,7 @@ import (
 	"time"
 )
 
-const (
-	detachWait = 2 * time.Second
-	// leafInspectPath fills leafScript's path argument, which a non-creating inspect never uses.
-	leafInspectPath = "/unused"
-)
+const detachWait = 2 * time.Second
 
 // AttachOptions selects the project and host of an attach or detach and carries their seams.
 type AttachOptions struct {
@@ -95,7 +91,7 @@ func (o *opener) attach(ctx context.Context) error {
 		return err
 	}
 	leaf := LeafName(p.Key)
-	script, err := leafScript(o.tmpdir, leaf, p.Key, leafInspectPath, false)
+	script, err := leafInspectScript(o.tmpdir, leaf, p.Key)
 	if err != nil {
 		return err
 	}

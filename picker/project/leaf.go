@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-// Leaf states a leafScript reports.
+// Leaf states a leaf script reports.
 const (
 	LeafAbsent  = "absent"
 	LeafForeign = "foreign"
@@ -21,7 +21,7 @@ type LeafWindow struct {
 	ID, FirstPane, GitRoot, Cwd string
 }
 
-// LeafState is what a leafScript found or created on a host.
+// LeafState is what a leaf script found or created on a host.
 type LeafState struct {
 	Kind        string
 	Window      string // the window of a created leaf or new window
@@ -82,34 +82,53 @@ const stampRoot = `t set-option -w -t "$w" @git_root "$path" || echo stampfail
 echo "created|$out"
 `
 
-// leafScript inspects the leaf session and, when create is set and it is absent, creates it with
-// path as its first window. The `\;` is an unquoted escaped semicolon: sh hands tmux a lone `;`
-// argument, which tmux reads as a command separator, so the stamp lands in the same invocation.
-func leafScript(tmpdir, leaf, key, path string, create bool) (string, error) {
-	if !validLeaf(leaf) || !validKey(key) || !SafePath(path) {
-		return "", errors.New("unsafe leaf script argument")
-	}
-	pre, err := remotePreamble(tmpdir)
-	if err != nil {
-		return "", err
-	}
-	absent := "\t\techo absent\n\t\texit 0\n"
-	if create {
-		absent = `		out=$(t new-session -d -P -F '#{window_id}|#{pane_id}' -s "$leaf" -c "$path" \; set-option -t "$leaf:" @og_project_leaf "$key") || exit 3
-		w=${out%%|*}
-		` + stampRoot + "\t\texit 0\n"
-	}
-	return "leaf=" + shQuote(leaf) + "\nkey=" + shQuote(key) + "\npath=" + shQuote(path) + "\n" + pre +
-		`sid=$(t display-message -p -t "=$leaf:" '#{session_id}' 2>/dev/null)
+const leafProbe = `sid=$(t display-message -p -t "=$leaf:" '#{session_id}' 2>/dev/null)
 case "$sid" in
 	'$'[0-9]*) ;;
 	*)
-` + absent + `esac
+`
+
+const leafReport = `esac
 stamp=$(t show-options -qv -t "$sid" @og_project_leaf)
 [ "$stamp" = "$key" ] || { echo foreign; exit 0; }
 echo present
 t list-panes -s -t "$sid" -F 'W|#{window_id}|#{pane_id}|#{pane_index}|#{@git_root}|#{pane_current_path}'
-`, nil
+`
+
+const listWindowPanes = `t list-panes -t "$win" -F 'P|#{pane_id}' 2>/dev/null || :
+`
+
+// leafInspectScript reports whether the leaf session exists on a host, is stamped with key, and
+// lists its windows. It never creates anything.
+func leafInspectScript(tmpdir, leaf, key string) (string, error) {
+	if !validLeaf(leaf) || !validKey(key) {
+		return "", errors.New("unsafe leaf script argument")
+	}
+	return leafScript(tmpdir, leaf, key, "", "\t\techo absent\n\t\texit 0\n")
+}
+
+// leafCreateScript inspects the leaf session and, when it is absent, creates it with path as its
+// first window. The `\;` is an unquoted escaped semicolon: sh hands tmux a lone `;` argument,
+// which tmux reads as a command separator, so the stamp lands in the same invocation.
+func leafCreateScript(tmpdir, leaf, key, path string) (string, error) {
+	if !validLeaf(leaf) || !validKey(key) || !SafePath(path) {
+		return "", errors.New("unsafe leaf script argument")
+	}
+	absent := "\t\t" +
+		`out=$(t new-session -d -P -F '#{window_id}|#{pane_id}' -s "$leaf" -c "$path" \; set-option -t "$leaf:" @og_project_leaf "$key") || exit 3` +
+		"\n\t\t\tw=${out%%|*}\n\t\t\t" + stampRoot + "\t\texit 0\n"
+	return leafScript(tmpdir, leaf, key, "path="+shQuote(path)+"\n", absent)
+}
+
+// leafScript assembles the shared script around absent, the case body for a missing session; its
+// arguments are already validated.
+func leafScript(tmpdir, leaf, key, pathLine, absent string) (string, error) {
+	pre, err := remotePreamble(tmpdir)
+	if err != nil {
+		return "", err
+	}
+	return "leaf=" + shQuote(leaf) + "\nkey=" + shQuote(key) + "\n" + pathLine + pre +
+		leafProbe + absent + leafReport, nil
 }
 
 // newWindowScript adds a window running in path to an existing leaf and stamps its @git_root.
@@ -137,7 +156,7 @@ func windowPanesScript(tmpdir, win string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return "win=" + shQuote(win) + "\n" + pre + `t list-panes -t "$win" -F 'P|#{pane_id}' 2>/dev/null || :` + "\n", nil
+	return "win=" + shQuote(win) + "\n" + pre + listWindowPanes, nil
 }
 
 func createdIDs(line string) (win, pane string, err error) {
@@ -160,7 +179,7 @@ func parseCreated(out string) (LeafState, error) {
 	return st, nil
 }
 
-// parseLeaf reads the output of leafScript. Unknown lines are ignored; a window row keeps its
+// parseLeaf reads the output of leafInspectScript and leafCreateScript. Unknown lines are ignored; a window row keeps its
 // lowest-index pane.
 func parseLeaf(out string) (LeafState, error) {
 	var st LeafState

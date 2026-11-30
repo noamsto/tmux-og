@@ -333,7 +333,7 @@ func (o *opener) openLeaf(ctx context.Context, hub Hub, route Route, remoteOpen,
 	if row, ok := DirMirror(rows, route.Host, leaf, route.Path); ok {
 		return focusTarget{window: row.WindowID, session: row.SessionID}, nil, nil
 	}
-	script, err := leafScript(o.tmpdir, leaf, key, route.Path, true)
+	script, err := leafCreateScript(o.tmpdir, leaf, key, route.Path)
 	if err != nil {
 		return focusTarget{}, nil, err
 	}
