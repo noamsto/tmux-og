@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"syscall"
 	"testing"
 	"time"
@@ -138,5 +139,19 @@ func TestLockCheckFileOwnerAndType(t *testing.T) {
 				t.Errorf("checkLockFile = %v, want ok %v", err, tc.ok)
 			}
 		})
+	}
+}
+
+func TestAcquireLockRefusesNonRegularFile(t *testing.T) {
+	// O_RDWR on a FIFO does not block on Linux; other kernels leave it undefined.
+	if runtime.GOOS != "linux" {
+		t.Skip("O_RDWR open of a FIFO is only defined not to block on Linux")
+	}
+	path := filepath.Join(t.TempDir(), "k.lock")
+	if err := syscall.Mkfifo(path, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := AcquireLock(context.Background(), path, 50*time.Millisecond, 5*time.Millisecond); err == nil {
+		t.Fatal("AcquireLock on a FIFO succeeded, want a not-a-regular-file error")
 	}
 }

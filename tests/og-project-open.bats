@@ -11,6 +11,8 @@ bats_require_minimum_version 1.5.0 # run --separate-stderr
 KEY=github.com/o/demo
 
 setup() {
+	# bats runs teardown even when this returns early; it must not trust an inherited D or DAEMON_LOG.
+	D='' DAEMON_LOG=''
 	# Both shims fall back to a binary on PATH, which would test an installed copy.
 	[[ -n ${OG_PROJECT_BIN:-} && -n ${OG_REMOTE_LAUNCHER:-} ]] || {
 		echo "OG_PROJECT_BIN and OG_REMOTE_LAUNCHER must name the branch's builds" >&2
