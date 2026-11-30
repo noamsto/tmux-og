@@ -35,7 +35,11 @@ setup() {
 	RT=$D/r
 	FAKEBIN=$D/bin
 	export REMOTEBIN=$D/rbin
-	export TMUX_TMPDIR=$D/rt CLAUDE_STATUS_DIR=$D/status XDG_DATA_HOME=$D/data XDG_RUNTIME_DIR=$D/xrt HOME=$D/home
+	export TMUX_TMPDIR=$D/rt
+	export CLAUDE_STATUS_DIR=$D/status
+	export XDG_DATA_HOME=$D/data
+	export XDG_RUNTIME_DIR=$D/xrt
+	export HOME=$D/home
 	export XDG_CONFIG_HOME=$D/config
 	mkdir -p "$LT" "$RT" "$FAKEBIN" "$REMOTEBIN" "$TMUX_TMPDIR" "$CLAUDE_STATUS_DIR" "$XDG_DATA_HOME" "$XDG_RUNTIME_DIR" "$HOME" "$XDG_CONFIG_HOME"
 	export DAEMON_LOG=$D/daemon.log CTL_LOG=$D/ctl.log SSH_LOG=$D/ssh.log
