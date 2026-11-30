@@ -156,8 +156,8 @@ daemon:
   - `TestProxyReplayRetryJoinsInflightFetches`: an `SSHFetcher` with injected
     `Run` (temp `CacheDir`) counting Runs per remote path; 8 stores filtered in,
     counts reset, cache dir cleared, then Run blocks on `release`; `Replay()`
-    (empty); close `release`; after a 200ms settle every path saw exactly one
-    Run (the waiter joined the in-flight fetches instead of starting a second
+    (empty); a 200ms settle (so the waiter joins every in-flight fetch), then
+    close `release`; every path saw exactly one Run (the waiter joined the in-flight fetches instead of starting a second
     ssh).
   - `TestProxyReplayRetryBatchNotifiesOnce`: the same fixture with 12 stores;
     the hook fires exactly once (and still once after 300ms more); every path
@@ -166,6 +166,10 @@ daemon:
     trip; the next `Replay()` names 12 existing files. No peak-concurrency
     assertion: the detached replay fetches hold no slot, so a fetcher-wide cap
     does not exist without `fetch.go`.
+  - `TestProxyReplayRetrySettlesWhenTheFetchReusesTheCachePath`: an
+    `SSHFetcher` with an unchanged remote file (identical cache path each
+    time); `maxReplayRetries+2` prune → miss → land cycles; the hook fires
+    every cycle and `Deferred()` is false after each retry replay.
   - `TestProxyStaleReadyFileIsNotReplayedAfterAFreshStore`: waiter succeeds
     with file `old` (hook fires); before the next Replay, Filter a fresh store
     for the same id/path (localizer returns touched `new`), then remove `new`;
@@ -236,21 +240,21 @@ daemon:
   for the same path refetches normally; a finished ssh 255 is re-fetched once
   by the waiter. `bridge-daemon.md` only if it lists the reseed passes. Copy
   spec and plan to `docs/superpowers/{specs,plans}/` under the names above.
-- [ ] **Step 7: fast deterministic gate** — repo root, inside the devshell:
+- [x] **Step 7: fast deterministic gate** — repo root, inside the devshell:
   `nix build .#default`, `nix flake check`,
   `nix build .#lint --accept-flake-config` → all succeed.
 
 ## Acceptance mapping
 
-- [ ] Reveal → miss → bg fetch → replay without hide/reveal, red before /
+- [x] Reveal → miss → bg fetch → replay without hide/reveal, red before /
   green after → Step 3 `TestRevealRetriesADeferredReplayWhenTheFetchLands` +
   Step 5 red run.
-- [ ] Retry bounded, tested → Step 1 `…KeepsFailing`, `…IsCapped`,
+- [x] Retry bounded, tested → Step 1 `…KeepsFailing`, `…IsCapped`,
   `…JoinsInflightFetches`, `…BatchNotifiesOnce`.
-- [ ] No replay to a pane hidden/closed again → Step 3 `…HiddenPane`,
+- [x] No replay to a pane hidden/closed again → Step 3 `…HiddenPane`,
   `…ClosedPane` (+ `…AlreadyReplayed`, `…PausedPane`).
-- [ ] `go test -race ./...` covers it via `nix flake check` → Step 7
+- [x] `go test -race ./...` covers it via `nix flake check` → Step 7
   (`picker-go-tests`).
-- [ ] `nix build .#lint --accept-flake-config` → Step 7.
-- [ ] `nix flake check` → Step 7.
-- [ ] `nix build .#default` → Step 7.
+- [x] `nix build .#lint --accept-flake-config` → Step 7.
+- [x] `nix flake check` → Step 7.
+- [x] `nix build .#default` → Step 7.

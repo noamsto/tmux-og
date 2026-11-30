@@ -28,8 +28,9 @@ const fetchTimeout = 2 * time.Second
 const retainMaxIDs = 32
 
 // maxReplayRetries caps how many consecutive transient replay misses of one
-// id may each start a background waiter. Past it a dead fetch stops costing a
-// reseed per waiter; an ordinary later reveal still re-tries the re-localise.
+// id may each start a background waiter. It bounds a fetch that keeps landing
+// while its file vanishes again before the replay, each landing costing a
+// reseed; an ordinary later reveal still re-tries the re-localise.
 const maxReplayRetries = 3
 
 // Proxy filters one pane's output stream. It is owned by that pane's output
@@ -415,6 +416,12 @@ func (p *Proxy) relocaliseVanished() map[string]bool {
 			continue
 		}
 		if _, err := os.Stat(e.local); err == nil {
+			// A fetch that rewrote the same cache path (unchanged remote file)
+			// lands here too, so this settles the retry as a success.
+			p.settled(id)
+			if _, ok := ready[e]; ok {
+				consumed = append(consumed, e)
+			}
 			continue
 		}
 		if local, ok := ready[e]; ok {
@@ -447,6 +454,10 @@ func (p *Proxy) relocaliseVanished() map[string]bool {
 			continue
 		}
 		if _, err := os.Stat(e.local); err == nil {
+			p.settled(id)
+			if _, ok := ready[e]; ok {
+				consumed = append(consumed, e)
+			}
 			continue
 		}
 		oc, ok := outcomes[e.remote]
@@ -494,6 +505,11 @@ func (p *Proxy) relocalised(id string, e *retained, local string) {
 	cp := e.seq
 	cp.Payload = []byte(base64.StdEncoding.EncodeToString([]byte(local)))
 	e.local, e.seq, e.wrapped = local, cp, cp.EncodeWrapped()
+	p.settled(id)
+}
+
+// settled ends id's replay retry: its store replays from a present file.
+func (p *Proxy) settled(id string) {
 	delete(p.misses, id)
 	delete(p.deferred, id)
 }
@@ -600,7 +616,9 @@ func (p *Proxy) removeFromOrder(id string) {
 // Close flushes any held partial sequence so it isn't swallowed when the pane
 // goes away, drops retained replay state with the pane, and stops every
 // outstanding waiter. The closed flag, checked by a waiter under the same
-// lock, keeps a success racing the cancel from refilling ready or notifying.
+// lock, keeps a success racing the cancel from refilling ready. A hook the
+// waiter already took may still fire once after Close, so the owner must
+// tolerate that (the daemon's sink does: a closed sink is never claimable).
 func (p *Proxy) Close() []byte {
 	var out []byte
 	for _, c := range p.sc.Flush() {

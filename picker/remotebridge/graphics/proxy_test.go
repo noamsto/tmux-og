@@ -699,7 +699,6 @@ func TestProxyReplayRetriesWhenTheBackgroundFetchLands(t *testing.T) {
 		}
 	}}
 	p := New(g, nil)
-	p.timeout = 20 * time.Millisecond
 	hook := newHookCounter()
 	p.SetRetryHook(hook.fire)
 	t.Cleanup(func() {
@@ -708,6 +707,7 @@ func TestProxyReplayRetriesWhenTheBackgroundFetchLands(t *testing.T) {
 	})
 
 	p.Filter([]byte(bareSeq))
+	p.timeout = 20 * time.Millisecond
 	if err := os.Remove(path.Join(dir, "a1")); err != nil {
 		t.Fatal(err)
 	}
@@ -743,12 +743,12 @@ func TestProxyReplayRetryEndsWhenTheFetchKeepsFailing(t *testing.T) {
 		return "", context.DeadlineExceeded
 	}}
 	p := New(g, nil)
-	p.timeout = 20 * time.Millisecond
 	hook := newHookCounter()
 	p.SetRetryHook(hook.fire)
 	t.Cleanup(func() { p.Close() })
 
 	p.Filter([]byte(bareSeq))
+	p.timeout = 20 * time.Millisecond
 	if err := os.Remove(path.Join(dir, "a1")); err != nil {
 		t.Fatal(err)
 	}
@@ -782,7 +782,6 @@ func TestProxyReplayRetryIsCapped(t *testing.T) {
 		return f, err
 	}}
 	p := New(g, nil)
-	p.timeout = 20 * time.Millisecond
 	hook := newHookCounter()
 	p.SetRetryHook(func() {
 		mu.Lock()
@@ -794,6 +793,7 @@ func TestProxyReplayRetryIsCapped(t *testing.T) {
 	t.Cleanup(func() { p.Close() })
 
 	p.Filter([]byte(bareSeq))
+	p.timeout = 20 * time.Millisecond
 	if err := os.Remove(path.Join(dir, "a1")); err != nil {
 		t.Fatal(err)
 	}
@@ -840,7 +840,6 @@ func batchRetry(t *testing.T, n int, settle time.Duration) (map[string]int, *Pro
 			return []byte("1700000000 5\nHELLO"), nil
 		}}
 	p := New(f, nil)
-	p.timeout = 20 * time.Millisecond
 	hook := newHookCounter()
 	p.SetRetryHook(hook.fire)
 	t.Cleanup(func() {
@@ -868,6 +867,7 @@ func batchRetry(t *testing.T, n int, settle time.Duration) (map[string]int, *Pro
 	blocking = true
 	mu.Unlock()
 
+	p.timeout = 20 * time.Millisecond
 	if got := p.Replay(); len(got) != 0 {
 		t.Fatalf("Replay() = %q, want empty while the fetches are blocked", got)
 	}
@@ -928,6 +928,78 @@ func TestProxyReplayRetryBatchNotifiesOnce(t *testing.T) {
 	assertReplaysLocals(t, p, locals)
 }
 
+// SSHFetcher names its cache file after the remote path and header, so an
+// unchanged remote file lands at the store's old local path on every fetch.
+// Each rescued replay must still settle its retry, or the cap ends the retry
+// after maxReplayRetries reveals.
+func TestProxyReplayRetrySettlesWhenTheFetchReusesTheCachePath(t *testing.T) {
+	var mu sync.Mutex
+	var gate chan struct{}
+	f := &SSHFetcher{Host: "fake", CacheDir: t.TempDir(), MaxBytes: 1 << 20,
+		Run: func(ctx context.Context, _ ...string) ([]byte, error) {
+			mu.Lock()
+			g := gate
+			mu.Unlock()
+			if g != nil {
+				select {
+				case <-g:
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				}
+			}
+			return []byte("1700000000 5\nHELLO"), nil
+		}}
+	p := New(f, nil)
+	hook := newHookCounter()
+	p.SetRetryHook(hook.fire)
+	var gates []chan struct{}
+	t.Cleanup(func() {
+		for _, g := range gates {
+			select {
+			case <-g:
+			default:
+				close(g)
+			}
+		}
+		p.Close()
+	})
+
+	p.Filter([]byte("\x1b_Ga=T,i=100,f=100,t=f;" + b64("/remote/same.png") + "\x1b\\"))
+	p.timeout = 20 * time.Millisecond
+	for cycle := range maxReplayRetries + 2 {
+		entries, err := os.ReadDir(f.CacheDir)
+		if err != nil || len(entries) != 1 {
+			t.Fatalf("cycle %d: cache holds %d files (err %v), want 1", cycle, len(entries), err)
+		}
+		local := path.Join(f.CacheDir, entries[0].Name())
+		if err := os.Remove(local); err != nil {
+			t.Fatal(err)
+		}
+		g := make(chan struct{})
+		gates = append(gates, g)
+		mu.Lock()
+		gate = g
+		mu.Unlock()
+
+		if got := p.Replay(); len(got) != 0 {
+			t.Fatalf("cycle %d: Replay() = %q, want empty while the fetch is blocked", cycle, got)
+		}
+		if !p.Deferred() {
+			t.Fatalf("cycle %d: Deferred() false after a replay left the store out", cycle)
+		}
+		close(g)
+		if !hook.wait(t, 5*time.Second) {
+			t.Fatalf("cycle %d: retry hook never fired after the fetch landed", cycle)
+		}
+		if got := string(p.Replay()); !strings.Contains(got, b64(local)) {
+			t.Fatalf("cycle %d: retry Replay() = %q, want it to name %s", cycle, got, local)
+		}
+		if p.Deferred() {
+			t.Fatalf("cycle %d: Deferred() true after the retry replayed the store", cycle)
+		}
+	}
+}
+
 func TestProxyStaleReadyFileIsNotReplayedAfterAFreshStore(t *testing.T) {
 	dir := t.TempDir()
 	g := &gateLocalizer{fn: func(_ context.Context, _ string, call int) (string, error) {
@@ -945,12 +1017,12 @@ func TestProxyStaleReadyFileIsNotReplayedAfterAFreshStore(t *testing.T) {
 		}
 	}}
 	p := New(g, nil)
-	p.timeout = 20 * time.Millisecond
 	hook := newHookCounter()
 	p.SetRetryHook(hook.fire)
 	t.Cleanup(func() { p.Close() })
 
 	p.Filter([]byte(bareSeq))
+	p.timeout = 20 * time.Millisecond
 	if err := os.Remove(path.Join(dir, "a0")); err != nil {
 		t.Fatal(err)
 	}
@@ -959,6 +1031,8 @@ func TestProxyStaleReadyFileIsNotReplayedAfterAFreshStore(t *testing.T) {
 		t.Fatal("retry hook never fired")
 	}
 
+	// The fresh store and the replay that re-localises it must both land.
+	p.timeout = fetchTimeout
 	p.Filter([]byte(bareSeq))
 	if err := os.Remove(path.Join(dir, "new")); err != nil {
 		t.Fatal(err)
@@ -989,12 +1063,12 @@ func TestProxyCloseStopsWaiters(t *testing.T) {
 		return "", ctx.Err()
 	}}
 	p := New(g, nil)
-	p.timeout = 20 * time.Millisecond
 	hook := newHookCounter()
 	p.SetRetryHook(hook.fire)
 	t.Cleanup(func() { p.Close() })
 
 	p.Filter([]byte(bareSeq))
+	p.timeout = 20 * time.Millisecond
 	if err := os.Remove(path.Join(dir, "a1")); err != nil {
 		t.Fatal(err)
 	}
@@ -1024,10 +1098,10 @@ func TestProxyNoHookStartsNoWaiter(t *testing.T) {
 		return "", context.DeadlineExceeded
 	}}
 	p := New(g, nil)
-	p.timeout = 20 * time.Millisecond
 	t.Cleanup(func() { p.Close() })
 
 	p.Filter([]byte(bareSeq))
+	p.timeout = 20 * time.Millisecond
 	if err := os.Remove(path.Join(dir, "a1")); err != nil {
 		t.Fatal(err)
 	}

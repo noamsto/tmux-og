@@ -82,6 +82,9 @@ notifies.
   eviction. Past the cap: logged, no waiter; an ordinary later reveal/reseed
   still re-tries the re-localise itself (today's behaviour), it just starts
   no further waiter.
+- A store whose cache file reappears at the same path (the fetcher's cache
+  names are deterministic for an unchanged remote file) settles its miss
+  count, so repeated rescued reveals never exhaust the cap.
 - A waiter batch that fully fails notifies nothing, so a fetch that keeps
   failing ends after one waiter.
 - No hook set (tests, relay-only, `New` without wiring) → no waiter is ever
@@ -104,7 +107,10 @@ notifies.
   beside `hasImages`).
 - Sink construction (`newPredictingSink`, both call sites) installs the hook
   when gfx is non-nil and the router carries a wake: hook = set
-  `replayOwed`, then `router.gfxWake()`. `runMirror` sets
+  `gfxDeferred` and `replayOwed`, then call `router.gfxWake()`. The hook
+  stores `gfxDeferred` itself because the waiter starts inside `Replay`,
+  before the pump's own publish; a main-loop pass winning that race would
+  otherwise drop the retry. `runMirror` sets
   `router.gfxWake = func() { sendCtl(wakeCmd(cfg.RemoteSession)) }` — the
   same output-less `has-session` wake `watchReveal` uses, goroutine-safe via
   `connHolder`. It is assigned right after `sendCtl` exists, before the first
@@ -142,7 +148,9 @@ notifies.
   without another reveal. Red on origin/main, green after.
 - Bounded retry tested (fetch keeps failing → one waiter, no notify; ready
   file vanishing each time → at most `maxReplayRetries` notifies; more than
-  8 misses → one Run per path (in-flight joined) and exactly one hook call; a stale ready
+  8 misses → at most 2 Runs per path (in-flight fetches joined; a path queued
+  for a slot after its fetch finished pays one header round trip) and exactly
+  one hook call; with ≤ 8 in flight, exactly one Run per path; a stale ready
   file is not used after a fresh store).
 - No replay to a hidden or closed pane, tested.
 - `nix flake check`, `nix build .#lint`, `nix build .#default` pass.
