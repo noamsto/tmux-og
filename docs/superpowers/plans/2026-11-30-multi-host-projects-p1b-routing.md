@@ -1,6 +1,15 @@
 # P1b implementation plan (#1332)
 
-Spec of record: `spec.md` beside this file (accepted by spec-critic). Parent design/plan:
+> **As built** (this file is the as-run copy; where it differs from the code at HEAD, the code and `docs/agents/projects.md` "Routing (P1b)" win):
+> - The no-session latest pick is one `list-sessions -F '#{?#{@og_project_leaf},p,#{?#{@og_project},p,s}}|#{session_name}'` through one awk, not two calls.
+> - The remote script helper `t()` adds `</dev/null`; every remote script is bounded by an 8 s timeout (`remoteScriptTimeout`).
+> - `ResolveHost(snaps, branch, currentHost, leaf, unreachable)`.
+> - `localscan.go` reads 8 fixed-shape fields with the raw `@bridge_session` last, and `@bridge_dir` from a separate `#{pane_id}|#{@bridge_dir}` listing in the same tmux call, merged by pane id.
+> - `--expect-root` applies, with the mirror check, whenever it is passed and the session id resolves, hub or not.
+> - `ensureHostVisible` is the `OpenOptions.HostVisible` field.
+> - Review hardening: the lock is opened `O_NOFOLLOW` and refused unless a regular file owned by the caller; detach with no hub prints `no hub for <key>`, exits 0 and scans nothing, and refuses any `@bridge_sock` that is not an absolute `og-into-<digits>.sock` path without signalling; a leaf is admitted only by a placed `--into … --project <key>` equal to its stamp; one filtered `--window @N` daemon per native window besides the unfiltered leaf daemon.
+
+Spec of record: `docs/superpowers/specs/2026-11-30-multi-host-projects-p1b-routing-design.md` (accepted by spec-critic). Parent design/plan:
 `docs/superpowers/specs/2026-11-18-multi-host-projects-design.md`,
 `docs/superpowers/plans/2026-11-18-multi-host-projects.md` § P1b. Every step runs inside the
 worktree with the devShell loaded (direnv), Go steps from `picker/`. "Go check" below means

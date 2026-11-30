@@ -1,5 +1,14 @@
 # P1b spec: routing — hub, leaf pickup, `og project open/attach/detach`, launcher guard (#1332)
 
+> **As built** (this file is the as-run copy of the design; where it differs from the code at HEAD, the code and `docs/agents/projects.md` "Routing (P1b)" win):
+> - The no-session latest pick is one `list-sessions -F '#{?#{@og_project_leaf},p,#{?#{@og_project},p,s}}|#{session_name}'` through one awk, not two calls.
+> - The remote script helper `t()` adds `</dev/null`; every remote script is bounded by an 8 s timeout (`remoteScriptTimeout`).
+> - `ResolveHost(snaps, branch, currentHost, leaf, unreachable)`.
+> - `localscan.go` reads 8 fixed-shape fields with the raw `@bridge_session` last, and `@bridge_dir` from a separate `#{pane_id}|#{@bridge_dir}` listing in the same tmux call, merged by pane id.
+> - `--expect-root` applies, with the mirror check, whenever it is passed and the session id resolves, hub or not.
+> - `ensureHostVisible` is the `OpenOptions.HostVisible` field.
+> - Review hardening: the lock is opened `O_NOFOLLOW` and refused unless a regular file owned by the caller; detach with no hub prints `no hub for <key>`, exits 0 and scans nothing, and refuses any `@bridge_sock` that is not an absolute `og-into-<digits>.sock` path without signalling; a leaf is admitted only by a placed `--into … --project <key>` equal to its stamp; one filtered `--window @N` daemon per native window besides the unfiltered leaf daemon.
+
 Parent design: `docs/superpowers/specs/2026-11-18-multi-host-projects-design.md` (cited "design N").
 Parent plan: `docs/superpowers/plans/2026-11-18-multi-host-projects.md`, section P1b (cited "plan").
 This spec pins P1b against the code now on main (P0, P1a-0 `probekit`, P1a `picker/project` +
@@ -64,7 +73,7 @@ wroot=<show-options -wqv -t @N @git_root>
 ```
 
 Stamp reads are session-scoped (`show-options` without `-w`, target `$N`), never `=`-prefixed
-(#474). Empty `$sess` (cold start) prints nothing.
+(#474). Empty `$sess` (cold start) prints empty sid/leaf/hub (fail open).
 
 **Decision (`leafGuard(o Opts, pr probeResult) error`, pure):**
 

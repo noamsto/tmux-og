@@ -210,8 +210,8 @@ switches a client into. Several placed daemons share one host session. `--window
 
 ### Project leaves and hubs (#1332)
 
-- `og project` places one unfiltered daemon per (project, host) into a local hub session, mirroring a remote leaf session; both carry stamps (`@og_project`, `@og_project_leaf`).
-- The launcher guard refuses a dedicated or filtered open of a leaf, and of a hub except an `@N` placement of one non-mirror window; rules, fail-open case and messages in `projects.md` "Routing (P1b)".
+- `og project` places one unfiltered daemon per (project, host) into a local hub session, mirroring a remote leaf session, plus one filtered `--window @N` daemon per native window placed into the hub; both sessions carry stamps (`@og_project`, `@og_project_leaf`).
+- The launcher guard refuses any open of a leaf except a placed `--into … --project <key>` whose key equals the leaf's `@og_project_leaf` stamp (a plain `--into` without `--project` is refused too), and of a hub except an `@N` placement of one non-mirror window; rules, fail-open case and messages in `projects.md` "Routing (P1b)".
 - The daemon is unchanged: it neither reads nor stamps the project options. `og project detach` ends it by SIGTERM on `<sock>.pid` then `kill-window` of the windows carrying its `@bridge_sock`, as `og-remote-detach` does for placed mirrors.
 
 ## Bridge Reconnect
