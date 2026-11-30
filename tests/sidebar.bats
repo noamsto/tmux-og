@@ -140,8 +140,15 @@ width_of() { tmux display-message -p -t "$1" '#{pane_width}'; }
 # manifest <pane>: a non-empty manifest for the pane's key.
 manifest() { echo '{}' >"$MANIFESTS/$SRV-${1#%}.jsonl"; }
 
-# no_crew: PATH without the crew stub.
-no_crew() { PATH="${PATH/"$CREW_DIR:"/}"; }
+# no_crew: PATH without any crew, the stub or one on the host's own PATH.
+no_crew() {
+	local dir kept=()
+	local IFS=:
+	for dir in $PATH; do
+		[[ -x $dir/crew ]] || kept+=("$dir")
+	done
+	PATH="${kept[*]}"
+}
 
 # side_pane <label|key> <owner> <axis>: a hand-made tiled side pane.
 hand_dash() {
