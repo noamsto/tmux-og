@@ -61,3 +61,40 @@ EOF
 	[ "$status" -eq 0 ]
 	[ ! -f "$TMUX_LOG" ]
 }
+
+@test "hookyard envelope: stamps the native session_id" {
+	run bash "$STAMP" <<'EOF2'
+{"engine":"codex","native_event":"SessionStart","session_id":"top11111-1111-1111-1111-111111111111","native":{"session_id":"019f3b53-487c-7973-8103-8e2828a5fd72","hook_event_name":"SessionStart","source":"startup"}}
+EOF2
+	[ "$status" -eq 0 ]
+	grep -qF 'set-option -p -t %7 @remux_relaunch codex resume 019f3b53-487c-7973-8103-8e2828a5fd72' "$TMUX_LOG"
+}
+
+@test "hookyard envelope: falls back to the top-level session_id" {
+	run bash "$STAMP" <<'EOF2'
+{"engine":"codex","session_id":"top11111-1111-1111-1111-111111111111","native":{"hook_event_name":"SessionStart"}}
+EOF2
+	[ "$status" -eq 0 ]
+	grep -qF 'codex resume top11111-1111-1111-1111-111111111111' "$TMUX_LOG"
+}
+
+@test "skips a SessionStart whose source is not startup or resume" {
+	run bash "$STAMP" <<'EOF2'
+{"engine":"codex","native":{"session_id":"019f3b53-487c-7973-8103-8e2828a5fd72","source":"clear"}}
+EOF2
+	[ "$status" -eq 0 ]
+	[ ! -f "$TMUX_LOG" ]
+	run bash "$STAMP" <<'EOF2'
+{"session_id":"019f3b53-487c-7973-8103-8e2828a5fd72","source":"compact"}
+EOF2
+	[ "$status" -eq 0 ]
+	[ ! -f "$TMUX_LOG" ]
+}
+
+@test "stamps a resume SessionStart" {
+	run bash "$STAMP" <<'EOF2'
+{"session_id":"019f3b53-487c-7973-8103-8e2828a5fd72","source":"resume"}
+EOF2
+	[ "$status" -eq 0 ]
+	grep -qF 'codex resume 019f3b53-487c-7973-8103-8e2828a5fd72' "$TMUX_LOG"
+}

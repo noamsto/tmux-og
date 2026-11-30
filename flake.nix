@@ -626,14 +626,23 @@
                 touch $out
               '';
 
-            codex-status-hooks-tests =
-              pkgs.runCommand "codex-status-hooks-tests" {
-                nativeBuildInputs = [pkgs.bats pkgs.coreutils pkgs.gawk pkgs.gnused];
+            agent-status-hook-tests =
+              pkgs.runCommand "agent-status-hook-tests" {
+                nativeBuildInputs = [pkgs.bats pkgs.coreutils pkgs.jq];
               } ''
-                cp -r ${testsSrc ["codex-status-hooks.bats"]} tests
-                mkdir modules
-                cp ${./modules/home-manager.nix} modules/home-manager.nix
-                bats tests/codex-status-hooks.bats
+                cp -r ${scriptsSrc ["agent-status-hook.sh"]} scripts
+                cp -r ${testsSrc ["agent-status-hook.bats"]} tests
+                bats tests/agent-status-hook.bats
+                touch $out
+              '';
+
+            agent-legacy-hooks-remove-tests =
+              pkgs.runCommand "agent-legacy-hooks-remove-tests" {
+                nativeBuildInputs = [pkgs.bats pkgs.coreutils pkgs.jq];
+              } ''
+                cp -r ${scriptsSrc ["agent-legacy-hooks-remove.sh"]} scripts
+                cp -r ${testsSrc ["agent-legacy-hooks-remove.bats"]} tests
+                bats tests/agent-legacy-hooks-remove.bats
                 touch $out
               '';
 
@@ -658,23 +667,11 @@
                 touch $out
               '';
 
-            cursor-status-hooks-tests =
-              pkgs.runCommand "cursor-status-hooks-tests" {
-                nativeBuildInputs = [pkgs.bats pkgs.coreutils pkgs.jq];
-              } ''
-                cp -r ${testsSrc ["cursor-status-hooks.bats"]} tests
-                cp -r ${scriptsSrc (coreScripts ++ ["cursor-hooks-install.sh" "cursor-status-hook.sh"])} scripts
-                mkdir modules
-                cp ${./modules/home-manager.nix} modules/home-manager.nix
-                bats tests/cursor-status-hooks.bats
-                touch $out
-              '';
-
             cursor-relaunch-stamp-tests =
               pkgs.runCommand "cursor-relaunch-stamp-tests" {
                 nativeBuildInputs = [pkgs.bats pkgs.coreutils];
               } ''
-                cp -r ${scriptsSrc (coreScripts ++ ["codex-relaunch-stamp.sh" "cursor-relaunch-stamp.sh" "cursor-status-hook.sh"])} scripts
+                cp -r ${scriptsSrc (coreScripts ++ ["codex-relaunch-stamp.sh" "cursor-relaunch-stamp.sh"])} scripts
                 cp -r ${testsSrc ["cursor-relaunch-stamp.bats" "helper.bash"]} tests
                 bats tests/cursor-relaunch-stamp.bats
                 touch $out
@@ -687,18 +684,6 @@
                 cp -r ${scriptsSrc (coreScripts ++ ["pi-relaunch-stamp.sh"])} scripts
                 cp -r ${testsSrc ["pi-relaunch-stamp.bats"]} tests
                 bats tests/pi-relaunch-stamp.bats
-                touch $out
-              '';
-
-            cursor-relaunch-hooks-install-tests =
-              pkgs.runCommand "cursor-relaunch-hooks-install-tests" {
-                nativeBuildInputs = [pkgs.bats pkgs.coreutils pkgs.jq];
-              } ''
-                cp -r ${testsSrc ["cursor-relaunch-hooks-install.bats"]} tests
-                cp -r ${scriptsSrc (coreScripts ++ ["codex-relaunch-stamp.sh" "cursor-relaunch-hooks-install.sh" "cursor-relaunch-stamp.sh" "cursor-status-hook.sh"])} scripts
-                mkdir modules
-                cp ${./modules/home-manager.nix} modules/home-manager.nix
-                bats tests/cursor-relaunch-hooks-install.bats
                 touch $out
               '';
 
@@ -3854,6 +3839,33 @@
                 grep -qF "$loop" ${./picker/remotebridge/daemon/ctl.go}
                 touch $out
               '';
+
+            # The same renderer the Home Manager module uses, with every handler on,
+            # then both validation modes: structure plus (--build-time) the execs
+            # whose store roots are in the sandbox.
+            agent-hooks-manifest = let
+              rendered = import ./nix/agent-hooks-manifest.nix {
+                inherit pkgs lib;
+                inherit (tmuxConfig.script) agent-status-hook codex-relaunch-stamp cursor-relaunch-stamp claude-status-update;
+                codexStatus = true;
+                cursorStatus = true;
+                resumeCodex = true;
+                resumeCursor = true;
+              };
+            in
+              pkgs.runCommand "agent-hooks-manifest" {
+                nativeBuildInputs = [inputs.hookyard.packages.${pkgs.stdenv.hostPlatform.system}.hookyard];
+              } ''
+                hookyard validate --build-time --manifest ${rendered.manifest}
+                hookyard validate --manifest ${rendered.manifest}
+                hookyard validate --build-time --manifest ${./hookyard-agents.json}
+                touch $out
+              '';
+
+            agent-hooks-module-eval = import ./nix/agent-hooks-module-check.nix {
+              inherit pkgs lib;
+              hmModule = inputs.self.homeManagerModules.default;
+            };
           }
           // remoteM2Checks;
 
@@ -3942,6 +3954,9 @@
       };
 
       flake = {
+        # The renderer behind the hookyard manifest the module contributes.
+        lib.agentHooksManifest = import ./nix/agent-hooks-manifest.nix;
+
         homeManagerModules.default = {pkgs, ...} @ args:
           import ./modules/home-manager.nix (args
             // {

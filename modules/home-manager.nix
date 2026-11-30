@@ -1,6 +1,7 @@
 {
   config,
   lib,
+  options,
   pkgs,
   tmux-pkg ? pkgs.tmux,
   tmux-remux-pkg ? null,
@@ -199,6 +200,20 @@
   # Only provision the cursor resume hooks when tmux-remux is actually
   # installed to act on @remux_relaunch, mirroring resumeCodexEnable above.
   resumeCursorEnable = cfg.persist.enable && cfg.persist.package != null && cfg.persist.resumeCursor;
+
+  # Gated on the option's declaration (not its value) so the module also
+  # evaluates where hookyard's module isn't imported.
+  hookyardDeclared = options ? programs && options.programs ? hookyard;
+  hookyardActive = hookyardDeclared && config.programs.hookyard.enable;
+
+  agentHooks = import ../nix/agent-hooks-manifest.nix {
+    inherit pkgs lib;
+    inherit (tmuxConfig.script) agent-status-hook codex-relaunch-stamp cursor-relaunch-stamp claude-status-update;
+    codexStatus = cfg.codexStatus.enable;
+    cursorStatus = cfg.cursorStatus.enable;
+    resumeCodex = resumeCodexEnable;
+    resumeCursor = resumeCursorEnable;
+  };
 
   resumePiEnable = cfg.persist.enable && cfg.persist.package != null && cfg.persist.resumePi;
 
@@ -524,20 +539,19 @@ in {
         type = lib.types.bool;
         default = false;
         description = ''
-          Resume Codex sessions when a window is restored. When on, home-manager
-          activation idempotently ensures a `[[hooks.SessionStart]]` block exists
-          in `~/.codex/config.toml`, pointing at the `codex-relaunch-stamp`
-          binary (matcher `"startup|resume"`); the hook stamps each Codex pane's
-          `@remux_relaunch` with its resumable session id, so tmux-remux relaunches
-          `codex resume <uuid>` on restore instead of a bare shell.
+          Resume Codex sessions when a window is restored. When on, tmux-og
+          contributes a hookyard handler (`tmux-og.codex-relaunch`, on
+          `session_start`) to `programs.hookyard.manifests`; it runs
+          `codex-relaunch-stamp`, which stamps each Codex pane's `@remux_relaunch`
+          with its resumable session id, so tmux-remux relaunches
+          `codex resume <uuid>` on restore instead of a bare shell. hookyard
+          writes the `~/.codex/config.toml` entries, so this needs
+          `programs.hookyard.enable` (a warning fires otherwise).
 
-          Defaults to false, unlike resumeClaude: this mutates an EXTERNAL
-          tool's config file (not just internal tmux state), and codex requires
-          a one-time manual trust step per machine before the hook is allowed to
-          run headlessly — run `codex`, open `/hooks`, and choose "Trust all".
-          There is no way to pre-seed that trust declaratively (the trust hash is
-          an undocumented, versioned, content-based digest), so this is opt-in
-          until you've done that step. Restore is manual-by-default
+          Defaults to false, unlike resumeClaude: it changes an EXTERNAL tool's
+          config file, and codex requires a one-time manual trust step per
+          machine before the hook runs headlessly — run `codex`, open `/hooks`,
+          and choose "Trust all". Restore is manual-by-default
           (restoreMode = "off"), so this only fires on an explicit restore.
         '';
       };
@@ -547,18 +561,19 @@ in {
         default = false;
         description = ''
           Resume Cursor Agent CLI sessions when a window is restored. When on,
-          home-manager activation idempotently upserts a `sessionStart` AND
-          `beforeSubmitPrompt` hook entry into `~/.cursor/hooks.json`
-          (marker-guarded, like `cursorStatus`'s status hooks — aeye/user entries
-          are left alone) pointing at the `cursor-relaunch-stamp` binary; the hook
-          reads the chat id (`conversation_id`, falling back to `session_id`) out
-          of the hook's own JSON payload and stamps the pane's `@remux_relaunch`
-          with `cursor-agent --resume <chatId>`, so tmux-remux relaunches the
-          actual chat (not a bare shell) on restore.
+          tmux-og contributes a hookyard handler (`tmux-og.cursor-relaunch`, on
+          `session_start` and `prompt_submit`) to `programs.hookyard.manifests`;
+          it runs `cursor-relaunch-stamp`, which reads the chat id
+          (`conversation_id`, falling back to `session_id`) from the hook payload
+          and stamps the pane's `@remux_relaunch` with
+          `cursor-agent --resume <chatId>`, so tmux-remux relaunches the actual
+          chat (not a bare shell) on restore. hookyard writes
+          `~/.cursor/hooks.json`, so this needs `programs.hookyard.enable` (a
+          warning fires otherwise).
 
-          `sessionStart` alone would only fire once per new conversation — Cursor
+          `session_start` alone would only fire once per new conversation — Cursor
           never re-fires it on `--resume` — so the hook is also wired on
-          `beforeSubmitPrompt` to re-stamp on every subsequent turn, including
+          `prompt_submit` to re-stamp on every subsequent turn, including
           turns sent after a restore. This means resume survives repeated restore
           cycles as long as at least one message is sent per cycle; a restored
           pane that receives zero further turns before the next save reverts to a
@@ -899,18 +914,15 @@ in {
           waiting / done / compacting / idle) instead of the two states the
           screen-scraper (agent-detect) can infer. Not full parity with Claude:
           error, denied and interrupted have no codex hook event to hang off, so
-          they stay unreachable this way (#158). When on, home-manager activation
-          idempotently appends `[[hooks.*]]` blocks to `~/.codex/config.toml`
-          (SessionStart, UserPromptSubmit, PreToolUse, PostToolUse,
-          PermissionRequest, Stop, PreCompact, PostCompact) that call
-          `claude-status-update <state>`, keyed off the pane's $TMUX_PANE — no
-          hook payload is parsed. Requires agentIntegration.enable (asserted):
-          the hooks reference
-          claude-status-update by its rebuild-stable profile path so codex's hook
-          trust survives tmux-og bumps.
+          they stay unreachable this way (#158). When on, tmux-og contributes a
+          hookyard handler (`tmux-og.codex-status`) to
+          `programs.hookyard.manifests`; hookyard writes the `~/.codex/config.toml`
+          entries, so this needs `programs.hookyard.enable` (a warning fires
+          otherwise). The handler maps each event to `claude-status-update
+          <state>`, keyed off the pane's $TMUX_PANE, by store path.
 
           Defaults to false, like `persist.resumeCodex` and for the same reasons:
-          it mutates an EXTERNAL tool's config file, and codex requires a
+          it changes an EXTERNAL tool's config file, and codex requires a
           one-time manual trust step per machine before the hooks run — run
           `codex`, open `/hooks`, and choose "Trust all".
         '';
@@ -922,18 +934,15 @@ in {
         type = lib.types.bool;
         default = false;
         description = ''
-          Drive the tmux status line from Cursor Agent CLI hooks
-          (sessionStart / beforeSubmitPrompt / preToolUse / postToolUse /
-          postToolUseFailure / preCompact / stop / subagentStart) via a thin
-          `cursor-status-hook` wrapper around `claude-status-update`, keyed off
-          `$TMUX_PANE`. Home-manager activation upserts entries into
-          `~/.cursor/hooks.json` every switch (strips prior
-          `/bin/cursor-status-hook` commands, leaves other entries alone —
-          including aeye's carousel hooks). Requires agentIntegration.enable
-          (asserted): the wrapper and `claude-status-update` must sit side by
-          side on the rebuild-stable profile path.
+          Drive the tmux status line from Cursor Agent CLI hooks (session start,
+          prompt submit, tool use and its failure, compaction, stop, subagent
+          start). When on, tmux-og contributes a hookyard handler
+          (`tmux-og.cursor-status`) to `programs.hookyard.manifests`; hookyard
+          writes `~/.cursor/hooks.json`, so this needs `programs.hookyard.enable`
+          (a warning fires otherwise). The handler maps each event to
+          `claude-status-update <state>`, keyed off `$TMUX_PANE`, by store path.
 
-          Defaults to false: mutates an EXTERNAL tool's config file. agent-detect
+          Defaults to false: changes an EXTERNAL tool's config file. agent-detect
           remains the backfill (and the source of `waiting` — Cursor has no clean
           permission-prompt hook equivalent).
         '';
@@ -1138,6 +1147,14 @@ in {
 
   config = lib.mkIf cfg.enable (lib.mkMerge [
     {
+      warnings = lib.optional (agentHooks.handlers != [] && !hookyardActive) ''
+        programs.tmux-og: codexStatus, cursorStatus, persist.resumeCodex and persist.resumeCursor install their hooks through hookyard, but programs.hookyard is ${
+          if hookyardDeclared
+          then "disabled (programs.hookyard.enable = false)"
+          else "not available (import hookyard's Home Manager module)"
+        }, so no Codex or Cursor hook is written. Entries an older tmux-og wrote to ~/.codex/config.toml and ~/.cursor/hooks.json keep working only for Codex; the stale Cursor entries now point at a removed cursor-status-hook, so remove them with `agent-legacy-hooks-remove --cursor-hooks ~/.cursor/hooks.json` (touches only that file; run it once hookyard handles them, or just to drop them).
+      '';
+
       assertions =
         lib.optional (
           cfg.startupSession.terminal.emulator
@@ -1149,23 +1166,6 @@ in {
             programs.tmux-og.startupSession.terminal.emulator = "${cfg.startupSession.terminal.emulator}"
             but pkgs.${cfg.startupSession.terminal.emulator} is not available.
             Add it to your packages or set terminal.emulator = null and configure manually.
-          '';
-        }
-        ++ lib.optional (cfg.codexStatus.enable && !cfg.agentIntegration.enable) {
-          assertion = false;
-          message = ''
-            programs.tmux-og.codexStatus.enable requires agentIntegration.enable:
-            the codex hooks call claude-status-update by its rebuild-stable profile
-            path, which agentIntegration installs. Without it the binary isn't on
-            the profile and codex would re-prompt for hook trust on every bump.
-          '';
-        }
-        ++ lib.optional (cfg.cursorStatus.enable && !cfg.agentIntegration.enable) {
-          assertion = false;
-          message = ''
-            programs.tmux-og.cursorStatus.enable requires agentIntegration.enable:
-            the Cursor hooks call cursor-status-hook (sibling of claude-status-update)
-            on the rebuild-stable profile path, which agentIntegration installs.
           '';
         }
         ++ map (name: {
@@ -1191,12 +1191,9 @@ in {
             tmuxConfig.script.claude-status-update
             tmuxConfig.script.claude-status
           ]
-          ++ lib.optionals cfg.cursorStatus.enable [
-            tmuxConfig.script.cursor-status-hook
-            tmuxConfig.script.cursor-hooks-install
-          ]
+          ++ lib.optional (agentHooks.handlers != []) tmuxConfig.script.agent-legacy-hooks-remove
           ++ lib.optionals resumeCodexEnable [tmuxConfig.script.codex-relaunch-stamp]
-          ++ lib.optionals resumeCursorEnable [tmuxConfig.script.cursor-relaunch-stamp tmuxConfig.script.cursor-relaunch-hooks-install]
+          ++ lib.optionals resumeCursorEnable [tmuxConfig.script.cursor-relaunch-stamp]
           ++ lib.optionals resumeCarouselEnable [tmuxConfig.script.tmux-carousel-restore]
           # The dispatcher finds the launcher with `command -v tmux-crew-dash` from a
           # pane shell, whose PATH may be rebuilt from the profile without the tmux
@@ -1326,206 +1323,13 @@ in {
             done
           '';
 
-          # Ensure the codex SessionStart hook block exists in the user's
-          # ~/.codex/config.toml. Codex only auto-loads that one file globally
-          # (confirmed via `codex --help`'s -c flag doc and the #140 spike notes:
-          # no drop-in dir, no CODEX_HOME layered profile without `-p`); a real
-          # config.toml can carry substantial hand-edited content (model,
-          # mcp_servers, per-project trust), so home.file would clobber it.
-          # Existing tmux-og blocks are updated in place so the command stays on
-          # the rebuild-stable profile path after a Nix package update. Trust for
-          # the hook itself still requires a one-time manual `/hooks` -> "Trust
-          # all" per machine (see the resumeCodex option doc).
-          provisionCodexResumeHook = lib.mkIf resumeCodexEnable (
-            lib.hm.dag.entryAfter ["writeBoundary"] (
-              let
-                resumeBinary = "${config.home.profileDirectory}/bin/codex-relaunch-stamp";
-              in ''
-                CONFIG="$HOME/.codex/config.toml"
-                MARKER='# tmux-og-managed: codex resume-on-restore SessionStart hook'
-                # Pre-rename spelling, matched so an existing block is found and
-                # reused as the sed anchor rather than duplicated. Never rewritten
-                # to the new spelling: this is the user's file. Drop this once no
-                # machine carries a `lazytmux-managed:` block.
-                LEGACY_MARKER='# lazytmux-managed: codex resume-on-restore SessionStart hook'
-                mkdir -p "$(dirname "$CONFIG")"
-                touch "$CONFIG"
-                FOUND_MARKER=""
-                if grep -qF "$MARKER" "$CONFIG"; then
-                  FOUND_MARKER="$MARKER"
-                elif grep -qF "$LEGACY_MARKER" "$CONFIG"; then
-                  FOUND_MARKER="$LEGACY_MARKER"
-                fi
-                if [ -n "$FOUND_MARKER" ]; then
-                  run sed -i "/^$FOUND_MARKER$/,/^timeout = 30$/ s#^command = .*codex-relaunch-stamp.*#command = \"${resumeBinary}\"#" "$CONFIG"
-                else
-                  {
-                    echo ""
-                    echo "$MARKER"
-                    echo '[[hooks.SessionStart]]'
-                    echo 'matcher = "startup|resume"'
-                    echo ""
-                    echo '[[hooks.SessionStart.hooks]]'
-                    echo 'type = "command"'
-                    echo 'command = "${resumeBinary}"'
-                    echo 'timeout = 30'
-                  } >> "$CONFIG"
-                fi
-              ''
-            )
-          );
-
-          # Idempotently append codex status-line hook blocks to config.toml.
-          # Mirrors provisionCodexResumeHook (marker-guarded append, same one-time
-          # /hooks trust caveat — see that block and the codexStatus.enable doc).
-          # One [[hooks.<event>]] entry per state; codex resolves the pane from
-          # $TMUX_PANE so the commands carry no payload. NOT a copy of hooks.json:
-          # codex ships 10 hook events and Claude Code's Notification/StopFailure/
-          # PermissionDenied/SessionEnd are not among them, so `waiting` comes from
-          # PermissionRequest here and error/denied/interrupted have no hook source
-          # at all (#158 tracks reaching those by other means). An event name codex
-          # doesn't know is accepted silently by config parsing and simply never
-          # fires, so every entry below is checked against codex's own embedded
-          # per-event schemas; SessionStart, UserPromptSubmit, PreToolUse,
-          # PermissionRequest and Stop were additionally watched firing on a live
-          # pane.
-          #
-          # Every command redirects stdout: codex parses hook stdout, and anything
-          # non-JSON marks the hook failed with a visible TUI error ("hook returned
-          # invalid stop hook JSON output"), while UserPromptSubmit stdout is
-          # injected into the model's context. claude-status-update is silent on the
-          # state path today; the redirect keeps a future stray echo from surfacing
-          # in every codex turn.
-          provisionCodexStatusHooks = lib.mkIf cfg.codexStatus.enable (
-            lib.hm.dag.entryAfter ["writeBoundary"] (
-              let
-                # Stable profile path, NOT a /nix/store path: codex records hook
-                # trust as a content hash over the config, so a store path that
-                # changes every tmux-og rebuild would force a fresh `/hooks` trust
-                # each bump. The profile path is rebuild-stable. Requires
-                # agentIntegration.enable (asserted below) to put the binary there.
-                csu = "${config.home.profileDirectory}/bin/claude-status-update";
-                hookBlock = ''
-                  # tmux-og-managed: codex status-line hooks
-                  [[hooks.SessionStart]]
-                  matcher = "startup|resume"
-
-                  [[hooks.SessionStart.hooks]]
-                  type = "command"
-                  command = "${csu} cleanup >/dev/null"
-                  timeout = 30
-
-                  [[hooks.SessionStart.hooks]]
-                  type = "command"
-                  command = "${csu} idle >/dev/null"
-                  timeout = 30
-
-                  [[hooks.UserPromptSubmit]]
-
-                  [[hooks.UserPromptSubmit.hooks]]
-                  type = "command"
-                  command = "${csu} processing --force >/dev/null"
-                  timeout = 30
-
-                  [[hooks.PreToolUse]]
-
-                  [[hooks.PreToolUse.hooks]]
-                  type = "command"
-                  command = "${csu} processing >/dev/null"
-                  timeout = 30
-
-                  [[hooks.PostToolUse]]
-
-                  [[hooks.PostToolUse.hooks]]
-                  type = "command"
-                  command = "${csu} processing >/dev/null"
-                  timeout = 30
-
-                  [[hooks.PermissionRequest]]
-
-                  [[hooks.PermissionRequest.hooks]]
-                  type = "command"
-                  command = "${csu} waiting >/dev/null"
-                  timeout = 30
-
-                  [[hooks.Stop]]
-
-                  [[hooks.Stop.hooks]]
-                  type = "command"
-                  command = "${csu} done >/dev/null"
-                  timeout = 30
-
-                  [[hooks.PreCompact]]
-
-                  [[hooks.PreCompact.hooks]]
-                  type = "command"
-                  command = "${csu} compacting >/dev/null"
-                  timeout = 30
-
-                  [[hooks.PostCompact]]
-
-                  [[hooks.PostCompact.hooks]]
-                  type = "command"
-                  command = "${csu} processing >/dev/null"
-                  timeout = 30
-                '';
-              in ''
-                CONFIG="$HOME/.codex/config.toml"
-                MARKER='# tmux-og-managed: codex status-line hooks'
-                # Pre-rename spelling, matched so an existing block counts as
-                # present and is not appended a second time (duplicate hooks fire
-                # twice, and the content change re-prompts /hooks trust). Never
-                # rewritten to the new spelling, for the same reason the stale
-                # Notification block below is left alone. Drop this once no machine
-                # carries a `lazytmux-managed:` block.
-                LEGACY_MARKER='# lazytmux-managed: codex status-line hooks'
-                mkdir -p "$(dirname "$CONFIG")"
-                touch "$CONFIG"
-                FOUND_MARKER=""
-                if grep -qF "$MARKER" "$CONFIG"; then
-                  FOUND_MARKER="$MARKER"
-                elif grep -qF "$LEGACY_MARKER" "$CONFIG"; then
-                  FOUND_MARKER="$LEGACY_MARKER"
-                fi
-                if [ -z "$FOUND_MARKER" ]; then
-                  printf '\n%s' ${lib.escapeShellArg hookBlock} >>"$CONFIG"
-                elif grep -qF '[[hooks.Notification]]' "$CONFIG"; then
-                  # Append-once by design (codex hashes the config for hook trust,
-                  # so rewriting it would re-prompt), so a block written before the
-                  # Notification→PermissionRequest fix can't be corrected in place.
-                  # Removing it stays the user's call — tmux-og does not own this file.
-                  echo "tmux-og: ~/.codex/config.toml has a stale tmux-og hook block ([[hooks.Notification]] is not a codex event, so 'waiting' never fires)." >&2
-                  echo "tmux-og: delete the block under '$FOUND_MARKER' and re-run home-manager switch to get the corrected one." >&2
-                elif ! grep -qF ${lib.escapeShellArg csu} "$CONFIG"; then
-                  echo "tmux-og: ~/.codex/config.toml status hooks don't reference ${csu}." >&2
-                  echo "tmux-og: delete the block under '$FOUND_MARKER' and re-run home-manager switch (then re-trust /hooks), or sed the command paths in place." >&2
-                fi
-              ''
-            )
-          );
-
-          # Upsert Cursor CLI status hooks into ~/.cursor/hooks.json every switch
-          # (strip prior /bin/cursor-status-hook entries; leave aeye/user alone).
-          provisionCursorStatusHooks = lib.mkIf cfg.cursorStatus.enable (
-            lib.hm.dag.entryAfter ["writeBoundary"] ''
-              run env PATH="${lib.makeBinPath [pkgs.jq pkgs.coreutils]}:$PATH" \
-                ${tmuxConfig.script.cursor-hooks-install}/bin/cursor-hooks-install \
-                ${config.home.profileDirectory}/bin/cursor-status-hook
-            ''
-          );
-
-          # Upsert Cursor CLI resume-on-restore hooks into ~/.cursor/hooks.json every
-          # switch (strip prior /bin/cursor-relaunch-stamp entries; leave
-          # aeye/cursor-status-hook/user entries alone). No agentIntegration
-          # assertion needed (unlike cursorStatus/codexStatus) — cursor-relaunch-stamp
-          # calls tmux directly, no claude-status-update dependency.
-          provisionCursorResumeHook = lib.mkIf resumeCursorEnable (
-            lib.hm.dag.entryAfter ["writeBoundary"] ''
-              run env PATH="${lib.makeBinPath [pkgs.jq pkgs.coreutils]}:$PATH" \
-                ${tmuxConfig.script.cursor-relaunch-hooks-install}/bin/cursor-relaunch-hooks-install \
-                ${config.home.profileDirectory}/bin/cursor-relaunch-stamp
-            ''
-          );
+          # Not a hookyard-owned file: only tmux-og's own pre-hookyard entries go,
+          # and a refusal (hand-edited block) warns without failing the switch.
+          removeLegacyAgentHooks = lib.mkIf hookyardActive (lib.hm.dag.entryAfter ["writeBoundary" "hookyardInstall"] ''
+            run env PATH="${lib.makeBinPath [pkgs.jq pkgs.coreutils]}:$PATH" \
+              ${tmuxConfig.script.agent-legacy-hooks-remove}/bin/agent-legacy-hooks-remove \
+              || warnEcho "tmux-og: agent-legacy-hooks-remove refused a file; see its message above."
+          '');
         };
       };
 
@@ -1780,5 +1584,8 @@ in {
           };
         };
     })
+    (lib.optionalAttrs hookyardDeclared (lib.mkIf (hookyardActive && agentHooks.handlers != []) {
+      programs.hookyard.manifests = [agentHooks.manifest];
+    }))
   ]);
 }
