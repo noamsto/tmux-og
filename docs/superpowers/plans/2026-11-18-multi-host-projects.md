@@ -168,6 +168,17 @@ twins one for that reason): `hostFileName` (`remote.go`), `readOwnerOnlyJSON`,
   - A user with no project configured: `og-remote-open` behaviour is byte-identical in the existing remote bats checks (they still pass unmodified).
   - Gate: the three commands; the guard has both a Go unit test and a bats case.
 - **Risks:** the guard must fail open when the remote cannot report the stamps, and its extra ssh round trip must not add to the picker's attach budget (`attachBudgets` mirror phase) without a matching test; the hidden-rows change in `remoteSessionRowsFormat`/`remoteWindowRowsFormat` must leave a plain or older remote unchanged (an unset option expands empty). The mirror-window wait is bounded (a few seconds) so a slow host does not hang the verb.
+- **As built** (spec `docs/superpowers/specs/2026-11-30-multi-host-projects-p1b-routing-design.md`, plan `docs/superpowers/plans/2026-11-30-multi-host-projects-p1b-routing.md`; deviations from the text above):
+  - The stamp read is folded into the launcher's existing probe script (no `projectStamps` ssh call), so `tests/remote-cold-start.bats` "one ssh call before the daemon" holds unmodified.
+  - `og project` remote mutations never use `RemoteTmuxCmd`: each step is one `ssh -T <host> -- sh -s` script on stdin, one socket dir per script.
+  - The lock is a per-key `flock(2)` file (`og-project-<16 hex>.lock`, 90 s wait), not a per-(host, leaf) mkdir lock: the key covers the hub, which a per-leaf lock would not.
+  - Placed-launcher internal args are two trailing pairs, `--project <key>` and `--expect-root <path>`, not one flag.
+  - `localscan.go` also reads `#{session_id}` and `@bridge_dir` (plus `@bridge_sock` for detach), because path identity of a mirror is window-scoped `@bridge_dir`.
+  - `--into` takes a session name, so `og project` resolves the hub by id and passes its current name; the daemon is still pinned to the hub `$N`. No launcher change.
+  - `ResolveHost` returns a `Route{Host, Path, Native}` (and takes the leaf name and unreachable hosts), not `(host, ambiguous, err)`.
+  - `detach` is implemented in Go (SIGTERM, wait, `kill-window`), not via `og-remote-detach`, and also stops hand-placed (#1106) mirrors of that host in the hub.
+  - Window identity on the remote is the `@git_root` that `og project` stamps itself (fallback `pane_current_path`): routing needs no tmux-og on the remote.
+  - The design 3.2 "refuse the opposite selector kind on one triple" check was not added: the project path cannot create the mixed case and a general refusal would change behaviour for users with no project. Raised to the dispatcher.
 
 ## P1c: `og project new`
 
