@@ -162,8 +162,6 @@ func NewSSHFetcher(host string, ctlSock func() string, cacheDir string, maxBytes
 		ctx, cancel := context.WithCancel(ctx)
 		defer cancel()
 		cmd := exec.CommandContext(ctx, "ssh", args...) //nolint:gosec // argv is fixed or config-derived and exec'd directly, no shell
-		var stderr bytes.Buffer
-		cmd.Stderr = &stderr
 		stdout, err := cmd.StdoutPipe()
 		if err != nil {
 			return nil, err
@@ -178,9 +176,6 @@ func NewSSHFetcher(host string, ctlSock func() string, cacheDir string, maxBytes
 			return nil, err
 		}
 		if err := cmd.Wait(); err != nil {
-			if ee, ok := errors.AsType[*exec.ExitError](err); ok {
-				ee.Stderr = stderr.Bytes()
-			}
 			return nil, err
 		}
 		return out, nil

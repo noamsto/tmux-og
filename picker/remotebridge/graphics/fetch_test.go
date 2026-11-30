@@ -596,3 +596,43 @@ func privateTempDir(t *testing.T) string {
 	}
 	return d
 }
+
+// fakeSSH puts an executable `ssh` running script ahead of the real one on PATH.
+func fakeSSH(t *testing.T, script string) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "ssh"), []byte("#!/bin/sh\n"+script+"\n"), 0o700); err != nil { //nolint:gosec // test stub must be executable
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+func TestSSHFetcherRun(t *testing.T) {
+	const header = "1700000000 9999\n"
+	run := func(t *testing.T, script string) (context.Context, []byte, error) {
+		fakeSSH(t, script)
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		t.Cleanup(cancel)
+		out, err := NewSSHFetcher("h", nil, privateTempDir(t), 1024).Run(ctx, "x")
+		return ctx, out, err
+	}
+
+	t.Run("overflow kills ssh", func(t *testing.T) {
+		ctx, _, err := run(t, "printf '"+header+"'; exec yes")
+		if !errors.Is(err, errTooLarge) || ctx.Err() != nil {
+			t.Fatalf("err = %v, ctx = %v; want errTooLarge before the deadline", err, ctx.Err())
+		}
+	})
+	t.Run("exactly the cap", func(t *testing.T) {
+		_, out, err := run(t, "printf '"+header+"'; head -c 1024 /dev/zero")
+		if err != nil || len(out) != len(header)+1024 {
+			t.Fatalf("len = %d, err = %v", len(out), err)
+		}
+	})
+	t.Run("exit code survives", func(t *testing.T) {
+		_, _, err := run(t, "exit 3")
+		var ec interface{ ExitCode() int }
+		if !errors.As(err, &ec) || ec.ExitCode() != 3 {
+			t.Fatalf("err = %v, want exit code 3", err)
+		}
+	})
+}
