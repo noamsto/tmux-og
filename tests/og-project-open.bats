@@ -29,7 +29,9 @@ setup() {
 
 	# Short for the unix socket limit, and physical: on darwin /tmp is a symlink,
 	# and the probe's cd -P and git's worktree paths must equal the declared path.
-	D=$(cd -P "$(mktemp -d /tmp/og-pj.XXXXXX)" && pwd)
+	local tmp
+	tmp=$(mktemp -d /tmp/og-pj.XXXXXX) || return 1
+	D=$(cd -P "$tmp" && pwd) || return 1
 	export D
 	LT=$D/l
 	RT=$D/r
@@ -77,7 +79,10 @@ setup() {
 		case "$*" in
 		"sh -s" | "bash -s") PATH="$REMOTEBIN:$PATH" exec "${1%% *}" -s ;;
 		esac
-		PATH="$REMOTEBIN:$PATH" sh -c "$*" | sed 's/^I|.*/I|remote-lab|u/'
+		out=$(PATH="$REMOTEBIN:$PATH" sh -c "$*")
+		rc=$?
+		printf '%s\n' "$out" | sed 's/^I|.*/I|remote-lab|u/'
+		exit "$rc"
 	EOF
 	cat >"$FAKEBIN/og-remote-open" <<-EOF
 		#!/bin/sh
@@ -170,7 +175,10 @@ teardown() {
 	reap_into_daemons
 	"$REAL_TMUX" -f /dev/null -S "$LT/sock" kill-server 2>/dev/null || true
 	"$REAL_TMUX" -f /dev/null -S "$RT/sock" kill-server 2>/dev/null || true
-	rm -rf -- "$D"
+	# Only ever a scratch dir this file made: never rm anything else.
+	case $D in
+	/tmp/og-pj.* | /private/tmp/og-pj.*) rm -rf -- "$D" ;;
+	esac
 }
 
 remote_tmux() { "$REMOTEBIN/tmux" "$@"; }
@@ -264,4 +272,29 @@ lines() { grep -c . "$1" || true; }
 	run og-remote-open lab hubby --into home --window "$native"
 	[ "$status" -eq 0 ]
 	[ "$(lines "$DAEMON_LOG")" -eq 1 ]
+}
+
+@test "detach drops the host's mirrors and daemon, attach picks the leaf up again" {
+	run bash "$SHIM" open feat/x --project demo
+	[ "$status" -eq 0 ]
+	local leaf hub pid remote_windows
+	leaf=$(leaf_name)
+	hub=$(hub_ids)
+	pid=$(head -n1 "$DAEMON_LOG")
+	remote_windows=$(remote_tmux list-windows -t "=$leaf:" -F '#{window_id}')
+
+	run --separate-stderr bash "$SHIM" detach demo lab
+	[ "$status" -eq 0 ]
+	run ! kill -0 "$pid"
+	[ "$(tmux list-windows -a -F '#{@bridge_host}' | grep -c '^lab$')" -eq 0 ]
+	tmux has-session -t '=home'
+	[ "$(hub_ids)" = "$hub" ]
+	[ "$(leaf_name)" = "$leaf" ]
+	[ "$(remote_tmux list-windows -t "=$leaf:" -F '#{window_id}')" = "$remote_windows" ]
+
+	run bash "$SHIM" attach demo lab
+	[ "$status" -eq 0 ]
+	[ "$(lines "$DAEMON_LOG")" -eq 2 ]
+	[ "$(tmux list-windows -t "$hub" -F '#{@bridge_host}' | grep -c '^lab$')" -eq 1 ]
+	[ "$(remote_tmux list-windows -t "=$leaf:" -F '#{window_id}')" = "$remote_windows" ]
 }
