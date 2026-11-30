@@ -84,7 +84,7 @@ func floatCreateArgv(localWin string, c controlmode.PaneCell, winW, winH int) []
 // 541bc85e, merged by 440ed9b7), so the trigger is false there and only servers
 // without the option compensate. #{version} cannot tell the revs apart (both
 // are next-3.9). The option landed in 13f9aa0 a day before 541bc85e, so a build
-// from 2026-11-16..17 has it yet still bumps floats and ends up a row short.
+// from 2026-11-16..17 has it yet still bumps floats and ends up a row tall.
 // Drop the compensation once every tmux driven is at or after 440ed9b7.
 const floatResizeTrigger = "#{&&:#{==:#{pane-border-type},},#{||:#{&&:#{==:#{pane-border-status},top},#{==:#{pane_top},1}},#{&&:#{==:#{pane-border-status},bottom},#{==:#{e|+:#{pane_top},#{pane_height}},#{e|-:#{window_height},1}}}}}"
 
