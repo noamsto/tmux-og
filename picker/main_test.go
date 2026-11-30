@@ -89,8 +89,8 @@ func TestDecodeBridgeName(t *testing.T) {
 func TestSessionHeaderLabelsAndAlignment(t *testing.T) {
 	t.Setenv("HOME", "/home/noams")
 	snap := panesSnapshot{
-		"%1|tmux-og|0|/home/noams/git/tmux-og|1900000300||fish|1||||",
-		"%2|tp-g6-money|0|/home/noams/src|1900000200|tp-g6|fish|1||/home/noams/src||",
+		"%1|tmux-og|0|/home/noams/git/tmux-og|1900000300||fish|1|||||",
+		"%2|tp-g6-money|0|/home/noams/src|1900000200|tp-g6|fish|1||/home/noams/src|||",
 	}
 	items := buildSessionItems(nil, snap, nil, "dark", false, "")
 	hdr := items[0]
@@ -134,8 +134,8 @@ func TestSessionHeaderLabelsAndAlignment(t *testing.T) {
 // when non-empty (#513).
 func TestSessionsBridgeProcOverride(t *testing.T) {
 	snap := panesSnapshot{
-		"%1|mirror-sess|0|/home/noams/git/tmux-og|1900000300|tp-g6|fish|1|claude|/srv/remote/repo||",
-		"%2|local-sess|0|/home/noams/src|1900000200||bash|2||/ignored||",
+		"%1|mirror-sess|0|/home/noams/git/tmux-og|1900000300|tp-g6|fish|1|claude|/srv/remote/repo|||",
+		"%2|local-sess|0|/home/noams/src|1900000200||bash|2||/ignored|||",
 	}
 	sessions := snap.sessions()
 	byName := map[string]sessionData{}
@@ -225,8 +225,8 @@ func TestSortSessionsForDisplay(t *testing.T) {
 // the flag sinkCurrentMatchBelowPeer reads once a query is typed.
 func TestBuildSessionItemsMarksCurrent(t *testing.T) {
 	snap := panesSnapshot{
-		"%1|tmux-og|0|/home/noams/git/tmux-og|1900000300||fish|1||||",
-		"%2|g6-tmux-og|0|/home/noams/src|1900000100|g6|fish|2||/home/noams/src||",
+		"%1|tmux-og|0|/home/noams/git/tmux-og|1900000300||fish|1|||||",
+		"%2|g6-tmux-og|0|/home/noams/src|1900000100|g6|fish|2||/home/noams/src|||",
 	}
 	items := buildSessionItems(nil, snap, nil, "dark", false, "tmux-og")
 	// items[0] is the column-header row.
@@ -588,8 +588,8 @@ func TestWindowCursorFallsBackWithoutCurrent(t *testing.T) {
 func TestSessionRowsDeclutter(t *testing.T) {
 	t.Setenv("HOME", "/home/noams")
 	snap := panesSnapshot{
-		"%1|tmux-og|0|/home/noams/git/tmux-og|1900000300||fish|1||||",
-		"%2|tp-g6-money|0|/home/noams/src|1900000200|tp-g6|fish|1||/home/noams/src||",
+		"%1|tmux-og|0|/home/noams/git/tmux-og|1900000300||fish|1|||||",
+		"%2|tp-g6-money|0|/home/noams/src|1900000200|tp-g6|fish|1||/home/noams/src|||",
 	}
 	items := buildSessionItems(nil, snap, nil, "dark", false, "")
 	for _, it := range items[1:] {
@@ -645,15 +645,15 @@ func TestSessionResourceColors(t *testing.T) {
 	}
 }
 
-// @bridge_placed is the snapshot's last field so no earlier field shifts.
-func TestPanesSnapshotArgvEndsWithBridgePlaced(t *testing.T) {
+// @og_project is the snapshot's last field so no earlier field shifts.
+func TestPanesSnapshotArgvEndsWithOgProject(t *testing.T) {
 	argv := panesSnapshotArgv()
 	format := argv[len(argv)-1]
-	if !strings.HasSuffix(format, "|#{@bridge_placed}") {
-		t.Fatalf("snapshot format = %q, want it to end with |#{@bridge_placed}", format)
+	if !strings.HasSuffix(format, "|#{@og_project}") {
+		t.Fatalf("snapshot format = %q, want it to end with |#{@og_project}", format)
 	}
-	if n := strings.Count(format, "|") + 1; n != 12 {
-		t.Fatalf("snapshot format has %d fields, want 12", n)
+	if n := strings.Count(format, "|") + 1; n != 13 {
+		t.Fatalf("snapshot format has %d fields, want 13", n)
 	}
 }
 
@@ -662,9 +662,9 @@ func TestPanesSnapshotArgvEndsWithBridgePlaced(t *testing.T) {
 // of the same session still sets them (a dedicated session never has the flag).
 func TestSessionsIgnorePlacedRowsForSessionLevelFields(t *testing.T) {
 	snap := panesSnapshot{
-		"%1|shared|0|/home/noams/src|1900000300|lab|renderer|1|claude|/srv/r|9.0 100 10 1 claude|1",
-		"%2|shared|1|/home/noams/src|1900000200||fish|2||||",
-		"%3|dedicated|0|/home/noams/src|1900000100|lab|renderer|3|claude|/srv/d|1.0 10 1 1 claude|",
+		"%1|shared|0|/home/noams/src|1900000300|lab|renderer|1|claude|/srv/r|9.0 100 10 1 claude|1|",
+		"%2|shared|1|/home/noams/src|1900000200||fish|2|||||",
+		"%3|dedicated|0|/home/noams/src|1900000100|lab|renderer|3|claude|/srv/d|1.0 10 1 1 claude||",
 	}
 	byName := map[string]sessionData{}
 	for _, s := range snap.sessions() {
@@ -687,8 +687,8 @@ func TestSessionsIgnorePlacedRowsForSessionLevelFields(t *testing.T) {
 
 func TestSessionsLaterUnplacedRowSetsSessionFields(t *testing.T) {
 	snap := panesSnapshot{
-		"%1|mixed|0|/p|1900000300|lab|renderer|1|claude|/srv/r|9.0 100 10 1 claude|1",
-		"%2|mixed|1|/p|1900000200|lab|renderer|2|claude|/srv/d|1.0 10 1 1 claude|",
+		"%1|mixed|0|/p|1900000300|lab|renderer|1|claude|/srv/r|9.0 100 10 1 claude|1|",
+		"%2|mixed|1|/p|1900000200|lab|renderer|2|claude|/srv/d|1.0 10 1 1 claude||",
 	}
 	got := snap.sessions()
 	if len(got) != 1 {
@@ -701,9 +701,9 @@ func TestSessionsLaterUnplacedRowSetsSessionFields(t *testing.T) {
 
 func TestPaneMapReadsTwelveFieldRows(t *testing.T) {
 	snap := panesSnapshot{
-		"%4|shared|3|/p|1900000300|lab|renderer|1|claude|/srv/r|9.0 100 10 1 claude|1",
-		"%5|local|0|/p|1900000300||fish|2||||",
-		"%6|stale|0|/p|1900000300||fish|2||",
+		"%4|shared|3|/p|1900000300|lab|renderer|1|claude|/srv/r|9.0 100 10 1 claude|1|",
+		"%5|local|0|/p|1900000300||fish|2|||||",
+		"%6|stale|0|/p|1900000300||fish|2|||",
 	}
 	pm := snap.paneMap()
 	if got := pm["4"]; got.session != "shared" || got.winIdx != 3 {
@@ -774,5 +774,36 @@ func TestRunHostColors(t *testing.T) {
 	runHostColors(&buf, nil)
 	if buf.Len() != 0 {
 		t.Errorf("no args must print nothing, got %q", buf.String())
+	}
+}
+
+// paneMap and sessions() share the snapshot's field count: a stale count in
+// either drops every pane silently.
+func TestPaneMapKeepsPanesFromThirteenFieldRow(t *testing.T) {
+	snap := panesSnapshot{
+		"%4|hub|2|/p|1900000300||fish|1|||||github.com/o/r",
+		"%5|bad|0|/p|1900000300||fish|1|||||github.com/o/r|extra",
+	}
+	m := snap.paneMap()
+	if got := m["4"]; got.session != "hub" || got.winIdx != 2 {
+		t.Fatalf("paneMap()[4] = %+v, want hub:2", got)
+	}
+	if _, ok := m["5"]; ok {
+		t.Fatal("a 14-field row must fail closed")
+	}
+}
+
+func TestSessionsProjectKeyValidated(t *testing.T) {
+	snap := panesSnapshot{
+		"%1|hub|0|/p|1900000300||fish|1|||||github.com/o/r",
+		"%2|evil|0|/p|1900000300||fish|1|||||GitHub.com/o/r",
+		"%3|plain|0|/p|1900000300||fish|1|||||",
+	}
+	got := map[string]string{}
+	for _, s := range snap.sessions() {
+		got[s.name] = s.project
+	}
+	if got["hub"] != "github.com/o/r" || got["evil"] != "" || got["plain"] != "" {
+		t.Fatalf("project keys = %v", got)
 	}
 }

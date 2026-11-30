@@ -22,7 +22,7 @@ func benchModel(b *testing.B, windowMode bool) tuiModel {
 	} else {
 		snap := make(panesSnapshot, 0, 40)
 		for i := range 40 {
-			snap = append(snap, fmt.Sprintf("%%%d|sess%d|0|/home/u/proj%d|%d|||fish|%d|||", i, i, i, 1000+i, 100+i))
+			snap = append(snap, fmt.Sprintf("%%%d|sess%d|0|/home/u/proj%d|%d|||fish|%d||||", i, i, i, 1000+i, 100+i))
 		}
 		items = buildSessionItems(map[string]string{}, snap, nil, "dark", false, "")
 	}

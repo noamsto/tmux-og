@@ -1104,7 +1104,8 @@
         # the flake's pinned tmux and a post-557967c3 bump accept.
         # Divisor 5 matches arm_agent_detect's own every-5th-tick cadence, so the
         # floor cannot make a new agent pane wait longer to be armed than today.
-        tick = name: "${name}::#{e|/|:#{T:@og_tick},5}";
+        # @og_tick is epoch seconds, so the divisor is the period in seconds.
+        tick = name: period: "${name}::#{e|/|:#{T:@og_tick},${toString period}}";
         # The CLEAR list, not the set list, and its order is load-bearing. Mirror
         # of tickHookNames in generator/render/status.go, which carries the
         # ordering constraint. "@og-usage-tick" has no setter any more: it stays
@@ -1115,6 +1116,7 @@
           "@og-usage-tick"
           "@og-sweep-tick"
           "@og-res-tick"
+          "@og-project-tick"
         ];
         # `-g` leaves the monitor's session NULL (cmd-set-option.c), which keeps
         # the hook alive for the server's whole life instead of dying with the
@@ -1131,10 +1133,10 @@
         # subscription, so this second clear is for auditability, not liveness.
         clears =
           lib.concatMap (n: ["set-hook -g -u -B '${n}'" "set -gu '${n}'"]) hookNames;
-        setHook = name: cmd: "set-hook -g -B '${tick name}' 'run-shell -b \"${cmd}\"'";
+        setHook = name: period: cmd: "set-hook -g -B '${tick name period}' 'run-shell -b \"${cmd}\"'";
         setters =
-          (lib.optional enrichEnable (setHook "@og-pr-tick" "${script.tmux-pr-enrich}/bin/tmux-pr-enrich --tick"))
-          ++ (lib.optional enrichEnable (setHook "@og-backfill-tick" "${script.tmux-issue-stamp}/bin/tmux-issue-stamp --backfill"))
+          (lib.optional enrichEnable (setHook "@og-pr-tick" 5 "${script.tmux-pr-enrich}/bin/tmux-pr-enrich --tick"))
+          ++ (lib.optional enrichEnable (setHook "@og-backfill-tick" 5 "${script.tmux-issue-stamp}/bin/tmux-issue-stamp --backfill"))
           # Unconditional, and arming only -- tmux-update-icons skips the reap
           # and the prune for this caller; its own comments carry why.
           #
@@ -1144,14 +1146,17 @@
           # session literally named "--sweep" would misroute itself forever.
           # That also leaves this command free of any tmux format, which
           # tick-floor-conf-assertions enforces for every setter here.
-          ++ [(setHook "@og-sweep-tick" "OG_TICK_SWEEP=1 ${script.tmux-update-icons}/bin/tmux-update-icons")]
+          ++ [(setHook "@og-sweep-tick" 5 "OG_TICK_SWEEP=1 ${script.tmux-update-icons}/bin/tmux-update-icons")]
           # Unconditional too, and deliberately flagless: the session-resource
           # stamp is the REMOTE half of a feature whose local half (the
           # picker's CPU/Mem columns) is opted into on a different machine, so
           # a host with no remote.hosts of its own is exactly the host someone
           # bridges to. Its command is a bare store path plus a flag, so it
           # keeps the no-tmux-format invariant the sweep comment above states.
-          ++ [(setHook "@og-res-tick" "${picker-session-res-bin} --tick")];
+          ++ [(setHook "@og-res-tick" 5 "${picker-session-res-bin} --tick")]
+          # Unconditional: the command is a no-op without a registry, hub
+          # session or cached host. A minute, not 5 s: it can ssh to remote hosts.
+          ++ [(setHook "@og-project-tick" 60 "${script.og-project}/bin/og-project refresh --tick")];
         body = esc (lib.concatStringsSep " \\; " (clears ++ setters));
       in ''
         # -B needs tmux 3.8+, probed against the LIVE server (#407) since a

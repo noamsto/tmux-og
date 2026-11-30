@@ -2054,7 +2054,7 @@
               '';
 
             # Build-time guard for the #603 tick floor's wiring in
-            # config/tmux.conf.nix: four `-B` session monitors driving the
+            # config/tmux.conf.nix: five `-B` session monitors driving the
             # former status-format[0] poller jobs. Modelled on
             # default-size-conf-assertions above. The store-path setter strings
             # are built from tmuxConfig.script so a future binary rename can't
@@ -2068,6 +2068,8 @@
               backfillSetter = "set-hook -g -B '@og-backfill-tick::#{e|/|:#{T:@og_tick},5}' 'run-shell -b \\\"${tmuxConfig.script.tmux-issue-stamp}/bin/tmux-issue-stamp --backfill\\\"'";
               sweepSetter = "set-hook -g -B '@og-sweep-tick::#{e|/|:#{T:@og_tick},5}' 'run-shell -b \\\"OG_TICK_SWEEP=1 ${tmuxConfig.script.tmux-update-icons}/bin/tmux-update-icons\\\"'";
               resSetter = "set-hook -g -B '@og-res-tick::#{e|/|:#{T:@og_tick},5}' 'run-shell -b \\\"${tmuxConfig.picker-session-res-bin} --tick\\\"'";
+              # 60 s, not 5: @og_tick is epoch seconds, so the divisor is the period.
+              projectSetter = "set-hook -g -B '@og-project-tick::#{e|/|:#{T:@og_tick},60}' 'run-shell -b \\\"${tmuxConfig.script.og-project}/bin/og-project refresh --tick\\\"'";
             in
               pkgs.runCommand "tick-floor-conf-assertions" {
                 nativeBuildInputs = [pkgs.gnugrep pkgs.gawk pkgs.gnused pkgs.coreutils];
@@ -2085,10 +2087,13 @@
                 SWEEP_CLEAR_OPT = "set -gu '@og-sweep-tick'";
                 RES_CLEAR_B = "set-hook -g -u -B '@og-res-tick'";
                 RES_CLEAR_OPT = "set -gu '@og-res-tick'";
+                PROJECT_CLEAR_B = "set-hook -g -u -B '@og-project-tick'";
+                PROJECT_CLEAR_OPT = "set -gu '@og-project-tick'";
                 PR_SETTER = prSetter;
                 BACKFILL_SETTER = backfillSetter;
                 SWEEP_SETTER = sweepSetter;
                 RES_SETTER = resSetter;
+                PROJECT_SETTER = projectSetter;
                 # The guard's condition-close / string-branch-open join, which
                 # only exists when the hooks sit inside if-shell's STRING form
                 # ("..." "...") rather than a brace block -- tmux parses every
@@ -2100,8 +2105,8 @@
 
                 for v in PR_CLEAR_B PR_CLEAR_OPT BACKFILL_CLEAR_B BACKFILL_CLEAR_OPT \
                          USAGE_CLEAR_B USAGE_CLEAR_OPT SWEEP_CLEAR_B SWEEP_CLEAR_OPT \
-                         RES_CLEAR_B RES_CLEAR_OPT \
-                         PR_SETTER BACKFILL_SETTER SWEEP_SETTER RES_SETTER GUARD_JOIN; do
+                         RES_CLEAR_B RES_CLEAR_OPT PROJECT_CLEAR_B PROJECT_CLEAR_OPT \
+                         PR_SETTER BACKFILL_SETTER SWEEP_SETTER RES_SETTER PROJECT_SETTER GUARD_JOIN; do
                   pat="''${!v}"
                   grep -qF "$pat" "$CONF" || {
                     echo "missing from conf ($v): $pat" >&2
@@ -2140,13 +2145,13 @@
                 clear_max=-1
                 for v in "$PR_CLEAR_B" "$PR_CLEAR_OPT" "$BACKFILL_CLEAR_B" "$BACKFILL_CLEAR_OPT" \
                          "$USAGE_CLEAR_B" "$USAGE_CLEAR_OPT" "$SWEEP_CLEAR_B" "$SWEEP_CLEAR_OPT" \
-                         "$RES_CLEAR_B" "$RES_CLEAR_OPT"; do
+                         "$RES_CLEAR_B" "$RES_CLEAR_OPT" "$PROJECT_CLEAR_B" "$PROJECT_CLEAR_OPT"; do
                   prefix="''${line%%"$v"*}"
                   [ "$prefix" != "$line" ] || { echo "clear not found in guard line: $v" >&2; exit 1; }
                   [ "''${#prefix}" -gt "$clear_max" ] && clear_max="''${#prefix}"
                 done
                 setter_min=-1
-                for v in "$PR_SETTER" "$BACKFILL_SETTER" "$SWEEP_SETTER" "$RES_SETTER"; do
+                for v in "$PR_SETTER" "$BACKFILL_SETTER" "$SWEEP_SETTER" "$RES_SETTER" "$PROJECT_SETTER"; do
                   prefix="''${line%%"$v"*}"
                   [ "$prefix" != "$line" ] || { echo "setter not found in guard line: $v" >&2; exit 1; }
                   if [ "$setter_min" -eq -1 ] || [ "''${#prefix}" -lt "$setter_min" ]; then
@@ -2166,7 +2171,7 @@
                 # very backslashes #{q:} inserts -- before run-shell expands a
                 # second time; #{q:start_time} was inert only because a start
                 # time is pure digits, the kind of idiom someone copies next
-                # for a format that isn't. All four commands are pure store paths
+                # for a format that isn't. All five commands are pure store paths
                 # plus literal flags, so the invariant is enforceable as written.
                 cmds="$(echo "$line" | awk -F'\\\\"' '{for(i=2;i<NF;i+=2) print $i}')"
                 [ -n "$cmds" ] || { echo "no hook commands extracted from guard line" >&2; exit 1; }
@@ -2180,10 +2185,10 @@
                       ;;
                   esac
                 done <<<"$cmds"
-                # Still 4, not 10, with twenty clear literals above: n counts the
+                # Still 5, not 12, with twenty-four clear literals above: n counts the
                 # \"-wrapped run-shell payloads (awk's odd fields), and a clear
                 # carries no command payload at all.
-                [ "$n" -eq 4 ] || { echo "expected 4 hook commands, got $n" >&2; exit 1; }
+                [ "$n" -eq 5 ] || { echo "expected 5 hook commands, got $n" >&2; exit 1; }
 
                 if grep -qF "@og-usage-tick::" "$CONF"; then
                   echo "conf still arms the retired usage monitor" >&2
@@ -2226,6 +2231,9 @@
               # tips, so enrichEnable does not move its
               # store path and both configs name the same one.
               resSetter = "set-hook -g -B '@og-res-tick::#{e|/|:#{T:@og_tick},5}' 'run-shell -b \\\"${tmuxConfig.picker-session-res-bin} --tick\\\"'";
+              # Unconditional and built off the DISABLED config: the og-project
+              # shim's store path can differ with enrichEnable.
+              projectSetter = "set-hook -g -B '@og-project-tick::#{e|/|:#{T:@og_tick},60}' 'run-shell -b \\\"${disabledTmuxConfig.script.og-project}/bin/og-project refresh --tick\\\"'";
             in
               pkgs.runCommand "tick-floor-disabled-conf-assertions" {
                 nativeBuildInputs = [pkgs.gnugrep];
@@ -2242,19 +2250,22 @@
                 SWEEP_CLEAR_OPT = "set -gu '@og-sweep-tick'";
                 RES_CLEAR_B = "set-hook -g -u -B '@og-res-tick'";
                 RES_CLEAR_OPT = "set -gu '@og-res-tick'";
+                PROJECT_CLEAR_B = "set-hook -g -u -B '@og-project-tick'";
+                PROJECT_CLEAR_OPT = "set -gu '@og-project-tick'";
                 PR_SETTER = prSetter;
                 BACKFILL_SETTER = backfillSetter;
                 SWEEP_SETTER = sweepSetter;
                 RES_SETTER = resSetter;
+                PROJECT_SETTER = projectSetter;
               } ''
-                # All ten clears survive a disabled feature -- five names times
+                # All twelve clears survive a disabled feature -- six names times
                 # the -B and option forms. They're keyed off the fixed hookNames
                 # list, never the enable flags, which is what makes disabling a
                 # feature actually drop its stale monitor on reload instead of
                 # leaving argv's previous generation armed.
                 for v in PR_CLEAR_B PR_CLEAR_OPT BACKFILL_CLEAR_B BACKFILL_CLEAR_OPT \
                          USAGE_CLEAR_B USAGE_CLEAR_OPT SWEEP_CLEAR_B SWEEP_CLEAR_OPT \
-                         RES_CLEAR_B RES_CLEAR_OPT; do
+                         RES_CLEAR_B RES_CLEAR_OPT PROJECT_CLEAR_B PROJECT_CLEAR_OPT; do
                   pat="''${!v}"
                   grep -qF "$pat" "$CONF" || {
                     echo "disabled conf is missing a clear ($v): $pat" >&2
@@ -2262,7 +2273,7 @@
                   }
                 done
 
-                for v in SWEEP_SETTER RES_SETTER; do
+                for v in SWEEP_SETTER RES_SETTER PROJECT_SETTER; do
                   pat="''${!v}"
                   grep -qF "$pat" "$CONF" || {
                     echo "disabled conf is missing an unconditional setter ($v): $pat" >&2

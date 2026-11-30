@@ -29,10 +29,11 @@ func newCardSep() string {
 	return fmt.Sprintf("@@og-card-%d-%d-%d@@", os.Getpid(), time.Now().UnixNano(), cardSepSeq.Add(1))
 }
 
-// cardRowFields is windowsFormat's 38 fields plus window_activity and pane_id.
+// cardRowFields is windowsFormat's 38 fields plus window_activity, pane_id and
+// @bridge_placed.
 // The count is exact so a '|' in a path or name fails the row closed, like the
 // window picker's parse.
-const cardRowFields = 40
+const cardRowFields = 41
 
 // sessionCardArgv builds the card's single tmux invocation: the session's pane
 // rows, then its path. sess is addressed `=name:`: a
@@ -41,7 +42,7 @@ const cardRowFields = 40
 func sessionCardArgv(sess, sep string) []string {
 	return []string{
 		"list-panes", "-s", "-t", "=" + sess + ":", "-f", notModalFilter, "-F",
-		windowsFormat + "|#{window_activity}|#{pane_id}",
+		windowsFormat + "|#{window_activity}|#{pane_id}|#{@bridge_placed}",
 		";", "display-message", "-p", sep,
 		";", "display-message", "-p", "-t", "=" + sess + ":", "#{session_path}",
 	}
@@ -52,6 +53,7 @@ type cardWindow struct {
 	w        windowData
 	activity int64
 	detail   string // second line for a blocked agent, "" when none
+	placed   bool   // a mirror window placed into this (non-mirror) session
 }
 
 // sessionCard is everything renderSessionCard draws.
@@ -73,6 +75,7 @@ func parseSessionCard(out, sep string) (card sessionCard, panes map[string]paneM
 
 	var rows []string
 	activity := map[int]int64{}
+	placed := map[int]bool{}
 	panes = map[string]paneMapping{}
 	for line := range strings.SplitSeq(strings.TrimSpace(rowsPart), "\n") {
 		parts := strings.Split(line, "|")
@@ -89,6 +92,9 @@ func parseSessionCard(out, sep string) (card sessionCard, panes map[string]paneM
 		if id := strings.TrimPrefix(parts[39], "%"); cardPaneIDRe.MatchString(id) {
 			panes[id] = paneMapping{session: parts[0], winIdx: idx}
 		}
+		if parts[40] == "1" {
+			placed[idx] = true
+		}
 		rows = append(rows, strings.Join(parts[:38], "|"))
 	}
 	if len(rows) == 0 {
@@ -99,7 +105,7 @@ func parseSessionCard(out, sep string) (card sessionCard, panes map[string]paneM
 	sort.SliceStable(windows, func(i, j int) bool { return windows[i].index < windows[j].index })
 	card.windows = make([]cardWindow, len(windows))
 	for i, w := range windows {
-		card.windows[i] = cardWindow{w: w, activity: activity[w.index]}
+		card.windows[i] = cardWindow{w: w, activity: activity[w.index], placed: placed[w.index]}
 	}
 	card.name = windows[0].session
 	card.path = strings.TrimSpace(pathPart)
@@ -255,11 +261,12 @@ func renderSessionCard(c sessionCard, opts map[string]string, theme string, widt
 	lines := []string{clamp(head + reset), ""}
 
 	type cardLine struct {
-		idx, marker, name, icons, branch, badge, age, detail string
-		iconDW, badgeDW                                      int
+		idx, marker, name, host, icons, branch, badge, age, detail string
+		iconDW, badgeDW                                            int
 	}
 	rows := make([]cardLine, len(c.windows))
-	idxDW, nameDW, iconDW, branchDW, badgeDW, ageDW := 0, 0, 0, 0, 0, 0
+	idxDW, nameDW, hostDW, iconDW, branchDW, badgeDW, ageDW := 0, 0, 0, 0, 0, 0, 0
+	hostColor := hostColorFunc(opts)
 	for i, cw := range c.windows {
 		w := cw.w
 		r := &rows[i]
@@ -271,6 +278,9 @@ func renderSessionCard(c sessionCard, opts map[string]string, theme string, widt
 			r.marker = " "
 		}
 		r.name = probekit.TruncateCells(probekit.SanitizeStatusText(w.name), 24)
+		if cw.placed {
+			r.host = probekit.TruncateCells(probekit.SanitizeStatusText(w.bridgeHost), 12)
+		}
 		icons, dw := buildProcIcons(w.procs, maxIconsPicker)
 		r.icons, r.iconDW = appendAgentIcon(icons, dw, w.agent, theme, dim, reset)
 		r.iconDW -= trailingSpaces(r.icons)
@@ -299,6 +309,7 @@ func renderSessionCard(c sessionCard, opts map[string]string, theme string, widt
 		}
 		idxDW = max(idxDW, len(r.idx))
 		nameDW = max(nameDW, probekit.IconCellWidth(r.name))
+		hostDW = max(hostDW, probekit.IconCellWidth(r.host))
 		iconDW = max(iconDW, r.iconDW)
 		branchDW = max(branchDW, probekit.IconCellWidth(r.branch))
 		badgeDW = max(badgeDW, r.badgeDW)
@@ -309,7 +320,7 @@ func renderSessionCard(c sessionCard, opts map[string]string, theme string, widt
 	// is idx, marker, then each present column separated by a space.
 	fixed := func() int {
 		n := idxDW + 1 + 1 // idx, gap, marker
-		for _, w := range []int{nameDW, iconDW, branchDW, badgeDW, ageDW} {
+		for _, w := range []int{nameDW, hostDW, iconDW, branchDW, badgeDW, ageDW} {
 			if w > 0 {
 				n += 1 + w
 			}
@@ -350,6 +361,11 @@ func renderSessionCard(c sessionCard, opts map[string]string, theme string, widt
 		}
 		name := probekit.TruncateCells(r.name, max(nameDW, 1))
 		cell(name, probekit.IconCellWidth(name), nameDW, "")
+		hostCol := hostColor(r.host)
+		if hostCol == "" {
+			hostCol = cDim
+		}
+		cell(r.host, probekit.IconCellWidth(r.host), hostDW, hostCol)
 		cell(r.icons, r.iconDW, iconDW, "")
 		br := probekit.TruncateCells(r.branch, max(branchDW, 1))
 		cell(br, probekit.IconCellWidth(br), branchDW, cFaint)

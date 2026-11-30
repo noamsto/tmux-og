@@ -32,6 +32,7 @@ import (
 	"github.com/noamsto/tmux-og/picker/palette"
 	"github.com/noamsto/tmux-og/picker/probekit"
 	"github.com/noamsto/tmux-og/picker/proctree"
+	"github.com/noamsto/tmux-og/picker/project"
 )
 
 // Defined in icons.go; applyConfig replaces the first line from $TMUX_OG_CONFIG:
@@ -80,6 +81,7 @@ type sessionData struct {
 	// moment it stamped, so a reader compares it against its own with no skew
 	// correction, and it stops advancing when the bridge or the poller dies.
 	bridgeRes string
+	project   string // @og_project — canonical project key of a hub session, "" otherwise
 }
 
 type windowData struct {
@@ -191,7 +193,7 @@ const notModalFilter = "#{!:#{pane_modal_flag}}"
 // so picker/main_test.go can assert notModalFilter is on it.
 func panesSnapshotArgv() []string {
 	return []string{"list-panes", "-a", "-f", notModalFilter, "-F",
-		"#{pane_id}|#{session_name}|#{window_index}|#{session_path}|#{session_last_attached}|#{@bridge_host}|#{pane_current_command}|#{pane_pid}|#{@bridge_proc}|#{@bridge_session_path}|#{@bridge_res}|#{@bridge_placed}"}
+		"#{pane_id}|#{session_name}|#{window_index}|#{session_path}|#{session_last_attached}|#{@bridge_host}|#{pane_current_command}|#{pane_pid}|#{@bridge_proc}|#{@bridge_session_path}|#{@bridge_res}|#{@bridge_placed}|#{@og_project}"}
 }
 
 // collectPanesSnapshot fetches the union of the fields sessions() and paneMap()
@@ -203,8 +205,9 @@ func panesSnapshotArgv() []string {
 // it for the same reason: a mirror's own session_path is the launcher's cwd.
 // @bridge_res is appended after both, and @bridge_placed after that: a placed
 // mirror window lives in the user's own session, so its row must not label the
-// session. Every later field must go after it too: each one is positional, so a
-// mid-format insert shifts all the rest.
+// session. @og_project is last (a hub session's project key). Every later field
+// must go after it too: each one is positional, so a mid-format insert shifts
+// all the rest.
 func collectPanesSnapshot() panesSnapshot {
 	out, err := exec.Command("tmux", panesSnapshotArgv()...).Output() //nolint:gosec // G204: fixed binary, argv passed without a shell
 	if err != nil {
@@ -232,12 +235,13 @@ func (snap panesSnapshot) sessions() []sessionData {
 		panePIDs   []int
 		bridgeHost string
 		bridgeRes  string
+		project    string
 	}
 	m := make(map[string]*sessInfo)
 
 	for _, line := range snap {
 		parts := strings.Split(line, "|")
-		if len(parts) != 12 {
+		if len(parts) != 13 {
 			continue
 		}
 		placed := parts[11] != ""
@@ -270,6 +274,9 @@ func (snap panesSnapshot) sessions() []sessionData {
 		if !placed && si.bridgeHost == "" && parts[5] != "" {
 			si.bridgeHost, si.bridgeRes, si.path = parts[5], parts[10], path
 		}
+		if k, ok := project.NormalizeKey(parts[12]); ok && k == parts[12] && si.project == "" {
+			si.project = k
+		}
 		if act > si.activity {
 			si.activity = act
 		}
@@ -292,6 +299,7 @@ func (snap panesSnapshot) sessions() []sessionData {
 			panePIDs:   si.panePIDs,
 			bridgeHost: si.bridgeHost,
 			bridgeRes:  si.bridgeRes,
+			project:    si.project,
 		})
 	}
 	return sessions
@@ -1073,7 +1081,7 @@ func (snap panesSnapshot) paneMap() map[string]paneMapping {
 		// sessions(): a stale count here drops every pane from the map rather
 		// than spoiling one column, and the agent state silently empties
 		// across the whole picker.
-		if len(parts) != 12 {
+		if len(parts) != 13 {
 			continue
 		}
 		paneID := strings.TrimPrefix(parts[0], "%")
