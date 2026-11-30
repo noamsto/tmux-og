@@ -143,7 +143,6 @@ func TestLockCheckFileOwnerAndType(t *testing.T) {
 }
 
 func TestAcquireLockRefusesNonRegularFile(t *testing.T) {
-	// O_RDWR on a FIFO does not block on Linux; other kernels leave it undefined.
 	if runtime.GOOS != "linux" {
 		t.Skip("O_RDWR open of a FIFO is only defined not to block on Linux")
 	}

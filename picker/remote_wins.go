@@ -34,7 +34,7 @@ type remoteWindow struct {
 // mirror) never reach the window picker (#1060) while the probe still knows
 // the server answered. A window of a project leaf or hub session
 // (@og_project_leaf, @og_project) emits `M|` too, hidden like a host's own
-// mirrors; the launcher guard is what actually refuses a direct open. The name
+// mirrors, though only the launcher guard refuses a direct open. The name
 // stays last so it may hold `|`.
 const remoteWindowRowsFormat = "#{?#{@og_project_leaf},M|,#{?#{@og_project},M|,#{?#{@bridge_win},M|,W|#{session_id}|#{window_id}|#{window_index}|#{pane_id}|#{window_name}}}}"
 

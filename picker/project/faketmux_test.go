@@ -44,12 +44,10 @@ func (f *fakeTmux) on(prefix []string, script string, reply fakeReply) {
 	f.handlers = append(f.handlers, fakeHandler{prefix: prefix, script: script, reply: reply})
 }
 
-// fakeOut replies with stdout and no error.
 func fakeOut(stdout string) fakeReply {
 	return func(fakeCall) (string, string, error) { return stdout, "", nil }
 }
 
-// fakeFail replies with stderr and err.
 func fakeFail(stderr string, err error) fakeReply {
 	return func(fakeCall) (string, string, error) { return "", stderr, err }
 }
@@ -105,7 +103,6 @@ func (f *fakeTmux) log() []fakeCall {
 	return slices.Clone(f.calls)
 }
 
-// count is the number of calls whose argv starts with prefix.
 func (f *fakeTmux) count(prefix ...string) int {
 	n := 0
 	for _, c := range f.log() {
@@ -121,7 +118,6 @@ func (f *fakeTmux) index(prefix ...string) int {
 	return slices.IndexFunc(f.log(), func(c fakeCall) bool { return hasPrefix(c.Argv, prefix) })
 }
 
-// assertCount fails unless exactly want calls start with prefix.
 func (f *fakeTmux) assertCount(t *testing.T, want int, prefix ...string) {
 	t.Helper()
 	if got := f.count(prefix...); got != want {

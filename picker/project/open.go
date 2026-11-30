@@ -32,8 +32,7 @@ type OpenOptions struct {
 	Getenv     func(string) string
 	Wait, Poll time.Duration // the mirror wait; zero means mirrorWait/mirrorPoll
 	Probe      ProbeFunc     // nil means probeHosts
-	// HostVisible is the P5 host-views seam (design "What P1b must expose" item 2): it runs after
-	// the mirror exists and before focus. nil means a no-op until host views exist.
+	// HostVisible runs after the mirror exists and before focus; nil is a no-op.
 	HostVisible func(host string)
 }
 

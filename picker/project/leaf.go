@@ -46,7 +46,6 @@ func (s LeafState) WindowFor(path string) (LeafWindow, bool) {
 	return LeafWindow{}, false
 }
 
-// shQuote single-quotes s for POSIX sh.
 func shQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
