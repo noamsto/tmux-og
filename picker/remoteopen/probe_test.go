@@ -123,7 +123,7 @@ func runRealProbe(t *testing.T, mk func(tmux func(args ...string))) probeResult 
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { os.RemoveAll(dir) })
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	scratchEnv := scratchTmuxEnv(dir)
 	tmux := func(args ...string) {
 		t.Helper()
@@ -182,5 +182,13 @@ func TestRealProbeFallsBackToProjectSession(t *testing.T) {
 	})
 	if pr.Sess != "aaa" || pr.Leaf != "github.com/o/r" || !strings.HasPrefix(pr.SID, "$") {
 		t.Fatalf("got %+v", pr)
+	}
+	o, err := ParseArgs([]string{"lab", "aaa"}, Env{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "og-remote-open: lab/aaa is a project leaf — use og project open"
+	if err := leafGuard(o, pr); err == nil || err.Error() != want {
+		t.Fatalf("leafGuard = %v, want %q", err, want)
 	}
 }
