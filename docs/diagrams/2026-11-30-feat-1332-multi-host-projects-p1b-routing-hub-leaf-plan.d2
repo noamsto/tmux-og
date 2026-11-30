@@ -1,0 +1,31 @@
+direction: right
+
+title: "P1b after: og project routes, the launcher guards" {near: top-center; shape: text; style.font-size: 24}
+
+cli: "og project open | attach | detach\n(cmd/project/main.go: switch cases only)" {style.fill: "#e8f5e9"}
+route: "route.go ResolveHost\n+ probehosts.go (parallel, folded)" {style.fill: "#e8f5e9"}
+lock: "lock.go flock per key" {style.fill: "#e8f5e9"}
+hub: "hub.go EnsureHub\n@og_project by \$N" {style.fill: "#e8f5e9"}
+leaf: "leaf.go sh -s scripts\ncreate leaf + stamp @git_root" {style.fill: "#e8f5e9"}
+scan: "localscan.go list-panes -a\n(wait on @bridge_pane)" {style.fill: "#e8f5e9"}
+seam: "ensureHostVisible (P5 seam, no-op)" {style.fill: "#e8f5e9"; style.stroke-dash: 3}
+launcher: "og-remote-open\n--project K / --expect-root R"
+probe: "probe.go: same single round trip\n+ sid/leaf/hub/wbridge/wroot" {style.fill: "#fff8e1"}
+guard: "leafguard.go\nleaf only via og project\nhub only via @N non-mirror" {style.fill: "#fff8e1"}
+daemon: "placed daemon --into hub (unchanged)"
+remote: "remote host tmux" {
+  leafS: "leaf og-<repo>-<hash>\n@og_project_leaf=K"
+}
+local: "local tmux" {
+  hubS: "hub <slug> @og_project=K\nnative + mirror windows"
+}
+rows: "picker Remote rows hide\n@og_project_leaf / @og_project" {style.fill: "#fff8e1"}
+
+cli -> route -> lock -> hub -> leaf -> launcher
+leaf -> remote.leafS: "ssh sh -s"
+launcher -> probe -> guard
+guard -> daemon: "allowed"
+daemon -> local.hubS: "mirror windows"
+cli -> scan: "bounded 5s wait"
+scan -> seam -> local.hubS: "select-window"
+remote.leafS -> rows: "hidden"
