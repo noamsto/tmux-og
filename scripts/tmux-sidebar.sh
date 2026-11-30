@@ -134,14 +134,16 @@ fi
 
 slot="" slot_view="" slot_owner="" slot_w="" slot_pref=""
 tiled=()
+declare -A geo=() # tiled pane id -> "left right top bottom", inclusive cell edges
 
 # find_slot <preferred view>: a marked slot, else the adoptable side pane showing the
 # preferred view, else the first adoptable one. Sets slot* and the tiled pane list.
 find_slot() {
-	local pid floating mark label src axis owner w pref cview cowner rank best=0
-	while IFS='|' read -r pid floating w mark label src axis owner pref; do
+	local pid floating w left top h mark label src axis owner pref cview cowner rank best=0
+	while IFS='|' read -r pid floating w left top h mark label src axis owner pref; do
 		[[ $floating == 1 ]] && continue
 		tiled+=("$pid")
+		geo[$pid]="$left $((left + w - 1)) $top $((top + h - 1))"
 		cowner=""
 		if [[ -n $mark ]]; then
 			cview=$mark cowner=$owner rank=3
@@ -156,7 +158,7 @@ find_slot() {
 		((rank > best)) || continue
 		best=$rank
 		slot=$pid slot_view=$cview slot_owner=$cowner slot_w=$w slot_pref=$pref
-	done < <(tmux list-panes -t "$win" -F '#{pane_id}|#{pane_floating_flag}|#{pane_width}|#{s/[|]/ /:@og_sidebar}|#{s/[|]/ /:@pane_label}|#{s/[|]/ /:@claude_img_src}|#{s/[|]/ /:@claude_img_axis}|#{s/[|]/ /:@og_sidebar_owner}|#{@pane_pref_width}')
+	done < <(tmux list-panes -t "$win" -F '#{pane_id}|#{pane_floating_flag}|#{pane_width}|#{pane_left}|#{pane_top}|#{pane_height}|#{s/[|]/ /:@og_sidebar}|#{s/[|]/ /:@pane_label}|#{s/[|]/ /:@claude_img_src}|#{s/[|]/ /:@claude_img_axis}|#{s/[|]/ /:@og_sidebar_owner}|#{@pane_pref_width}')
 }
 
 if [[ $view == toggle ]]; then
@@ -166,8 +168,9 @@ else
 fi
 
 # The owner: the slot's recorded one while it still exists, else the pressed pane,
-# else (pressed inside the slot) the first other tiled pane. A float never owns an
-# existing slot: it cannot hold the view a switch re-splits.
+# else (pressed inside the slot or a float) the slot's left neighbour, else the first
+# other tiled pane. A float never owns an existing slot: it cannot hold the view a
+# switch re-splits.
 owner=""
 if [[ -n $slot_owner && $slot_owner != "$slot" ]]; then
 	for id in "${tiled[@]}"; do
@@ -176,6 +179,19 @@ if [[ -n $slot_owner && $slot_owner != "$slot" ]]; then
 fi
 if [[ -z $owner && $pane != "$slot" && ! ($pfl == 1 && -n $slot) ]]; then
 	owner=$pane
+fi
+# The slot was split beside its owner, so the pane directly left of it is the likeliest
+# one; the first tiled pane is only a last resort (it may sit mid-window). tmux's pane_right
+# is inclusive and a border column separates neighbours, hence the +2.
+if [[ -z $owner && -n $slot ]]; then
+	read -r sl _ st sbot <<<"${geo[$slot]}"
+	for id in "${tiled[@]}"; do
+		read -r _ ir it ib <<<"${geo[$id]}"
+		if ((ir + 2 == sl && it <= sbot && st <= ib)); then
+			owner=$id
+			break
+		fi
+	done
 fi
 if [[ -z $owner ]]; then
 	for id in "${tiled[@]}"; do

@@ -363,6 +363,18 @@ float_pane() { tmux new-pane -d -t "$WIN" -P -F '#{pane_id}' 'sleep 3600'; }
 	msg_logged "no pane beside the sidebar to hold the other view"
 }
 
+@test "a switch pressed in a float with no live owner picks the slot's left neighbour, not the first pane" {
+	# Layout A|B|dash: A is the first tiled pane, B is the one beside the slot.
+	local dash b f
+	dash="$(tmux split-window -h -d -l 64 -t "$OWNER" -P -F '#{pane_id}' 'sleep 3600')"
+	tmux set-option -p -t "$dash" @pane_label crew-dash-side
+	b="$(tmux split-window -h -d -l 84 -t "$OWNER" -P -F '#{pane_id}' 'sleep 3600')"
+	f="$(float_pane)"
+	manifest "$b"
+	sb images "$f"
+	[ "$(cat "$TOGGLE_LOG")" = "AEYE_SPLIT=side AEYE_FLOAT=never AEYE_BRIDGED= TMUX_PANE=$b" ]
+}
+
 @test "adoption: a hand-made side dash becomes the images slot" {
 	manifest "$OWNER"
 	hand_dash "$OWNER" >/dev/null
