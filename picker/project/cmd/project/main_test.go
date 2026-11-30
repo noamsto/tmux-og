@@ -72,3 +72,45 @@ func TestRunStatusRegistryErrorExitsBeforeProbing(t *testing.T) {
 		t.Errorf("code %d, stdout %q, stderr %q", code, out, errOut)
 	}
 }
+
+func TestParseOpenArgs(t *testing.T) {
+	for _, args := range [][]string{
+		{"feat/x", "--project", "demo", "--host", "lab"},
+		{"--host", "lab", "feat/x", "--project", "demo"},
+		{"--project=demo", "feat/x", "--host=lab"},
+	} {
+		branch, proj, host, err := parseOpenArgs(args)
+		if err != nil || branch != "feat/x" || proj != "demo" || host != "lab" {
+			t.Errorf("%q: got %q %q %q, err %v", args, branch, proj, host, err)
+		}
+	}
+	for name, args := range map[string][]string{
+		"two positionals": {"a", "b"},
+		"none":            {"--project", "demo"},
+		"unknown flag":    {"--bogus", "a"},
+	} {
+		if _, _, _, err := parseOpenArgs(args); err == nil {
+			t.Errorf("%s: no error", name)
+		}
+	}
+}
+
+func TestRunVerbUsage(t *testing.T) {
+	for name, args := range map[string][]string{
+		"open no branch":    {"open"},
+		"open two branches": {"open", "a", "b"},
+		"attach one arg":    {"attach", "demo"},
+		"detach three args": {"detach", "demo", "lab", "x"},
+	} {
+		code, out, errOut := runArgs(args...)
+		if code != 2 || out != "" || !strings.Contains(errOut, "Usage: og project <subcommand>") {
+			t.Errorf("%s: code %d, stdout %q, stderr %q", name, code, out, errOut)
+		}
+	}
+	for _, args := range [][]string{{"open", "--help"}, {"attach", "-h"}, {"detach", "--help"}} {
+		code, out, errOut := runArgs(args...)
+		if code != 0 || out != project.Usage || errOut != "" {
+			t.Errorf("%q: code %d, stdout %q, stderr %q", args, code, out, errOut)
+		}
+	}
+}

@@ -9,6 +9,15 @@ Subcommands:
   refresh [--host H] [--tick]
                        Re-probe hosts and rewrite the snapshot cache; --host
                        limits it to one host, --tick is the quiet periodic form.
+  open [--project <p>] [--host <h>] <branch>
+                       Open <branch> of a project as a window, routed to the
+                       host that has it (or --host), mirrored into the hub.
+  attach <project> <host>
+                       Pick up the project's existing leaf session on <host>
+                       as a mirror, without creating a window or session.
+  detach <project> <host>
+                       Stop mirroring <host>'s leaf for the project; it also
+                       stops mirrors of that host placed into the hub by hand.
 
 <project> is a project key (github.com/<owner>/<repo>), a name declared in
 programs.tmux-og.projects, or any origin URL of the project.
