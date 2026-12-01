@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # shellcheck disable=SC2016 # the #{...} formats are literal tmux formats
-# Sidebar mode of tmux-reflow-windows (#1353): with the generator's global
+# Sidebar mode of tmux-reflow-windows: with the generator's global
 # @og_side_status marker set to left|right the window list lives in side-status,
 # so reflow keeps the bar at one line and owns the session's side-status; marker
 # `off` and an unset marker keep the multi-row bar. Runs the real reflow and

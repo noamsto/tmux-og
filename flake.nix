@@ -102,7 +102,7 @@
         };
 
         # The live-tmux integration checks run on mkTmux (next-3.9), where the
-        # default sidebar (#1353) takes columns and the status height, shifting
+        # default sidebar takes columns and the status height, shifting
         # the SGR coordinates and window widths they assert. They pin the window
         # list to the top bar; the unpinned tmuxConfig above is what ships.
         testConfArgs = {windowListPlacement = "top";};
@@ -1538,9 +1538,6 @@
                     fi
                   '';
                 }
-                # The window list placement both ways: entry 1 is the sidebar
-                # default, 14 keeps the list on the top bar (marker off, no
-                # format), 15 moves the sidebar right and widens it.
                 {
                   name = "14-side-top";
                   args.windowListPlacement = "top";
@@ -2873,7 +2870,7 @@
                 touch $out
               '';
 
-            # Sidebar mode of reflow (#1353): needs a tmux with side-status (mkTmux).
+            # Sidebar mode of reflow: needs a tmux with side-status (mkTmux).
             reflow-sidebar-tests =
               pkgs.runCommand "reflow-sidebar-tests" {
                 nativeBuildInputs = [pkgs.bash pkgs.bats pkgs.coreutils pkgs.gnused pkgs.gnugrep (mkTmux pkgs)];
@@ -3202,7 +3199,7 @@
                 touch $out
               '';
 
-            # Live proof for #1353: the SHIPPED wrapper (sidebar placement) loads
+            # Live proof that the SHIPPED wrapper (sidebar placement) loads
             # its side-status block (width, style and format values asserted) and
             # reflow applies side-status to the session.
             sidebar-live-tests =

@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# Live proof for #1353: the SHIPPED wrapper (default window-list placement, left)
+# Live proof that the SHIPPED wrapper (default window-list placement, left)
 # loads the %if-gated side-status block on a real server. Asserts the value of
 # each global option the block sets (width, style, format), so an upstream
 # rename of any of them, which would reject its `set -g` line while the %if on
