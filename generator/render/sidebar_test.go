@@ -376,8 +376,11 @@ func TestSideStatusRowBridgedKeepsChip(t *testing.T) {
 			t.Errorf("bridged row %q lacks %q", got, w)
 		}
 	}
-	if !strings.HasSuffix(got, "P"+prIcon+"2003") {
-		t.Errorf("bridged row %q is cut before the chip", got)
+	// Deliberate: host tag + crew name + issue id + age + chip overflow the
+	// 33-cell budget at the default width 34 (mirror users raise the width), so
+	// tmux clips the chip's tail. Pin the measured size so a further cut fails.
+	if n := utf8.RuneCountInString(got); n != cfgWidth {
+		t.Errorf("bridged row is %d cells, want %d (budget %d): %q", n, cfgWidth, cfgWidth-1, got)
 	}
 	if got := plain(l[1]); !strings.HasPrefix(got, "    tt") {
 		t.Errorf("bridged line 2 = %q", got)

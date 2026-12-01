@@ -178,6 +178,10 @@ Off-Nix, the same keys live under `[window_list]` in `config.toml`
 (`placement`, `side`, `width`). A tmux without `side-status` ignores the
 setting and keeps the multi-row top bar.
 
+Mirror (remote bridge) rows carry a host tag and need about 37 columns; at the
+default 34 the tail of their PR chip is clipped, so set `width = 37` or more if
+you use mirrors.
+
 ## Requirements
 
 - **Nerd Font terminal** — any terminal with a Nerd Font renders window icons correctly (Kitty, Alacritty, WezTerm, etc.)
