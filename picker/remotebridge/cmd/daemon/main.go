@@ -714,11 +714,15 @@ type clientDims struct {
 	activity int64
 }
 
+// sidebarWidthFormat expands to the side-status columns of the client's
+// session, 0 when the sidebar is off or the tmux predates the option.
+const sidebarWidthFormat = "#{?#{||:#{==:#{side-status},left},#{==:#{side-status},right}},#{side-status-width},0}"
+
 // readClients returns every attached client's content area — its size minus
-// its status lines — paired with the stamp of its last activity. An empty
+// its status lines and side-status columns — paired with the stamp of its last activity. An empty
 // localSess drops the -t and reads every client on the local server.
 func readClients(localTmuxArgv []string, localSess string) []clientDims {
-	args := []string{"list-clients", "-F", "#{client_width} #{client_height} #{status} #{client_activity}"}
+	args := []string{"list-clients", "-F", "#{client_width} #{client_height} #{status} #{client_activity} " + sidebarWidthFormat}
 	if localSess != "" {
 		args = append(args, "-t", localSess)
 	}
@@ -730,7 +734,7 @@ func readClients(localTmuxArgv []string, localSess string) []clientDims {
 	var clients []clientDims
 	for line := range strings.SplitSeq(strings.TrimSpace(string(out)), "\n") {
 		fields := strings.Fields(line)
-		if len(fields) != 4 {
+		if len(fields) != 4 && len(fields) != 5 {
 			continue
 		}
 		cw, errW := strconv.Atoi(fields[0])
@@ -739,6 +743,11 @@ func readClients(localTmuxArgv []string, localSess string) []clientDims {
 			continue
 		}
 		ch -= statusLines(fields[2])
+		if len(fields) == 5 {
+			if sidebar, err := strconv.Atoi(fields[4]); err == nil && sidebar > 0 {
+				cw -= sidebar
+			}
+		}
 		if cw < 1 || ch < 1 {
 			continue
 		}

@@ -138,7 +138,7 @@ wait_for_client() {
 	# used to race backgrounded empty-width reflows over the good stamp (#235).
 	# Height trails the width in the key; a control client contributes no size, so
 	# it resolves to 0 and the row cap stays at its 3-row baseline.
-	wait_for_option @reflow_key "10:36:0"
+	wait_for_option @reflow_key "10:36:0:off"
 	printf 'detach-client\n' >&"${REFLOW_CTL[1]}" || true
 	kill "$REFLOW_CTL_PID" 2>/dev/null || true
 
@@ -555,7 +555,7 @@ wait_for_client() {
 	coproc REFLOW_CTL { "$TMUX_BIN" -L "$SOCKET" -C attach-session -t s; }
 	wait_for_client
 	PATH="$SHIM_DIR:$PATH" "$reflow" s 36 --force
-	wait_for_option @reflow_key "10:36:0"
+	wait_for_option @reflow_key "10:36:0:off"
 	printf 'detach-client\n' >&"${REFLOW_CTL[1]}" || true
 	kill "$REFLOW_CTL_PID" 2>/dev/null || true
 

@@ -60,6 +60,9 @@ type Data struct {
 	// CrewRepoTag is spliced into status-format[1] after the mirror host badge.
 	CrewRepoTag string
 
+	// SideStatusBlock is the %if-gated side-status block, no trailing newline.
+	SideStatusBlock string
+
 	// TickHookIfShell is one line, no trailing newline.
 	TickHookIfShell string
 
@@ -109,6 +112,7 @@ func Build(cfg *config.Config, p *paths.Paths) Data {
 		EnrichIconsDoubled: enrichIconsDoubled(cfg),
 		BridgeOpt:          bridgeOpts(),
 		CrewRepoTag:        crewRepoTag,
+		SideStatusBlock:    SideStatusBlock(cfg),
 		TickHookIfShell:    tickHookIfShell(cfg, p),
 		CarouselHooks:      carouselHooks(p),
 		PersistBlock:       persistBlock(p),

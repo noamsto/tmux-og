@@ -19,8 +19,8 @@ REFLOW=${OG_AUTOFOLD_REFLOW:-@reflow@}
 
 [[ -n $session_id && -n $window_id ]] || exit 0
 
-IFS='|' read -r win_width win_height folded autofolded reflow_lines bridge_win session_name < <(
-	tmux display-message -p -t "$window_id" '#{window_width}|#{window_height}|#{@og_status_folded}|#{@og_status_autofolded}|#{@reflow_lines}|#{@bridge_win}|#{session_name}'
+IFS='|' read -r win_width win_height folded autofolded reflow_lines bridge_win side_status session_name < <(
+	tmux display-message -p -t "$window_id" '#{window_width}|#{window_height}|#{@og_status_folded}|#{@og_status_autofolded}|#{@reflow_lines}|#{@bridge_win}|#{@og_side_status}|#{session_name}'
 )
 [[ -n $session_name ]] || exit 0
 # Scratch sessions run their own hints bar (see tmux-reflow-windows).
@@ -28,6 +28,15 @@ case "$session_name" in
 scratch-*) exit 0 ;;
 esac
 [[ -z $bridge_win ]] || exit 0
+
+# Sidebar mode: a fold frees width, not height, so there is nothing to win back,
+# and judging coverage against a width that flips with the fold would loop like the
+# height case below. Only release a manual marker (nothing else undoes it here);
+# tmux-reflow-windows clears an auto-owned fold itself.
+if [[ $side_status == left || $side_status == right ]]; then
+	[[ $autofolded == 0 ]] && tmux set-option -t "$session_id" -u @og_status_autofolded
+	exit 0
+fi
 
 # The bar's line count changes the window height, so a folded bar gains
 # (reflow_lines - 1) rows. Judge coverage against the unfolded height, or a float

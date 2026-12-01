@@ -96,8 +96,13 @@ fi
 # @remote_bridge_hosts (the host-colour palette order, '|' squashed) sit ahead of
 # @bridge_nudge for the same reason; @bridge_nudge is last so a '|' in the path
 # stays inside that field.
-# @og_status_folded (prefix+Z, tmux-status-fold) is a closed token.
-IFS='|' read -r win_count ATTACHED prev_key HEIGHT FOLDED ICON_REMOTE BRIDGE_HOSTS NUDGE < <(tmux display-message -t "$SESSION" -p '#{session_windows}|#{session_attached}|#{@reflow_key}|#{client_height}|#{@og_status_folded}|#{@icon_remote}|#{s/[|]/ /:@remote_bridge_hosts}|#{@bridge_nudge}' 2>/dev/null)
+# @og_status_folded (prefix+Z, tmux-status-fold) is a closed token, as is
+# @og_side_status (the generator's global side-status marker: left|right|off,
+# unset on a tmux without side-status), which sits ahead of @bridge_nudge too.
+IFS='|' read -r win_count ATTACHED prev_key HEIGHT FOLDED ICON_REMOTE BRIDGE_HOSTS SIDE NUDGE < <(tmux display-message -t "$SESSION" -p '#{session_windows}|#{session_attached}|#{@reflow_key}|#{client_height}|#{@og_status_folded}|#{@icon_remote}|#{s/[|]/ /:@remote_bridge_hosts}|#{@og_side_status}|#{@bridge_nudge}' 2>/dev/null)
+# Sidebar mode: the window list lives in side-status, so the status bar keeps one line.
+SIDEBAR=0
+[[ $SIDE == left || $SIDE == right ]] && SIDEBAR=1
 # Height only gates the extra window row, so a size-neutral client (empty
 # client_height) falls back to the baseline cap instead of skipping the reflow
 # the way an empty width has to. Resolve it before it reaches the cache key so
@@ -128,7 +133,11 @@ fi
 if [[ -n $NUDGE ]]; then
 	touch -- "$NUDGE" 2>/dev/null || true
 fi
+# The marker joins the key only when set, so a tmux without side-status keeps
+# N:W:H (no trailing blank field). The activation reflow is not forced, so a
+# placement change must change the key to reach a running session.
 cache_key="${win_count}:${WIDTH}:${HEIGHT}"
+[[ -n $SIDE ]] && cache_key+=":${SIDE}"
 if ((! FORCE)) && [[ $cache_key == "$prev_key" ]]; then
 	log_enabled && log_event reflow event cache_hit wins "$win_count" width "$WIDTH" height "$HEIGHT" sess "$SESSION"
 	exit 0
@@ -173,6 +182,15 @@ fi
 # an overtaking press may have flipped it since the fast-path read above.
 if ((FORCE)); then
 	FOLDED=$(tmux display-message -t "$SESSION" -p '#{@og_status_folded}' 2>/dev/null)
+fi
+
+# An auto-owned fold (#1191) is a no-op to undo in sidebar mode (tmux-status-autofold
+# exits there), so a session left auto-folded by the previous placement would stay
+# folded with its sidebar hidden. A manual fold (marker 0) stands.
+if ((SIDEBAR)) && [[ $FOLDED == 1 ]] &&
+	[[ $(tmux display-message -t "$SESSION" -p '#{@og_status_autofolded}' 2>/dev/null) == 1 ]]; then
+	tmux set-option -t "$SESSION" -u @og_status_autofolded \; set-option -t "$SESSION" -u @og_status_folded 2>/dev/null
+	FOLDED=
 fi
 
 PREFIX_WIDTH=5 # " ├─ " or " ╰─ "
@@ -383,6 +401,7 @@ done < <(tmux list-windows -t "$SESSION" -F "$FMT")
 # pre-lock snapshot: otherwise a later reflow at the stale count cache-hits on
 # content drawn for a different window set.
 applied_key="${total}:${WIDTH}:${HEIGHT}"
+[[ -n $SIDE ]] && applied_key+=":${SIDE}"
 
 # Fixed icon-column width for the slot math below. The icon *content*
 # (@window_icon_padded) is owned solely by tmux-update-icons — don't write it
@@ -787,11 +806,27 @@ tmux_cmds+=("set -t '$SESSION' @labels_mode '${labels_mode}'")
 # prefix+Z: a folded session shows one line. @reflow_lines is the line count
 # the grid wants.
 status_lines=$((current_line + 2))
+((SIDEBAR)) && status_lines=1
 tmux_cmds+=("set -t '$SESSION' @reflow_lines '$status_lines'")
 [[ $FOLDED == 1 ]] && status_lines=1
 # tmux spells a one-line bar `on`; a bare 1 is rejected.
 ((status_lines == 1)) && status_word=on || status_word=$status_lines
 tmux_cmds+=("set -t '$SESSION' status $status_word")
+
+# side-status is only ever named when the marker says the tmux has it. A fold
+# hides the sidebar (the folded status-format[0] strip carries the windows); marker
+# `off` (placement switched to top) drops the session override so the global
+# `off` applies and the grid path below runs.
+case $SIDE in
+left | right)
+	if [[ $FOLDED == 1 ]]; then
+		tmux_cmds+=("set -t '$SESSION' side-status off")
+	else
+		tmux_cmds+=("set -t '$SESSION' side-status '$SIDE'")
+	fi
+	;;
+off) tmux_cmds+=("set -u -t '$SESSION' side-status") ;;
+esac
 
 # Single-line branch collapses into the same batch as an atomic unset of the
 # whole session-level status-format array. Doing this as one command matters:
@@ -801,7 +836,7 @@ tmux_cmds+=("set -t '$SESSION' status $status_word")
 # [1..4] are still set — line 0 renders blank and the session name flashes
 # away. The per-index unsets that used to live here are redundant with the
 # bare `status-format` unset below.
-if ((! needs_multiline && current_line == 0 && FOLDED != 1)); then
+if ((SIDEBAR || (! needs_multiline && current_line == 0))) && [[ $FOLDED != 1 ]]; then
 	tmux_cmds+=("set -u -t '$SESSION' status-format")
 fi
 
@@ -913,7 +948,7 @@ FOLD_FIT="#{e|<=|:#{e|+|:#{e|+|:#{w:${FOLD_ITEMS}},#{w:#{session_name}}},#{e|+|:
 FOLD_FMT="#[align=left,bg=#{@thm_bg}]#{E:@og_icons_job}#[fg=#{?#{@claude_session_fg},#{@claude_session_fg},#{@thm_mauve}},bold] #{session_name} #[fg=#{@thm_subtext_0},nobold]│ #[list=on]#[list=left-marker]‹#[list=right-marker]›#[list=on]${FOLD_ITEMS}#[nolist]#{?#{@session_host_marker},  #{E:@session_host_marker},}#{?${FOLD_FIT},${FOLD_RIGHT},}"
 if [[ $FOLDED == 1 ]]; then
 	tmux set -t "$SESSION" status-format[0] "$FOLD_FMT"
-elif ((! needs_multiline && current_line == 0)); then
+elif ((SIDEBAR || (! needs_multiline && current_line == 0))); then
 	: # handled via batched unset above
 elif ((current_line == 0)); then
 	FMT0=$(tmux show -gv status-format[0] 2>/dev/null)

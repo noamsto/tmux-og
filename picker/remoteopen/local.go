@@ -75,9 +75,10 @@ func (l *localTmux) resolveInto(name string) (string, error) {
 }
 
 // initialMirrorArea is the invoking client's content area, for seeding a
-// detached mirror or a created remote session.
+// detached mirror or a created remote session. The trailing field is the
+// side-status columns (0 when off or unsupported).
 func (l *localTmux) initialMirrorArea() (w, h int, ok bool) {
-	return parseMirrorArea(l.display("#{client_width} #{client_height} #{status}"))
+	return parseMirrorArea(l.display("#{client_width} #{client_height} #{status} #{?#{||:#{==:#{side-status},left},#{==:#{side-status},right}},#{side-status-width},0}"))
 }
 
 func parseMirrorArea(raw string) (w, h int, ok bool) {
@@ -87,7 +88,17 @@ func parseMirrorArea(raw string) (w, h int, ok bool) {
 	}
 	w, _ = strconv.Atoi(f[0])
 	h, _ = strconv.Atoi(f[1])
-	status := strings.Join(f[2:], " ")
+	rest := f[2:]
+	sidebar := 0
+	if len(rest) >= 2 && isDigits(rest[len(rest)-1]) {
+		sidebar, _ = strconv.Atoi(rest[len(rest)-1])
+		rest = rest[:len(rest)-1]
+	}
+	w -= sidebar
+	if w < 1 {
+		return 0, 0, false
+	}
+	status := strings.Join(rest, " ")
 	rows := 1
 	switch status {
 	case "off":

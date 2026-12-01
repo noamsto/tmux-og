@@ -1,0 +1,338 @@
+package render
+
+import (
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+	"unicode/utf8"
+
+	"github.com/noamsto/tmux-og/generator/config"
+)
+
+var (
+	styleRe = regexp.MustCompile(`#\[[^\]]*\]`)
+	rangeRe = regexp.MustCompile(`range=window\|(\d+)`)
+)
+
+const (
+	prIcon = ""
+	// nerd: nf-md-ruler (zoom marker as drawn by the bar)
+	cfgWidth = 36
+)
+
+func sideCfg() *config.Config {
+	return &config.Config{WindowList: config.WindowList{Placement: "side", Side: "left", Width: cfgWidth}}
+}
+
+// sideFixture is a 3-window session: 0 a local worker, 1 a placed mirror, 2 a
+// local window whose @crew_name must stay hidden (no agent).
+type sideFixture struct {
+	run func(args ...string) string
+	row string
+}
+
+func newSideFixture(t *testing.T) *sideFixture {
+	t.Helper()
+	dir, run := scratchTmux(t, "sidebar")
+	sessDir := filepath.Join(dir, "tmux-og")
+	if err := os.Mkdir(sessDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	run("new-session", "-d", "-s", "side", "-c", sessDir, "-n", "SENTINELNAME")
+	run("new-window", "-d", "-t", "side:", "-n", "SENTINELNAME")
+	run("new-window", "-d", "-t", "side:", "-n", "SENTINELNAME")
+	if !strings.Contains(run("show-options", "-g"), "side-status-width") {
+		t.Skip("tmux has no side-status support")
+	}
+	// The wrapped tmux's own config may set base-index; the rows are asserted by index.
+	run("set-option", "-g", "base-index", "0")
+	run("move-window", "-r", "-t", "side:")
+	run("set-option", "-g", "side-status-width", "36")
+	run("set-option", "-g", "@icon_remote", "RMT")
+	set := func(idx, k, v string) { run("set-option", "-w", "-t", "side:"+idx, k, v) }
+	for i, id := range []string{"#1999 ", "#7 ", "#12 "} {
+		idx := string(rune('0' + i))
+		set(idx, "@window_label_id", id)
+		set(idx, "@window_label_rest_long", "title"+idx)
+		set(idx, "@window_icon_display", "ICO"+idx)
+		set(idx, "@window_claude_ago", "ago"+idx)
+	}
+	set("0", "@crew_name", "ember")
+	set("0", "@window_has_agent", "1")
+	set("0", "@crew_repo", "dispatcher")
+	set("1", "@bridge_win", "1")
+	set("1", "@bridge_placed", "1")
+	set("1", "@bridge_host", "tp-g6")
+	set("1", "@bridge_repo", "noamsto/nix-config")
+	set("1", "@bridge_crew_name", "orion")
+	set("2", "@crew_name", "ghost")
+	run("select-window", "-t", "side:0")
+	return &sideFixture{run: run, row: sideStatusRow(sideCfg())}
+}
+
+// rows evaluates the format and returns the raw per-window rows (header cut).
+func (f *sideFixture) rows(t *testing.T) []string {
+	t.Helper()
+	got := f.run("display-message", "-p", "-t", "side:", f.row)
+	body, ok := strings.CutPrefix(got, sideStatusHeader)
+	if !ok {
+		t.Fatalf("row does not start with the header:\n%s", got)
+	}
+	parts := strings.Split(body, "#[nl]")
+	if parts[len(parts)-1] != "" {
+		t.Fatalf("last row not terminated by #[nl]: %q", parts[len(parts)-1])
+	}
+	if len(parts) != 4 {
+		t.Fatalf("%d rows, want 3: %q", len(parts)-1, parts)
+	}
+	return parts[:len(parts)-1]
+}
+
+func plain(s string) string { return styleRe.ReplaceAllString(s, "") }
+
+func TestSideStatusRowStructure(t *testing.T) {
+	f := newSideFixture(t)
+	rows := f.rows(t)
+	for i, r := range rows {
+		m := rangeRe.FindStringSubmatch(r)
+		if m == nil || m[1] != string(rune('0'+i)) {
+			t.Errorf("row %d: range = %v, want window|%d", i, m, i)
+		}
+		if got, want := strings.Contains(r, "list=focus"), i == 0; got != want {
+			t.Errorf("row %d: list=focus = %v, want %v", i, got, want)
+		}
+		if !strings.HasSuffix(r, "#[norange]") && !strings.HasSuffix(r, "#[norange list=on]") {
+			t.Errorf("row %d does not end by closing its range: %q", i, r)
+		}
+		if strings.Contains(plain(r), "SENTINELNAME") {
+			t.Errorf("row %d draws window_name", i)
+		}
+	}
+	if !strings.HasSuffix(rows[0], "#[norange list=on]") {
+		t.Errorf("current row must end #[norange list=on]: %q", rows[0])
+	}
+	f.run("select-window", "-t", "side:2")
+	rows = f.rows(t)
+	for i, r := range rows {
+		if got, want := strings.Contains(r, "list=focus"), i == 2; got != want {
+			t.Errorf("after select 2, row %d: list=focus = %v, want %v", i, got, want)
+		}
+	}
+}
+
+func TestSideStatusRowTags(t *testing.T) {
+	f := newSideFixture(t)
+	rows := f.rows(t)
+	local, mirror, hidden := plain(rows[0]), plain(rows[1]), plain(rows[2])
+	for _, w := range []string{"0: ", "ember", "dispatcher ", "#1999"} {
+		if !strings.Contains(local, w) {
+			t.Errorf("local row %q lacks %q", local, w)
+		}
+	}
+	for _, w := range []string{"1: ", "orion", "nix-config ", "RMT tp-g6", "#7"} {
+		if !strings.Contains(mirror, w) {
+			t.Errorf("mirror row %q lacks %q", mirror, w)
+		}
+	}
+	if strings.Contains(local, "RMT") || strings.Contains(local, "tp-g6") {
+		t.Errorf("local row shows a host tag: %q", local)
+	}
+	if strings.Contains(hidden, "ghost") {
+		t.Errorf("@crew_name shown without @window_has_agent: %q", hidden)
+	}
+	f.run("set-option", "-w", "-t", "side:2", "@window_has_agent", "1")
+	if got := plain(f.rows(t)[2]); !strings.Contains(got, "ghost") {
+		t.Errorf("@crew_name hidden with @window_has_agent: %q", got)
+	}
+	// A mirror's own @crew_name (stamped against the launcher) must not leak.
+	f.run("set-option", "-w", "-t", "side:1", "@crew_name", "launcher")
+	if got := plain(f.rows(t)[1]); strings.Contains(got, "launcher") {
+		t.Errorf("mirror row drew @crew_name: %q", got)
+	}
+	f.run("set-option", "-w", "-t", "side:1", "@bridge_crew_color", "#123456")
+	if got := f.rows(t)[1]; !strings.Contains(got, "fg=#123456") {
+		t.Errorf("mirror codename not in @bridge_crew_color: %q", got)
+	}
+}
+
+func TestSideStatusRowPRChip(t *testing.T) {
+	f := newSideFixture(t)
+	f.run("set-option", "-w", "-t", "side:0", "@pr_number", "430")
+	f.run("set-option", "-w", "-t", "side:0", "@pr_state", "open")
+	f.run("set-option", "-w", "-t", "side:0", "@window_pr_glyph", " X ")
+	f.run("set-option", "-w", "-t", "side:0", "@window_pr_num", prIcon+"430")
+	got := plain(f.rows(t)[0])
+	if !strings.Contains(got, "X "+prIcon+"430") {
+		t.Errorf("chip not rendered from stamps: %q", got)
+	}
+	if strings.Contains(got, "#430") {
+		t.Errorf("chip drew a #-prefixed number: %q", got)
+	}
+	if !strings.Contains(got, "#1999") {
+		t.Errorf("issue id lost its #: %q", got)
+	}
+	f.run("set-option", "-g", "@og_c_pr_success", "#00aa11")
+	if styled := f.rows(t)[0]; !strings.Contains(styled, "fg=#00aa11]") {
+		t.Errorf("open PR not tinted with the success colour: %q", styled)
+	}
+	f.run("set-option", "-w", "-t", "side:0", "@pr_auto_merge", "1")
+	if styled := f.rows(t)[0]; !strings.Contains(styled, "#[underscore]") {
+		t.Errorf("auto-merge PR number not underlined: %q", styled)
+	}
+
+	// The none sentinel and empty stamps: no chip, no word, no glyph.
+	f.run("set-option", "-w", "-t", "side:0", "@pr_number", "none")
+	f.run("set-option", "-w", "-t", "side:0", "@window_pr_glyph", "")
+	f.run("set-option", "-w", "-t", "side:0", "@window_pr_num", "")
+	got = plain(f.rows(t)[0])
+	for _, bad := range []string{"none", "X", prIcon} {
+		if strings.Contains(got, bad) {
+			t.Errorf("empty stamps still drew %q: %q", bad, got)
+		}
+	}
+}
+
+func TestSideStatusRowTitleClipsFirst(t *testing.T) {
+	f := newSideFixture(t)
+	set := func(k, v string) { f.run("set-option", "-w", "-t", "side:2", k, v) }
+	set("@window_label_rest_long", strings.Repeat("x", 200))
+	set("@pr_number", "430")
+	set("@window_pr_glyph", " X ")
+	set("@window_pr_num", prIcon+"430")
+	f.run("select-window", "-t", "side:2")
+	f.run("split-window", "-d", "-t", "side:2")
+	f.run("resize-pane", "-Z", "-t", "side:2")
+	got := plain(f.rows(t)[2])
+	if n := utf8.RuneCountInString(got); n > cfgWidth-1 {
+		t.Errorf("row is %d cells, want <= %d: %q", n, cfgWidth-1, got)
+	}
+	if !strings.Contains(got, "…") || strings.Contains(got, strings.Repeat("x", 100)) {
+		t.Errorf("title not clipped with an ellipsis: %q", got)
+	}
+	for _, w := range []string{"2: ", "#12", "… ICO2", "\U000F004C", "ago2", "X " + prIcon + "430"} {
+		if !strings.Contains(got, w) {
+			t.Errorf("clipped row lacks %q: %q", w, got)
+		}
+	}
+	// A short title is left whole.
+	set("@window_label_rest_long", "short")
+	if got := plain(f.rows(t)[2]); !strings.Contains(got, "short ICO2") {
+		t.Errorf("short title altered: %q", got)
+	}
+	// A very narrow sidebar floors the budget at 1 cell, never 0 (no clip) or negative (tail).
+	f.run("set-option", "-g", "side-status-width", "10")
+	set("@window_label_rest_long", "abcdefghij")
+	if got := plain(f.rows(t)[2]); !strings.Contains(got, "a… ICO2") {
+		t.Errorf("budget not floored at 1: %q", got)
+	}
+}
+
+func TestSideStatusRowTypedRenameIsTheLabel(t *testing.T) {
+	f := newSideFixture(t)
+	// reflow's manual-name path stamps the typed name into @window_label_rest_long.
+	f.run("set-option", "-w", "-t", "side:2", "@window_label_rest_long", "my typed name")
+	got := plain(f.rows(t)[2])
+	if !strings.Contains(got, "my typed name") || strings.Contains(got, "SENTINELNAME") {
+		t.Errorf("row = %q", got)
+	}
+}
+
+func TestSideStatusBlockSide(t *testing.T) {
+	cfg := sideCfg()
+	row := sideStatusRow(cfg)
+	want := strings.Join([]string{
+		`%if "#{side-status}"`,
+		`set -g @og_side_status left`,
+		`set -g side-status-width 36`,
+		`set -g side-status-style "bg=#{@thm_bg}"`,
+		`set -g side-status-format "` + row + `"`,
+		`%endif`,
+	}, "\n")
+	if got := SideStatusBlock(cfg); got != want {
+		t.Fatalf("block =\n%s\nwant\n%s", got, want)
+	}
+	cfg.WindowList.Side, cfg.WindowList.Width = "right", 40
+	got := SideStatusBlock(cfg)
+	if !strings.Contains(got, "@og_side_status right\n") || !strings.Contains(got, "side-status-width 40\n") {
+		t.Errorf("right/40 not honoured:\n%s", got)
+	}
+}
+
+func TestSideStatusBlockTop(t *testing.T) {
+	cfg := sideCfg()
+	cfg.WindowList.Placement = "top"
+	want := "%if \"#{side-status}\"\nset -g @og_side_status off\n%endif"
+	if got := SideStatusBlock(cfg); got != want {
+		t.Fatalf("block =\n%s\nwant\n%s", got, want)
+	}
+}
+
+func TestSideStatusBlockGating(t *testing.T) {
+	for _, placement := range []string{"side", "top"} {
+		cfg := sideCfg()
+		cfg.WindowList.Placement = placement
+		inside := false
+		for l := range strings.SplitSeq(SideStatusBlock(cfg), "\n") {
+			switch {
+			case strings.HasPrefix(l, "%if "):
+				inside = true
+			case l == "%endif":
+				inside = false
+			case strings.Contains(l, "side-status") && !inside:
+				t.Errorf("%s: %q outside the %%if", placement, l)
+			}
+		}
+		if inside {
+			t.Errorf("%s: %%if not closed", placement)
+		}
+	}
+}
+
+func TestSideStatusRowIsConfigStringSafe(t *testing.T) {
+	row := sideStatusRow(sideCfg())
+	if strings.ContainsAny(row, "\"\\$\n") {
+		t.Errorf("row has a character a double-quoted config string would interpret: %q", row)
+	}
+	if strings.Contains(row, "#W") || strings.Contains(row, "window_name") {
+		t.Errorf("row uses the window name: %q", row)
+	}
+}
+
+func TestSideStatusBlockSources(t *testing.T) {
+	for _, placement := range []string{"side", "top"} {
+		t.Run(placement, func(t *testing.T) {
+			cfg := sideCfg()
+			cfg.WindowList.Placement = placement
+			dir, run := scratchTmux(t, "sideblk")
+			run("new-session", "-d", "-s", "blk")
+			if !strings.Contains(run("show-options", "-g"), "side-status-width") {
+				t.Skip("tmux has no side-status support")
+			}
+			file := filepath.Join(dir, "block.conf")
+			if err := os.WriteFile(file, []byte(SideStatusBlock(cfg)+"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			run("source-file", file)
+			if placement == "top" {
+				if got := run("show-options", "-gv", "@og_side_status"); got != "off" {
+					t.Errorf("@og_side_status = %q, want off", got)
+				}
+				return
+			}
+			if got := run("show-options", "-gv", "@og_side_status"); got != "left" {
+				t.Errorf("@og_side_status = %q, want left", got)
+			}
+			if got := run("show-options", "-gv", "side-status-width"); got != "36" {
+				t.Errorf("side-status-width = %q, want 36", got)
+			}
+			if got := run("show-options", "-gv", "side-status-format"); got != sideStatusRow(cfg) {
+				t.Errorf("side-status-format =\n%s\nwant\n%s", got, sideStatusRow(cfg))
+			}
+			if got := run("show-options", "-gv", "side-status-style"); got != "bg=#{@thm_bg}" {
+				t.Errorf("side-status-style = %q", got)
+			}
+		})
+	}
+}

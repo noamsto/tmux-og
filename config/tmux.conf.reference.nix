@@ -31,12 +31,8 @@
   notifyEnable,
   aiNamingEnable,
   dwindleEnable,
-  # Unused until the sidebar block lands in this text.
-  # deadnix: skip
   windowListPlacement,
-  # deadnix: skip
   windowListSide,
-  # deadnix: skip
   windowListWidth,
   resumeClaudeEnable,
   resumeCarouselEnable,
@@ -425,6 +421,25 @@
   # conditional before format_draw parses '#[…]', and its argument splitter
   # tracks '#{'/'}' nesting, so they are already protected.
   bridgeOpt = name: "#{?#{@bridge_win},#{@bridge_${name}},#{@${name}}}";
+
+  # The %if-gated side-status block (generator/render/sidebar.go SideStatusBlock).
+  # The row is the same text the generator renders; placement=top keeps only the
+  # marker.
+  sideStatusRow = "#[list=on]#[list=left-marker]#[acs]-#[noacs]#[nl]#[list=right-marker]#[acs].#[noacs]#[nl]#{W:#[range=window|#{window_index}]#[nobold]#[fg=#{@thm_subtext_0}#,bg=#{@thm_bg}]#{window_index}: #{?#{&&:#{?#{@bridge_win},1,#{@window_has_agent}},#{?#{@bridge_win},#{@bridge_crew_name},#{@crew_name}}},#{?#{?#{@bridge_win},#{@bridge_crew_color},#{@crew_color}},#[fg=#{?#{@bridge_win},#{@bridge_crew_color},#{@crew_color}}#,bg=#{@thm_bg}],}#{?#{@bridge_win},#{@bridge_crew_name},#{@crew_name}} #[fg=#{@thm_subtext_0}#,bg=#{@thm_bg}],}#{?#{&&:#{?#{@bridge_placed},#{?#{@bridge_repo},#{b:@bridge_repo},},#{@crew_repo}},#{!=:#{?#{@bridge_placed},#{?#{@bridge_repo},#{b:@bridge_repo},},#{@crew_repo}},#{b:session_path}}},#[fg=#{?#{@window_repo_color},#{E:@window_repo_color},#{@og_c_host_peach}}#,bg=#{@thm_bg}]#{?#{@bridge_placed},#{?#{@bridge_repo},#{b:@bridge_repo},},#{@crew_repo}} #{?window_active,#[fg=#{@thm_mauve}#,bg=#{@thm_bg}#,bold],#[fg=#{@thm_subtext_0}#,bg=#{@thm_bg}]},}#{?#{@bridge_placed},#[fg=#{?#{@window_host_color},#{E:@window_host_color},#{@og_c_host_peach}}#,bg=#{@thm_bg}]#{@icon_remote} #{@bridge_host} #[fg=#{@thm_subtext_0}#,bg=#{@thm_bg}],}#[bold]#{@window_label_id}#[nobold]#{=/#{?#{e|<:#{e|-:#{e|-:#{side-status-width},2},#{e|+:#{w:#{window_index}: #{?#{&&:#{?#{@bridge_win},1,#{@window_has_agent}},#{?#{@bridge_win},#{@bridge_crew_name},#{@crew_name}}},#{?#{@bridge_win},#{@bridge_crew_name},#{@crew_name}} ,}#{?#{&&:#{?#{@bridge_placed},#{?#{@bridge_repo},#{b:@bridge_repo},},#{@crew_repo}},#{!=:#{?#{@bridge_placed},#{?#{@bridge_repo},#{b:@bridge_repo},},#{@crew_repo}},#{b:session_path}}},#{?#{@bridge_placed},#{?#{@bridge_repo},#{b:@bridge_repo},},#{@crew_repo}} ,}#{?#{@bridge_placed},#{@icon_remote} #{@bridge_host} ,}#{@window_label_id}},#{w: #{@window_icon_display}#{?window_zoomed_flag, 󰁌,}#{?#{@window_claude_ago}, #{@window_claude_ago},}#{@window_pr_glyph}#{@window_pr_num}}}},1},1,#{e|-:#{e|-:#{side-status-width},2},#{e|+:#{w:#{window_index}: #{?#{&&:#{?#{@bridge_win},1,#{@window_has_agent}},#{?#{@bridge_win},#{@bridge_crew_name},#{@crew_name}}},#{?#{@bridge_win},#{@bridge_crew_name},#{@crew_name}} ,}#{?#{&&:#{?#{@bridge_placed},#{?#{@bridge_repo},#{b:@bridge_repo},},#{@crew_repo}},#{!=:#{?#{@bridge_placed},#{?#{@bridge_repo},#{b:@bridge_repo},},#{@crew_repo}},#{b:session_path}}},#{?#{@bridge_placed},#{?#{@bridge_repo},#{b:@bridge_repo},},#{@crew_repo}} ,}#{?#{@bridge_placed},#{@icon_remote} #{@bridge_host} ,}#{@window_label_id}},#{w: #{@window_icon_display}#{?window_zoomed_flag, 󰁌,}#{?#{@window_claude_ago}, #{@window_claude_ago},}#{@window_pr_glyph}#{@window_pr_num}}}}}/…:#{@window_label_rest_long}} #{@window_icon_display}#{?window_zoomed_flag, 󰁌,}#{?#{@window_claude_ago}, #[fg=#{@og_c_dim}]#{@window_claude_ago}#[fg=#{@thm_subtext_0}#,bg=#{@thm_bg}],}#{?#{&&:#{?#{@bridge_win},#{@bridge_pr_number},#{@pr_number}},#{!=:#{?#{@bridge_win},#{@bridge_pr_number},#{@pr_number}},none}},#{?#{==:#{?#{@bridge_win},#{@bridge_pr_state},#{@pr_state}},merged},#[fg=#{@thm_mauve}],#{?#{==:#{?#{@bridge_win},#{@bridge_pr_state},#{@pr_state}},closed},#[fg=#{@og_c_pr_closed}],#{?#{||:#{==:#{?#{@bridge_win},#{@bridge_pr_check_state},#{@pr_check_state}},failure},#{==:#{?#{@bridge_win},#{@bridge_pr_mergeable},#{@pr_mergeable}},conflicting}},#[fg=#{@thm_red}],#{?#{==:#{?#{@bridge_win},#{@bridge_pr_check_state},#{@pr_check_state}},pending},#[fg=#{@og_c_pr_pending}],#[fg=#{@og_c_pr_success}]}}}},}#{@window_pr_glyph}#{?#{==:#{?#{@bridge_win},#{@bridge_pr_state},#{@pr_state}},open},#{?#{==:#{?#{@bridge_win},#{@bridge_pr_review},#{@pr_review}},approved},#[fg=#{@og_c_pr_success}],#{?#{==:#{?#{@bridge_win},#{@bridge_pr_review},#{@pr_review}},changes_requested},#[fg=#{@thm_red}],#{?#{==:#{?#{@bridge_win},#{@bridge_pr_review},#{@pr_review}},review_required},#[fg=#{@og_c_pr_closed}],}}}#{?#{?#{@bridge_win},#{@bridge_pr_auto_merge},#{@pr_auto_merge}},#[underscore],},}#{@window_pr_num}#[nounderscore]#[norange]#[nl],#[range=window|#{window_index} list=focus]#[fg=#{@thm_mauve}#,bg=#{@thm_bg}#,bold]#{window_index}: #{?#{&&:#{?#{@bridge_win},1,#{@window_has_agent}},#{?#{@bridge_win},#{@bridge_crew_name},#{@crew_name}}},#{?#{?#{@bridge_win},#{@bridge_crew_color},#{@crew_color}},#[fg=#{?#{@bridge_win},#{@bridge_crew_color},#{@crew_color}}#,bg=#{@thm_bg}],}#{?#{@bridge_win},#{@bridge_crew_name},#{@crew_name}} #[fg=#{@thm_mauve}#,bg=#{@thm_bg}#,bold],}#{?#{&&:#{?#{@bridge_placed},#{?#{@bridge_repo},#{b:@bridge_repo},},#{@crew_repo}},#{!=:#{?#{@bridge_placed},#{?#{@bridge_repo},#{b:@bridge_repo},},#{@crew_repo}},#{b:session_path}}},#[fg=#{?#{@window_repo_color},#{E:@window_repo_color},#{@og_c_host_peach}}#,bg=#{@thm_bg}]#{?#{@bridge_placed},#{?#{@bridge_repo},#{b:@bridge_repo},},#{@crew_repo}} #{?window_active,#[fg=#{@thm_mauve}#,bg=#{@thm_bg}#,bold],#[fg=#{@thm_subtext_0}#,bg=#{@thm_bg}]},}#{?#{@bridge_placed},#[fg=#{?#{@window_host_color},#{E:@window_host_color},#{@og_c_host_peach}}#,bg=#{@thm_bg}]#{@icon_remote} #{@bridge_host} #[fg=#{@thm_mauve}#,bg=#{@thm_bg}#,bold],}#[bold]#{@window_label_id}#{=/#{?#{e|<:#{e|-:#{e|-:#{side-status-width},2},#{e|+:#{w:#{window_index}: #{?#{&&:#{?#{@bridge_win},1,#{@window_has_agent}},#{?#{@bridge_win},#{@bridge_crew_name},#{@crew_name}}},#{?#{@bridge_win},#{@bridge_crew_name},#{@crew_name}} ,}#{?#{&&:#{?#{@bridge_placed},#{?#{@bridge_repo},#{b:@bridge_repo},},#{@crew_repo}},#{!=:#{?#{@bridge_placed},#{?#{@bridge_repo},#{b:@bridge_repo},},#{@crew_repo}},#{b:session_path}}},#{?#{@bridge_placed},#{?#{@bridge_repo},#{b:@bridge_repo},},#{@crew_repo}} ,}#{?#{@bridge_placed},#{@icon_remote} #{@bridge_host} ,}#{@window_label_id}},#{w: #{@window_icon_display}#{?window_zoomed_flag, 󰁌,}#{?#{@window_claude_ago}, #{@window_claude_ago},}#{@window_pr_glyph}#{@window_pr_num}}}},1},1,#{e|-:#{e|-:#{side-status-width},2},#{e|+:#{w:#{window_index}: #{?#{&&:#{?#{@bridge_win},1,#{@window_has_agent}},#{?#{@bridge_win},#{@bridge_crew_name},#{@crew_name}}},#{?#{@bridge_win},#{@bridge_crew_name},#{@crew_name}} ,}#{?#{&&:#{?#{@bridge_placed},#{?#{@bridge_repo},#{b:@bridge_repo},},#{@crew_repo}},#{!=:#{?#{@bridge_placed},#{?#{@bridge_repo},#{b:@bridge_repo},},#{@crew_repo}},#{b:session_path}}},#{?#{@bridge_placed},#{?#{@bridge_repo},#{b:@bridge_repo},},#{@crew_repo}} ,}#{?#{@bridge_placed},#{@icon_remote} #{@bridge_host} ,}#{@window_label_id}},#{w: #{@window_icon_display}#{?window_zoomed_flag, 󰁌,}#{?#{@window_claude_ago}, #{@window_claude_ago},}#{@window_pr_glyph}#{@window_pr_num}}}}}/…:#{@window_label_rest_long}} #{@window_icon_display}#{?window_zoomed_flag, 󰁌,}#{?#{@window_claude_ago}, #[fg=#{@og_c_dim}]#{@window_claude_ago}#[fg=#{@thm_mauve}#,bg=#{@thm_bg}#,bold],}#{?#{&&:#{?#{@bridge_win},#{@bridge_pr_number},#{@pr_number}},#{!=:#{?#{@bridge_win},#{@bridge_pr_number},#{@pr_number}},none}},#{?#{==:#{?#{@bridge_win},#{@bridge_pr_state},#{@pr_state}},merged},#[fg=#{@thm_mauve}],#{?#{==:#{?#{@bridge_win},#{@bridge_pr_state},#{@pr_state}},closed},#[fg=#{@og_c_pr_closed}],#{?#{||:#{==:#{?#{@bridge_win},#{@bridge_pr_check_state},#{@pr_check_state}},failure},#{==:#{?#{@bridge_win},#{@bridge_pr_mergeable},#{@pr_mergeable}},conflicting}},#[fg=#{@thm_red}],#{?#{==:#{?#{@bridge_win},#{@bridge_pr_check_state},#{@pr_check_state}},pending},#[fg=#{@og_c_pr_pending}],#[fg=#{@og_c_pr_success}]}}}},}#{@window_pr_glyph}#{?#{==:#{?#{@bridge_win},#{@bridge_pr_state},#{@pr_state}},open},#{?#{==:#{?#{@bridge_win},#{@bridge_pr_review},#{@pr_review}},approved},#[fg=#{@og_c_pr_success}],#{?#{==:#{?#{@bridge_win},#{@bridge_pr_review},#{@pr_review}},changes_requested},#[fg=#{@thm_red}],#{?#{==:#{?#{@bridge_win},#{@bridge_pr_review},#{@pr_review}},review_required},#[fg=#{@og_c_pr_closed}],}}}#{?#{?#{@bridge_win},#{@bridge_pr_auto_merge},#{@pr_auto_merge}},#[underscore],},}#{@window_pr_num}#[nounderscore]#[norange list=on]#[nl]}";
+  sideStatusBlock = lib.concatStringsSep "\n" (
+    ["%if \"#{side-status}\""]
+    ++ (
+      if windowListPlacement == "top"
+      then ["set -g @og_side_status off"]
+      else [
+        "set -g @og_side_status ${windowListSide}"
+        "set -g side-status-width ${toString windowListWidth}"
+        "set -g side-status-style \"bg=#{@thm_bg}\""
+        "set -g side-status-format \"${sideStatusRow}\""
+      ]
+    )
+    ++ ["%endif"]
+  );
 
   inherit (pkgs) tmuxPlugins;
 
@@ -993,6 +1008,11 @@
     set -g @window_split 999
     set -g @window_split2 999
     set -g @window_split3 999
+
+    # The window list as a sidebar. %if on the live #{side-status}, not a build-time
+    # check: a resident server can predate this binary (#407) and would reject the
+    # option. @og_side_status is the marker tmux-reflow-windows reads.
+    ${sideStatusBlock}
 
     # Read by the CC plugin's UserPromptSubmit hook to gate the window-naming
     # nudge (programs.tmux-og.aiNaming.enable).

@@ -707,8 +707,8 @@ and the racing close usually lands first); they extract the real hook from `TMUX
   from the daemon's own refit happened to be consumed after it, else at the 30s
   `resizeFallbackInterval`. The watcher therefore has a second, hook-independent
   trigger: `watchReveal`'s existing 1s `list-clients` row carries
-  `#{client_width}|#{client_height}|#{status}` (no extra fork; `clientGeoms` maps
-  `name|created` to `w|h|status` for non-control rows), and the poll marks a
+  `#{client_width}|#{client_height}|#{status}|<sidebar>` (no extra fork; `clientGeoms` maps
+  `name|created` to `w|h|status|sidebar` for non-control rows), and the poll marks a
   shared `geomSignal` on its first successful read and whenever that map changes
   (a resize, a status-line change, an attach or detach). `watchLocalClient`
   takes (consumes) the mark every tick: trigger `nudge` when the mtime advanced,
@@ -719,6 +719,24 @@ and the racing close usually lands first); they extract the real hook from `TMUX
   geometry cases, and the float-drag bats case "a client grow reaches the remote
   with no client-resized nudge (#1266)", which unsets `client-resized` so only
   the reveal poll can carry the grow.
+  **The local area a mirror is sized to is `client_width - side-status-width` by
+  `client_height - status lines`.** With `side-status` left|right the visible
+  window is narrower than the client by the sidebar columns, so sizing to the
+  raw `client_width` pins the mirror too wide and clips it. Three sites carry the
+  marker-gated field `#{?#{||:#{==:#{side-status},left},#{==:#{side-status},right}},#{side-status-width},0}`
+  (it expands to 0 when the sidebar is off, and on a tmux without the option
+  `#{side-status}` is empty): `readClients` (`cmd/daemon/main.go`, fifth field,
+  subtracted from the width; feeds `clientArea`/`latestClientArea`),
+  `clientViewsFormat` (`daemon/reveal.go`, tenth field, kept in the `clientGeoms`
+  value so a sidebar toggle moves the geometry signal; `clientViews` reads only
+  the first four fields) and `initialMirrorArea`/`parseMirrorArea`
+  (`remoteopen/local.go`, trailing field). A width that falls below 1 is no area
+  (`readClients` skips the client, `parseMirrorArea` reports not-ok), and a row
+  without the field (older format) means no sidebar. `list-clients -F` evaluates
+  the field against each client's own session, so a sidebar session and a
+  non-sidebar one report their own widths. Pinned by
+  `TestReadClientsSubtractsTheSidebarWidth`, `TestLocalParseMirrorArea` and
+  `TestClientGeomsAndActivityRowsSidebarField`.
   Registration also clears the four pre-#820 session hooks a reused session
   may still carry; teardown only unsets the option. **Placed, it stays a session
   option** on the host session, not window-scoped: `tmux-reflow-windows` reads it

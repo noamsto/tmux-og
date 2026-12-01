@@ -101,6 +101,20 @@
           prdash = inputs.prdash.packages.${pkgs.stdenv.hostPlatform.system}.prdash;
         };
 
+        # The live-tmux integration checks run on mkTmux (next-3.9), where the
+        # default sidebar (#1353) takes columns and the status height, shifting
+        # the SGR coordinates and window widths they assert. They pin the window
+        # list to the top bar; the unpinned tmuxConfig above is what ships.
+        testConfArgs = {windowListPlacement = "top";};
+        testTmuxConfig = import ./config/tmux.conf.nix ({
+            inherit pkgs lib;
+            tmuxPkg = mkTmux pkgs;
+            carousel-toggle = inputs.aeye.packages.${pkgs.stdenv.hostPlatform.system}.toggle;
+            carousel-aeye = inputs.aeye.packages.${pkgs.stdenv.hostPlatform.system}.default;
+            prdash = inputs.prdash.packages.${pkgs.stdenv.hostPlatform.system}.prdash;
+          }
+          // testConfArgs);
+
         # buildGoModule's checkPhase only runs `go test ./<pkg>` per subPackage
         # (non-recursive), so the default `picker` derivation never exercises the
         # nested packages under agentdetect/ (debounce/manifest/screen/statefile)
@@ -1492,13 +1506,12 @@
                 # same bytes whether its plumbing is right or entirely dead, and a
                 # wrong hard-coded Go default is invisible.
                 #
-                # Six of the twelve are carried for the Nix->TOML key spelling
+                # Five of the twelve are carried for the Nix->TOML key spelling
                 # only and reach no tmux.conf byte: enrichProviders, the two
                 # enrich refresh seconds, claudeStatusAssumeDeadAfter and
                 # extraProcessIcons are baked into scripts on the Nix side (the
-                # last into their icon maps), and windowListWidth reaches no
-                # byte until the generator renders the side status block, so
-                # no render diff can witness them.
+                # last into their icon maps), so no render diff can witness
+                # them. windowListWidth does reach bytes (side-status-width).
                 {
                   name = "13-leaf-values";
                   args = {
@@ -1524,6 +1537,20 @@
                       exit 1
                     fi
                   '';
+                }
+                # The window list placement both ways: entry 1 is the sidebar
+                # default, 14 keeps the list on the top bar (marker off, no
+                # format), 15 moves the sidebar right and widens it.
+                {
+                  name = "14-side-top";
+                  args.windowListPlacement = "top";
+                }
+                {
+                  name = "15-side-right";
+                  args = {
+                    windowListSide = "right";
+                    windowListWidth = 40;
+                  };
                 }
               ];
 
@@ -2831,6 +2858,20 @@
                 touch $out
               '';
 
+            # Sidebar mode of reflow (#1353): needs a tmux with side-status (mkTmux).
+            reflow-sidebar-tests =
+              pkgs.runCommand "reflow-sidebar-tests" {
+                nativeBuildInputs = [pkgs.bash pkgs.bats pkgs.coreutils pkgs.gnused pkgs.gnugrep (mkTmux pkgs)];
+                LANG = "C.UTF-8";
+                LC_ALL = "C.UTF-8";
+              } ''
+                cp -r ${scriptsSrc (coreScripts ++ ["lib-float-cover.sh"])} scripts
+                cp -r ${testsSrc ["reflow-sidebar.bats"]} tests
+                export HOME=$TMPDIR
+                bats tests/reflow-sidebar.bats
+                touch $out
+              '';
+
             # The fold bind (#970) must flip the flag and hand the fold script the
             # session and width reflow needs; a bind that drops either builds clean
             # and folds nothing.
@@ -2921,9 +2962,9 @@
                 nativeBuildInputs = [pkgs.bats pkgs.coreutils pkgs.gnused pkgs.gnugrep pkgs.procps pkgs.jq (mkTmux pkgs)];
                 DAEMON = "${pickerChecked}/bin/og-remote-bridge-daemon";
                 RENDERER = "${pickerChecked}/bin/og-remote-bridge-renderer";
-                TMUX_BIN = "${tmuxConfig.tmux-wrapped}/bin/tmux";
-                REFLOW = "${tmuxConfig.wrapperBinDir}/bin/tmux-reflow-windows";
-                CONF = tmuxConfig.tmuxConf;
+                TMUX_BIN = "${testTmuxConfig.tmux-wrapped}/bin/tmux";
+                REFLOW = "${testTmuxConfig.wrapperBinDir}/bin/tmux-reflow-windows";
+                CONF = testTmuxConfig.tmuxConf;
               } ''
                 grep -qF 'set-hook -g window-resized[20]' "$CONF"
                 grep -qF 'set-hook -g client-detached' "$CONF"
@@ -3038,7 +3079,7 @@
                 # drag end must restamp @float_geom. mkTmux for the wrapper and
                 # the raw observer alike.
                 nativeBuildInputs = [pkgs.bash pkgs.bats pkgs.coreutils pkgs.gnugrep (mkTmux pkgs)];
-                TMUX_BIN = "${tmuxConfig.tmux-wrapped}/bin/tmux";
+                TMUX_BIN = "${testTmuxConfig.tmux-wrapped}/bin/tmux";
                 TMUX_RAW = "${mkTmux pkgs}/bin/tmux";
                 LANG = "C.UTF-8";
                 LC_ALL = "C.UTF-8";
@@ -3135,7 +3176,7 @@
                 # mkTmux via the wrapped default package: exercise the same
                 # generated config, plugin store paths, and PATH wrapper users run.
                 nativeBuildInputs = [pkgs.bash pkgs.bats pkgs.coreutils pkgs.gawk pkgs.gnugrep pkgs.gnused];
-                TMUX_BIN = "${tmuxConfig.tmux-wrapped}/bin/tmux";
+                TMUX_BIN = "${testTmuxConfig.tmux-wrapped}/bin/tmux";
                 LANG = "C.UTF-8";
                 LC_ALL = "C.UTF-8";
               } ''
@@ -3236,8 +3277,8 @@
             client-theme-tests =
               pkgs.runCommand "client-theme-tests" {
                 nativeBuildInputs = [pkgs.bash pkgs.bats pkgs.coreutils pkgs.gnugrep (mkTmux pkgs)];
-                TMUX_BIN = "${tmuxConfig.tmux-wrapped}/bin/tmux";
-                TMUX_CONF = "${tmuxConfig.tmuxConf}";
+                TMUX_BIN = "${testTmuxConfig.tmux-wrapped}/bin/tmux";
+                TMUX_CONF = "${testTmuxConfig.tmuxConf}";
                 OUTER_TMUX = "${mkTmux pkgs}/bin/tmux";
                 LANG = "C.UTF-8";
                 LC_ALL = "C.UTF-8";
@@ -3255,7 +3296,7 @@
             multi-client-env-tests =
               pkgs.runCommand "multi-client-env-tests" {
                 nativeBuildInputs = [pkgs.bash pkgs.bats pkgs.coreutils pkgs.gnugrep pkgs.util-linux pkgs.gnused];
-                TMUX_BIN = "${tmuxConfig.tmux-wrapped}/bin/tmux";
+                TMUX_BIN = "${testTmuxConfig.tmux-wrapped}/bin/tmux";
                 LANG = "C.UTF-8";
                 LC_ALL = "C.UTF-8";
               } ''
@@ -3423,14 +3464,15 @@
             # its deadline. The sweep hook stays on: it's unconditional by design and
             # a single cheap list-panes -a, not a gh/curl-touching poller.
             rename-bind-integration-tests = let
-              renameBindTmuxConfig = import ./config/tmux.conf.nix {
-                inherit pkgs lib;
-                tmuxPkg = mkTmux pkgs;
-                carousel-toggle = inputs.aeye.packages.${pkgs.stdenv.hostPlatform.system}.toggle;
-                carousel-aeye = inputs.aeye.packages.${pkgs.stdenv.hostPlatform.system}.default;
-                prdash = inputs.prdash.packages.${pkgs.stdenv.hostPlatform.system}.prdash;
-                enrichEnable = false;
-              };
+              renameBindTmuxConfig = import ./config/tmux.conf.nix ({
+                  inherit pkgs lib;
+                  tmuxPkg = mkTmux pkgs;
+                  carousel-toggle = inputs.aeye.packages.${pkgs.stdenv.hostPlatform.system}.toggle;
+                  carousel-aeye = inputs.aeye.packages.${pkgs.stdenv.hostPlatform.system}.default;
+                  prdash = inputs.prdash.packages.${pkgs.stdenv.hostPlatform.system}.prdash;
+                  enrichEnable = false;
+                }
+                // testConfArgs);
             in
               pkgs.runCommand "rename-bind-integration-tests" {
                 nativeBuildInputs = [pkgs.bash pkgs.bats pkgs.coreutils pkgs.diffutils pkgs.gnugrep pkgs.socat];
@@ -3460,14 +3502,15 @@
             # for the contention reason rename-bind-integration-
             # tests spells out above; the sweep is the hook under test.
             agent-repaint-integration-tests = let
-              agentRepaintTmuxConfig = import ./config/tmux.conf.nix {
-                inherit pkgs lib;
-                tmuxPkg = mkTmux pkgs;
-                carousel-toggle = inputs.aeye.packages.${pkgs.stdenv.hostPlatform.system}.toggle;
-                carousel-aeye = inputs.aeye.packages.${pkgs.stdenv.hostPlatform.system}.default;
-                prdash = inputs.prdash.packages.${pkgs.stdenv.hostPlatform.system}.prdash;
-                enrichEnable = false;
-              };
+              agentRepaintTmuxConfig = import ./config/tmux.conf.nix ({
+                  inherit pkgs lib;
+                  tmuxPkg = mkTmux pkgs;
+                  carousel-toggle = inputs.aeye.packages.${pkgs.stdenv.hostPlatform.system}.toggle;
+                  carousel-aeye = inputs.aeye.packages.${pkgs.stdenv.hostPlatform.system}.default;
+                  prdash = inputs.prdash.packages.${pkgs.stdenv.hostPlatform.system}.prdash;
+                  enrichEnable = false;
+                }
+                // testConfArgs);
             in
               pkgs.runCommand "agent-repaint-integration-tests" {
                 nativeBuildInputs = [pkgs.bash pkgs.bats pkgs.coreutils pkgs.gnugrep];
@@ -3486,14 +3529,15 @@
             # the real wrapped config's prune removes a dead server's. procps for
             # the recycled-pid case (`ps` itself is not in procps-ng on darwin).
             fingers-prune-tests = let
-              fingersPruneTmuxConfig = import ./config/tmux.conf.nix {
-                inherit pkgs lib;
-                tmuxPkg = mkTmux pkgs;
-                carousel-toggle = inputs.aeye.packages.${pkgs.stdenv.hostPlatform.system}.toggle;
-                carousel-aeye = inputs.aeye.packages.${pkgs.stdenv.hostPlatform.system}.default;
-                prdash = inputs.prdash.packages.${pkgs.stdenv.hostPlatform.system}.prdash;
-                enrichEnable = false;
-              };
+              fingersPruneTmuxConfig = import ./config/tmux.conf.nix ({
+                  inherit pkgs lib;
+                  tmuxPkg = mkTmux pkgs;
+                  carousel-toggle = inputs.aeye.packages.${pkgs.stdenv.hostPlatform.system}.toggle;
+                  carousel-aeye = inputs.aeye.packages.${pkgs.stdenv.hostPlatform.system}.default;
+                  prdash = inputs.prdash.packages.${pkgs.stdenv.hostPlatform.system}.prdash;
+                  enrichEnable = false;
+                }
+                // testConfArgs);
             in
               pkgs.runCommand "fingers-prune-tests" {
                 nativeBuildInputs =
@@ -3523,14 +3567,15 @@
             # hooks fire on the server's own 5s clock regardless of clients and
             # would contend with wait_for_frame's poll.
             menu-bind-integration-tests = let
-              menuBindTmuxConfig = import ./config/tmux.conf.nix {
-                inherit pkgs lib;
-                tmuxPkg = mkTmux pkgs;
-                carousel-toggle = inputs.aeye.packages.${pkgs.stdenv.hostPlatform.system}.toggle;
-                carousel-aeye = inputs.aeye.packages.${pkgs.stdenv.hostPlatform.system}.default;
-                prdash = inputs.prdash.packages.${pkgs.stdenv.hostPlatform.system}.prdash;
-                enrichEnable = false;
-              };
+              menuBindTmuxConfig = import ./config/tmux.conf.nix ({
+                  inherit pkgs lib;
+                  tmuxPkg = mkTmux pkgs;
+                  carousel-toggle = inputs.aeye.packages.${pkgs.stdenv.hostPlatform.system}.toggle;
+                  carousel-aeye = inputs.aeye.packages.${pkgs.stdenv.hostPlatform.system}.default;
+                  prdash = inputs.prdash.packages.${pkgs.stdenv.hostPlatform.system}.prdash;
+                  enrichEnable = false;
+                }
+                // testConfArgs);
             in
               pkgs.runCommand "menu-bind-integration-tests" {
                 # gawk splits a stockmenus.txt line into its table/key fields;
@@ -3576,14 +3621,15 @@
             # for the contention reason rename-bind-integration-
             # tests gives.
             float-drag-integration-tests = let
-              floatDragTmuxConfig = import ./config/tmux.conf.nix {
-                inherit pkgs lib;
-                tmuxPkg = mkTmux pkgs;
-                carousel-toggle = inputs.aeye.packages.${pkgs.stdenv.hostPlatform.system}.toggle;
-                carousel-aeye = inputs.aeye.packages.${pkgs.stdenv.hostPlatform.system}.default;
-                prdash = inputs.prdash.packages.${pkgs.stdenv.hostPlatform.system}.prdash;
-                enrichEnable = false;
-              };
+              floatDragTmuxConfig = import ./config/tmux.conf.nix ({
+                  inherit pkgs lib;
+                  tmuxPkg = mkTmux pkgs;
+                  carousel-toggle = inputs.aeye.packages.${pkgs.stdenv.hostPlatform.system}.toggle;
+                  carousel-aeye = inputs.aeye.packages.${pkgs.stdenv.hostPlatform.system}.default;
+                  prdash = inputs.prdash.packages.${pkgs.stdenv.hostPlatform.system}.prdash;
+                  enrichEnable = false;
+                }
+                // testConfArgs);
             in
               pkgs.runCommand "float-drag-integration-tests" {
                 # gawk maps a remote pane id to its local mirror (mirror_of).
@@ -3613,14 +3659,15 @@
             # vulnerability is in what og-remote-open NAMES the local mirror
             # session, not in anything the daemon touches.
             mirror-session-name-integration-tests = let
-              mirrorNameTmuxConfig = import ./config/tmux.conf.nix {
-                inherit pkgs lib;
-                tmuxPkg = mkTmux pkgs;
-                carousel-toggle = inputs.aeye.packages.${pkgs.stdenv.hostPlatform.system}.toggle;
-                carousel-aeye = inputs.aeye.packages.${pkgs.stdenv.hostPlatform.system}.default;
-                prdash = inputs.prdash.packages.${pkgs.stdenv.hostPlatform.system}.prdash;
-                enrichEnable = false;
-              };
+              mirrorNameTmuxConfig = import ./config/tmux.conf.nix ({
+                  inherit pkgs lib;
+                  tmuxPkg = mkTmux pkgs;
+                  carousel-toggle = inputs.aeye.packages.${pkgs.stdenv.hostPlatform.system}.toggle;
+                  carousel-aeye = inputs.aeye.packages.${pkgs.stdenv.hostPlatform.system}.default;
+                  prdash = inputs.prdash.packages.${pkgs.stdenv.hostPlatform.system}.prdash;
+                  enrichEnable = false;
+                }
+                // testConfArgs);
             in
               pkgs.runCommand "mirror-session-name-integration-tests" {
                 nativeBuildInputs = [pkgs.bash pkgs.bats pkgs.coreutils pkgs.gnugrep pkgs.gnused pkgs.util-linux];
@@ -3646,14 +3693,15 @@
             # it. enrich off is that check's noise cut; it is not
             # under test here. gawk, for the pane-list filter.
             float-tool-focus-tests = let
-              floatToolTmuxConfig = import ./config/tmux.conf.nix {
-                inherit pkgs lib;
-                tmuxPkg = mkTmux pkgs;
-                carousel-toggle = inputs.aeye.packages.${pkgs.stdenv.hostPlatform.system}.toggle;
-                carousel-aeye = inputs.aeye.packages.${pkgs.stdenv.hostPlatform.system}.default;
-                prdash = inputs.prdash.packages.${pkgs.stdenv.hostPlatform.system}.prdash;
-                enrichEnable = false;
-              };
+              floatToolTmuxConfig = import ./config/tmux.conf.nix ({
+                  inherit pkgs lib;
+                  tmuxPkg = mkTmux pkgs;
+                  carousel-toggle = inputs.aeye.packages.${pkgs.stdenv.hostPlatform.system}.toggle;
+                  carousel-aeye = inputs.aeye.packages.${pkgs.stdenv.hostPlatform.system}.default;
+                  prdash = inputs.prdash.packages.${pkgs.stdenv.hostPlatform.system}.prdash;
+                  enrichEnable = false;
+                }
+                // testConfArgs);
             in
               pkgs.runCommand "float-tool-focus-tests" {
                 nativeBuildInputs = [pkgs.bash pkgs.bats pkgs.coreutils pkgs.gnugrep pkgs.gawk];
@@ -3674,14 +3722,15 @@
             # binding fires only for a real client. tmuxConf is exported for the
             # conf assertion on the mirror branch of the Enter bind.
             dwindle-tests = let
-              dwindleTmuxConfig = import ./config/tmux.conf.nix {
-                inherit pkgs lib;
-                tmuxPkg = mkTmux pkgs;
-                carousel-toggle = inputs.aeye.packages.${pkgs.stdenv.hostPlatform.system}.toggle;
-                carousel-aeye = inputs.aeye.packages.${pkgs.stdenv.hostPlatform.system}.default;
-                prdash = inputs.prdash.packages.${pkgs.stdenv.hostPlatform.system}.prdash;
-                enrichEnable = false;
-              };
+              dwindleTmuxConfig = import ./config/tmux.conf.nix ({
+                  inherit pkgs lib;
+                  tmuxPkg = mkTmux pkgs;
+                  carousel-toggle = inputs.aeye.packages.${pkgs.stdenv.hostPlatform.system}.toggle;
+                  carousel-aeye = inputs.aeye.packages.${pkgs.stdenv.hostPlatform.system}.default;
+                  prdash = inputs.prdash.packages.${pkgs.stdenv.hostPlatform.system}.prdash;
+                  enrichEnable = false;
+                }
+                // testConfArgs);
             in
               pkgs.runCommand "dwindle-tests" {
                 nativeBuildInputs = [pkgs.bash pkgs.bats pkgs.coreutils pkgs.gnugrep pkgs.gawk];
@@ -3704,14 +3753,15 @@
             # same reason — a key binding fires only for a real client. Notify
             # stays on (its default): `prefix + n` is one of the popups under test.
             popup-float-tests = let
-              popupFloatTmuxConfig = import ./config/tmux.conf.nix {
-                inherit pkgs lib;
-                tmuxPkg = mkTmux pkgs;
-                carousel-toggle = inputs.aeye.packages.${pkgs.stdenv.hostPlatform.system}.toggle;
-                carousel-aeye = inputs.aeye.packages.${pkgs.stdenv.hostPlatform.system}.default;
-                prdash = inputs.prdash.packages.${pkgs.stdenv.hostPlatform.system}.prdash;
-                enrichEnable = false;
-              };
+              popupFloatTmuxConfig = import ./config/tmux.conf.nix ({
+                  inherit pkgs lib;
+                  tmuxPkg = mkTmux pkgs;
+                  carousel-toggle = inputs.aeye.packages.${pkgs.stdenv.hostPlatform.system}.toggle;
+                  carousel-aeye = inputs.aeye.packages.${pkgs.stdenv.hostPlatform.system}.default;
+                  prdash = inputs.prdash.packages.${pkgs.stdenv.hostPlatform.system}.prdash;
+                  enrichEnable = false;
+                }
+                // testConfArgs);
             in
               pkgs.runCommand "popup-float-tests" {
                 nativeBuildInputs = [pkgs.bash pkgs.bats pkgs.coreutils pkgs.gnugrep pkgs.gawk];
@@ -3734,14 +3784,15 @@
             # client, and the enrich poller adds run-shell contention
             # between the signed key and the pop that observes it.
             picker-session-kill-tests = let
-              pickerKillTmuxConfig = import ./config/tmux.conf.nix {
-                inherit pkgs lib;
-                tmuxPkg = mkTmux pkgs;
-                carousel-toggle = inputs.aeye.packages.${pkgs.stdenv.hostPlatform.system}.toggle;
-                carousel-aeye = inputs.aeye.packages.${pkgs.stdenv.hostPlatform.system}.default;
-                prdash = inputs.prdash.packages.${pkgs.stdenv.hostPlatform.system}.prdash;
-                enrichEnable = false;
-              };
+              pickerKillTmuxConfig = import ./config/tmux.conf.nix ({
+                  inherit pkgs lib;
+                  tmuxPkg = mkTmux pkgs;
+                  carousel-toggle = inputs.aeye.packages.${pkgs.stdenv.hostPlatform.system}.toggle;
+                  carousel-aeye = inputs.aeye.packages.${pkgs.stdenv.hostPlatform.system}.default;
+                  prdash = inputs.prdash.packages.${pkgs.stdenv.hostPlatform.system}.prdash;
+                  enrichEnable = false;
+                }
+                // testConfArgs);
             in
               pkgs.runCommand "picker-session-kill-tests" {
                 nativeBuildInputs = [pkgs.bash pkgs.bats pkgs.coreutils pkgs.gnugrep pkgs.gawk];
@@ -3779,14 +3830,15 @@
             # for the same reason: the enrich poller adds run-shell
             # contention between the signed key and the poll that observes it.
             enter-bind-integration-tests = let
-              enterBindTmuxConfig = import ./config/tmux.conf.nix {
-                inherit pkgs lib;
-                tmuxPkg = mkTmux pkgs;
-                carousel-toggle = inputs.aeye.packages.${pkgs.stdenv.hostPlatform.system}.toggle;
-                carousel-aeye = inputs.aeye.packages.${pkgs.stdenv.hostPlatform.system}.default;
-                prdash = inputs.prdash.packages.${pkgs.stdenv.hostPlatform.system}.prdash;
-                enrichEnable = false;
-              };
+              enterBindTmuxConfig = import ./config/tmux.conf.nix ({
+                  inherit pkgs lib;
+                  tmuxPkg = mkTmux pkgs;
+                  carousel-toggle = inputs.aeye.packages.${pkgs.stdenv.hostPlatform.system}.toggle;
+                  carousel-aeye = inputs.aeye.packages.${pkgs.stdenv.hostPlatform.system}.default;
+                  prdash = inputs.prdash.packages.${pkgs.stdenv.hostPlatform.system}.prdash;
+                  enrichEnable = false;
+                }
+                // testConfArgs);
             in
               pkgs.runCommand "enter-bind-integration-tests" {
                 # procps: the binding branches on `ps -o comm= -t <pane tty>`.
@@ -3806,14 +3858,15 @@
             # after a nix switch resolve the current wrapper bin. Only a server can
             # say what the nested format expands to, so this sources the real conf.
             wrapper-bin-path-tests = let
-              wrapperBinPathConfig = import ./config/tmux.conf.nix {
-                inherit pkgs lib;
-                tmuxPkg = mkTmux pkgs;
-                carousel-toggle = inputs.aeye.packages.${pkgs.stdenv.hostPlatform.system}.toggle;
-                carousel-aeye = inputs.aeye.packages.${pkgs.stdenv.hostPlatform.system}.default;
-                prdash = inputs.prdash.packages.${pkgs.stdenv.hostPlatform.system}.prdash;
-                enrichEnable = false;
-              };
+              wrapperBinPathConfig = import ./config/tmux.conf.nix ({
+                  inherit pkgs lib;
+                  tmuxPkg = mkTmux pkgs;
+                  carousel-toggle = inputs.aeye.packages.${pkgs.stdenv.hostPlatform.system}.toggle;
+                  carousel-aeye = inputs.aeye.packages.${pkgs.stdenv.hostPlatform.system}.default;
+                  prdash = inputs.prdash.packages.${pkgs.stdenv.hostPlatform.system}.prdash;
+                  enrichEnable = false;
+                }
+                // testConfArgs);
             in
               pkgs.runCommand "wrapper-bin-path-tests" {
                 nativeBuildInputs = [pkgs.bash pkgs.bats pkgs.coreutils pkgs.gnugrep];

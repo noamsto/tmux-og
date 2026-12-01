@@ -88,6 +88,10 @@ func bridgeOpts() map[string]string {
 // empty value is ".", which would read as a repo.
 const crewRepoName = "#{?#{@bridge_placed},#{?#{@bridge_repo},#{b:@bridge_repo},},#{@crew_repo}}"
 
+// crewRepoShown is the visibility predicate of crewRepoTag, on its own so the
+// side-status width probe can reuse it.
+const crewRepoShown = "#{&&:" + crewRepoName + ",#{!=:" + crewRepoName + ",#{b:session_path}}}"
+
 // crewRepoTag is the repo badge on a window whose repo is not the session's:
 // crewRepoName set and different from the session directory's basename. A
 // placed mirror shows it too, beside its host badge. The colour is the per-repo
@@ -96,7 +100,7 @@ const crewRepoName = "#{?#{@bridge_placed},#{?#{@bridge_repo},#{b:@bridge_repo},
 // the tag's width) and inlined in config/tmux.conf.reference.nix: change all
 // together. Unescaped commas, as in bridgeOpts: the style commas are
 // '#,'-escaped, the conditional's are not.
-const crewRepoTag = "#{?#{&&:" + crewRepoName + ",#{!=:" + crewRepoName + ",#{b:session_path}}},#[fg=#{?#{@window_repo_color},#{E:@window_repo_color},#{@og_c_host_peach}}#,bg=#{@thm_bg}]" + crewRepoName + " #{?window_active,#[fg=#{@thm_mauve}#,bg=#{@thm_bg}#,bold],#[fg=#{@thm_subtext_0}#,bg=#{@thm_bg}]},}"
+const crewRepoTag = "#{?" + crewRepoShown + ",#[fg=#{?#{@window_repo_color},#{E:@window_repo_color},#{@og_c_host_peach}}#,bg=#{@thm_bg}]" + crewRepoName + " #{?window_active,#[fg=#{@thm_mauve}#,bg=#{@thm_bg}#,bold],#[fg=#{@thm_subtext_0}#,bg=#{@thm_bg}]},}"
 
 // tickHookNames is the CLEAR list, not the set list — the setters below carry
 // their names inline, so the two lists are deliberately different lengths.
