@@ -33,6 +33,9 @@ type Data struct {
 	FocusFollowsMouse  string
 
 	BridgeGate string
+
+	// SidebarShownGate is true while the client draws the side-status columns.
+	SidebarShownGate string
 	BridgeCtl  string
 
 	// CarouselBind and PrdashBind are empty when their package is not wired
@@ -96,6 +99,7 @@ func Build(cfg *config.Config, p *paths.Paths) Data {
 		PluginRunShells:    pluginRunShells(p),
 		FocusFollowsMouse:  onOff(cfg.Tmux.FocusFollowsMouse),
 		BridgeGate:         bridgeGate,
+		SidebarShownGate:   sidebarShownGate,
 		BridgeCtl:          bridgeCtl(p),
 		CarouselBind:       carouselBind(p),
 		PrdashBind:         prdashBind(p),

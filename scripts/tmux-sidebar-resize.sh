@@ -24,7 +24,7 @@ sess=${5:-}
 [[ $dir == L || $dir == R ]] || exit 0
 [[ $step =~ ^[0-9]+$ && $client_w =~ ^[0-9]+$ ]] || exit 0
 
-read -r side width <<<"$(tmux display-message -p -t "$pane" '#{side-status} #{side-status-width}' 2>/dev/null)"
+read -r side width <<<"$(tmux display-message -p -t "$sess" '#{side-status} #{side-status-width}' 2>/dev/null)"
 [[ $width =~ ^[0-9]+$ ]] || exit 0
 
 case "$side:$dir" in

@@ -114,8 +114,10 @@ func sideRow(current bool) string {
 
 	id := "#{@window_label_id}"
 	age := "#{?#{@window_claude_ago}, #[fg=#{@og_c_dim}]#{@window_claude_ago}" + base + ",}"
-	suffix := " #{@window_icon_display}" + sideZoom + age + p.chip
-	suffixPlain := " #{@window_icon_display}" + sideZoom +
+	// The cell between the issue id and the icon exists only with an id.
+	idGap := "#{?" + id + ", ,}"
+	suffix := idGap + "#{@window_icon_display}" + sideZoom + age + p.chip
+	suffixPlain := idGap + "#{@window_icon_display}" + sideZoom +
 		"#{?#{@window_claude_ago}, #{@window_claude_ago},}" + p.chipPlain
 
 	used := "#{e|+:#{w:#{window_index}: " + p.codenamePlain + p.repoPlain + p.hostPlain + id + "}," +

@@ -170,7 +170,7 @@ shows the sidebar.
 programs.tmux-og.windowList = {
   placement = "side"; # or "top": keep the window list in the top bar
   side = "left";      # or "right"
-  width = 35;         # columns, 10-200
+  width = 34;         # columns, 10-200
 };
 ```
 

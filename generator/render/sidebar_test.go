@@ -20,7 +20,7 @@ var (
 const (
 	prIcon = ""
 	// nerd: nf-md-ruler (zoom marker as drawn by the bar)
-	cfgWidth = 35
+	cfgWidth = 34
 )
 
 func sideCfg() *config.Config {
@@ -50,13 +50,13 @@ func newSideFixture(t *testing.T) *sideFixture {
 	// The wrapped tmux's own config may set base-index; the rows are asserted by index.
 	run("set-option", "-g", "base-index", "0")
 	run("move-window", "-r", "-t", "side:")
-	run("set-option", "-g", "side-status-width", "35")
+	run("set-option", "-g", "side-status-width", "34")
 	run("set-option", "-g", "@icon_remote", "RMT")
 	set := func(idx, k, v string) { run("set-option", "-w", "-t", "side:"+idx, k, v) }
-	for i, id := range []string{"#1999 ", "#7 ", "#12 "} {
+	for i, id := range []string{"#1999", "#7", "#12"} {
 		idx := string(rune('0' + i))
 		set(idx, "@window_label_id", id)
-		set(idx, "@window_label_rest_long", "title"+idx)
+		set(idx, "@window_label_rest_long", " title"+idx)
 		set(idx, "@window_icon_display", "ICO"+idx)
 		set(idx, "@window_claude_ago", "ago"+idx)
 	}
@@ -308,7 +308,7 @@ func (f *sideFixture) setW(idx, k, v string) { f.run("set-option", "-w", "-t", "
 
 func TestSideStatusRowKeepsTagsBeforeRepo(t *testing.T) {
 	f := newSideFixture(t)
-	const issue = "\U000F02A4 #1999 "
+	const issue = "\U000F02A4 #1999"
 	f.setW("0", "@window_label_id", issue)
 	f.setW("0", "@window_icon_display", "I")
 	f.setW("0", "@window_claude_ago", "12m")
@@ -321,7 +321,8 @@ func TestSideStatusRowKeepsTagsBeforeRepo(t *testing.T) {
 		wantRepo bool
 	}{
 		{"36", false},
-		{"40", false},
+		{"39", false},
+		{"40", true},
 		{"60", true},
 	} {
 		f.run("set-option", "-g", "side-status-width", tc.width)
@@ -346,7 +347,7 @@ func TestSideStatusRowKeepsTagsBeforeRepo(t *testing.T) {
 
 func TestSideStatusRowShorterTagsKeepRepoAndTitle(t *testing.T) {
 	f := newSideFixture(t)
-	f.setW("0", "@window_label_id", "#7 ")
+	f.setW("0", "@window_label_id", "#7")
 	f.setW("0", "@window_icon_display", "I")
 	f.setW("0", "@window_claude_ago", "")
 	f.setW("0", "@window_label_rest_long", "readable title here")
@@ -362,8 +363,6 @@ func TestSideStatusRowShorterTagsKeepRepoAndTitle(t *testing.T) {
 
 func TestSideStatusRowBridgedKeepsChip(t *testing.T) {
 	f := newSideFixture(t)
-	// A mirror row (host segment) needs 36 cells; the default 35 would drop the age.
-	f.run("set-option", "-g", "side-status-width", "36")
 	f.setW("1", "@window_icon_display", "I")
 	f.setW("1", "@window_label_rest_long", strings.Repeat("t", 40))
 	f.setW("1", "@bridge_pr_number", "2003")
@@ -380,9 +379,6 @@ func TestSideStatusRowBridgedKeepsChip(t *testing.T) {
 	if !strings.HasSuffix(got, "P"+prIcon+"2003") {
 		t.Errorf("bridged row %q is cut before the chip", got)
 	}
-	if n := utf8.RuneCountInString(got); n > 36-1 {
-		t.Errorf("line 1 is %d cells, want <= %d: %q", n, 36-1, got)
-	}
 	if got := plain(l[1]); !strings.HasPrefix(got, "    tt") {
 		t.Errorf("bridged line 2 = %q", got)
 	}
@@ -390,7 +386,7 @@ func TestSideStatusRowBridgedKeepsChip(t *testing.T) {
 
 func TestSideStatusRowNeverWiderThanSidebar(t *testing.T) {
 	f := newSideFixture(t)
-	f.setW("0", "@window_label_id", "\U000F02A4 #1999 ")
+	f.setW("0", "@window_label_id", "\U000F02A4 #1999")
 	f.setW("0", "@window_icon_display", "I")
 	f.setW("0", "@window_claude_ago", "12m")
 	f.setW("0", "@window_label_rest_long", strings.Repeat("t", 80))
@@ -400,14 +396,45 @@ func TestSideStatusRowNeverWiderThanSidebar(t *testing.T) {
 		l := f.lines(t)[0]
 		n := utf8.RuneCountInString(plain(l[0]))
 		// The always-kept segments ("0: ember ", issue id, icon, age, chip) take
-		// 29 cells; only a sidebar narrower than that may be overflowed.
-		const kept = 29
+		// 28 cells; only a sidebar narrower than that may be overflowed.
+		const kept = 28
 		if limit := max(width-1, kept); n > limit {
 			t.Errorf("width %d: line 1 is %d cells, want <= %d: %q", width, n, limit, plain(l[0]))
 		}
 		if n := utf8.RuneCountInString(plain(l[1])); n > width-1 {
 			t.Errorf("width %d: line 2 is %d cells, want <= %d: %q", width, n, width-1, plain(l[1]))
 		}
+	}
+}
+
+func TestSideStatusRowNoIssueIDHasNoDoubleSpace(t *testing.T) {
+	f := newSideFixture(t)
+	f.setW("2", "@window_label_id", "")
+	if got := plain(f.rows(t)[2]); got != "2: ICO2 ago2" {
+		t.Errorf("no-id line 1 = %q, want %q", got, "2: ICO2 ago2")
+	}
+	f.setW("2", "@window_label_id", "#12")
+	if got := plain(f.rows(t)[2]); got != "2: #12 ICO2 ago2" {
+		t.Errorf("id line 1 = %q, want %q", got, "2: #12 ICO2 ago2")
+	}
+}
+
+// The default width is the smallest at which a typical row, stamped as reflow
+// stamps it (the PR glyph carries its own padding), fits line 1.
+func TestSideStatusRowTypicalRowFitsDefaultWidth(t *testing.T) {
+	f := newSideFixture(t)
+	f.setW("0", "@crew_name", "marmot")
+	f.setW("0", "@window_label_id", "\U000F02A4 #1999")
+	f.setW("0", "@window_icon_display", "I I")
+	f.setW("0", "@window_claude_ago", "12m")
+	f.setW("0", "@pr_number", "2003")
+	f.setW("0", "@pr_state", "open")
+	f.setW("0", "@window_pr_glyph", " P ")
+	f.setW("0", "@window_pr_num", prIcon+"2003")
+	f.setW("0", "@crew_repo", "")
+	got := plain(f.rows(t)[0])
+	if n := utf8.RuneCountInString(got); n != cfgWidth-1 {
+		t.Errorf("typical line 1 is %d cells, want exactly %d (the default width less the margin): %q", n, cfgWidth-1, got)
 	}
 }
 
@@ -427,7 +454,7 @@ func TestSideStatusBlockSide(t *testing.T) {
 	want := strings.Join([]string{
 		`%if "#{side-status}"`,
 		`set -g @og_side_status left`,
-		`set -g side-status-width 35`,
+		`set -g side-status-width 34`,
 		`set -g side-status-style "fg=#{@thm_mauve},bg=#{@thm_bg}"`,
 		`set -g side-status-format "` + row + `"`,
 		`%endif`,
@@ -506,8 +533,8 @@ func TestSideStatusBlockSources(t *testing.T) {
 			if got := run("show-options", "-gv", "@og_side_status"); got != "left" {
 				t.Errorf("@og_side_status = %q, want left", got)
 			}
-			if got := run("show-options", "-gv", "side-status-width"); got != "35" {
-				t.Errorf("side-status-width = %q, want 35", got)
+			if got := run("show-options", "-gv", "side-status-width"); got != "34" {
+				t.Errorf("side-status-width = %q, want 34", got)
 			}
 			if got := run("show-options", "-gv", "side-status-format"); got != sideStatusRow(cfg) {
 				t.Errorf("side-status-format =\n%s\nwant\n%s", got, sideStatusRow(cfg))

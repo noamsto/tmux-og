@@ -909,7 +909,7 @@ in {
       };
       width = lib.mkOption {
         type = lib.types.ints.between 10 200;
-        default = 35;
+        default = 34;
         description = "Width of the side window list in columns. Ignored when `placement` is `top`.";
       };
     };

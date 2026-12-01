@@ -44,7 +44,7 @@ t() {
 		sleep 0.1
 	done
 	[ "$(t show -gv @og_side_status)" = left ]
-	[ "$(t show -gv side-status-width)" = 35 ]
+	[ "$(t show -gv side-status-width)" = 34 ]
 	[ "$(t show -gv side-status-style)" = 'fg=#{@thm_mauve},bg=#{@thm_bg}' ]
 	[[ $(t show -gv side-status-format) == *'#{W:'*'@window_label_id'* ]]
 
@@ -74,7 +74,8 @@ attach() {
 	settle
 }
 
-# settle -- let the attach-time reflow and size negotiation finish.
+# settle -- wait for the attach-time reflow and size negotiation to finish;
+# fails when the state never stops changing.
 settle() {
 	local prev cur
 	prev=
@@ -84,6 +85,7 @@ settle() {
 		prev=$cur
 		sleep 0.2
 	done
+	return 1
 }
 
 # press <key> -- feed one key to the client through its key tables, as typed.
@@ -103,6 +105,15 @@ prefixed() {
 	press "$1"
 }
 
+# await <fn> <want> -- poll until <fn> prints <want>; fails when it never does.
+await() {
+	for _ in {1..25}; do
+		[ "$("$1")" = "$2" ] && return 0
+		sleep 0.1
+	done
+	[ "$("$1")" = "$2" ]
+}
+
 # base -- the shipped default, the session inherits until a key resizes it.
 base() { t show-options -gv side-status-width; }
 width() { t display-message -p -t s: '#{side-status-width}'; }
@@ -118,15 +129,15 @@ win_w() { t display-message -p -t s: '#{window_width}'; }
 	# A grid row jump of 2 would land elsewhere: the sidebar ignores @window_per.
 	t set-option -t s @window_per 2
 	press M-J
-	[ "$(wnum)" = 2 ]
+	await wnum 2
 	press M-J
-	[ "$(wnum)" = 3 ]
+	await wnum 3
 	press M-J
-	[ "$(wnum)" = 1 ]
+	await wnum 1
 	press M-K
-	[ "$(wnum)" = 3 ]
+	await wnum 3
 	press M-K
-	[ "$(wnum)" = 2 ]
+	await wnum 2
 }
 
 @test "M-J / M-K keep the grid row movement when no sidebar is drawn" {
@@ -140,48 +151,48 @@ win_w() { t display-message -p -t s: '#{window_width}'; }
 	# Each press re-stamps the per-row count: a reflow after a window change rewrites it.
 	t set-option -t s @window_per 2
 	press M-J
-	[ "$(wnum)" = 3 ]
+	await wnum 3
 	t set-option -t s @window_per 2
 	press M-K
-	[ "$(wnum)" = 1 ]
+	await wnum 1
 }
 
 @test "prefix + M-Left / M-Right on the left sidebar's edge pane narrow / widen it by 5" {
 	attach 120 40
 	b=$(base)
-	[ "$(width)" = "$b" ]
-	[ "$(win_w)" = $((120 - b)) ]
+	await width "$b"
+	await win_w $((120 - b))
 	prefixed M-Left
-	[ "$(width)" = $((b - 5)) ]
-	[ "$(win_w)" = $((120 - b + 5)) ]
+	await width $((b - 5))
+	await win_w $((120 - b + 5))
 	prefixed M-Right
 	prefixed M-Right
-	[ "$(width)" = $((b + 5)) ]
-	[ "$(win_w)" = $((115 - b)) ]
+	await width $((b + 5))
+	await win_w $((115 - b))
 }
 
 @test "the sidebar width clamps at 10, at 200 and below the client width" {
 	attach 250 40
 	t set-option -t s side-status-width 12
 	prefixed M-Left
-	[ "$(width)" = 10 ]
+	await width 10
 	prefixed M-Left
-	[ "$(width)" = 10 ]
+	await width 10
 	t set-option -t s side-status-width 198
 	prefixed M-Right
-	[ "$(width)" = 200 ]
+	await width 200
 	prefixed M-Right
-	[ "$(width)" = 200 ]
+	await width 200
 }
 
 @test "the sidebar width stops one column short of the client width" {
 	cols=$(($(base) + 3))
 	attach "$cols" 20
 	prefixed M-Right
-	[ "$(width)" = $((cols - 1)) ]
+	await width $((cols - 1))
 	prefixed M-Right
-	[ "$(width)" = $((cols - 1)) ]
-	[ "$(win_w)" = 1 ]
+	await width $((cols - 1))
+	await win_w 1
 }
 
 @test "a right sidebar mirrors the keys: its edge pane's M-Right narrows, M-Left widens" {
@@ -194,10 +205,17 @@ win_w() { t display-message -p -t s: '#{window_width}'; }
 	t select-pane -t "$(t list-panes -t s:1 -F '#{pane_id} #{pane_left}' | sort -k2 -n | tail -n1 | cut -d' ' -f1)"
 	b=$(base)
 	prefixed M-Right
-	[ "$(width)" = $((b - 5)) ]
+	await width $((b - 5))
 	prefixed M-Left
+	prefixed M-Left
+	await width $((b + 5))
+	# The leftmost pane is not the right sidebar's edge: M-Left is a plain resize.
+	left=$(t list-panes -t s:1 -F '#{pane_id} #{pane_left}' | sort -k2 -n | head -n1 | cut -d' ' -f1)
+	t select-pane -t "$left"
+	before=$(t display-message -p -t "$left" '#{pane_width}')
 	prefixed M-Left
 	[ "$(width)" = $((b + 5)) ]
+	[ "$(t display-message -p -t "$left" '#{pane_width}')" != "$before" ]
 }
 
 @test "a pane off the sidebar's edge resizes as the stock bind does" {
@@ -207,11 +225,11 @@ win_w() { t display-message -p -t s: '#{window_width}'; }
 	t select-pane -t "$right"
 	before=$(t display-message -p -t "$right" '#{pane_width}')
 	prefixed M-Left
-	[ "$(width)" = "$(base)" ]
+	await width "$(base)"
 	[ "$(t display-message -p -t "$right" '#{pane_width}')" = $((before + 5)) ]
 	# The left sidebar's far edge is not the right pane's: M-Right is a plain resize too.
 	prefixed M-Right
-	[ "$(width)" = "$(base)" ]
+	await width "$(base)"
 }
 
 @test "a floating pane at the sidebar's edge is not resized as the sidebar" {
@@ -221,7 +239,7 @@ win_w() { t display-message -p -t s: '#{window_width}'; }
 	t select-pane -t "$float"
 	prefixed M-Left
 	prefixed M-Right
-	[ "$(width)" = "$(base)" ]
+	await width "$(base)"
 }
 
 @test "a bridge pane at the sidebar's edge is not resized as the sidebar" {
@@ -231,18 +249,18 @@ win_w() { t display-message -p -t s: '#{window_width}'; }
 	t set-option -p -t "$pane" @bridge_pane %9
 	prefixed M-Left
 	prefixed M-Right
-	[ "$(width)" = "$(base)" ]
+	await width "$(base)"
 }
 
 @test "a reflow and a config reload keep the keyboard-adjusted width" {
 	attach 120 40
 	b=$(base)
 	prefixed M-Left
-	[ "$(width)" = $((b - 5)) ]
+	await width $((b - 5))
 	reflow=$(t show -gv @reflow_bin)
 	t run-shell "$reflow s 120 --force"
-	[ "$(width)" = $((b - 5)) ]
+	await width $((b - 5))
 	t source-file "$(t display-message -p '#{config_files}' | cut -d, -f1)"
 	[ "$(base)" = "$b" ]
-	[ "$(width)" = $((b - 5)) ]
+	await width $((b - 5))
 }
