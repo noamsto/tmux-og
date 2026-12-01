@@ -7,6 +7,7 @@ setup_lib_enrich() {
 		-e 's/@providers@/linear github/g' \
 		-e 's/@enrich_icon_linear@/L/g' \
 		-e 's/@enrich_icon_github@/G/g' \
+		-e 's/@enrich_icon_pr@/R/g' \
 		scripts/lib-enrich.sh >"$tmp"
 	# shellcheck source=/dev/null
 	source "$tmp"

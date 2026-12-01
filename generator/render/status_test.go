@@ -134,9 +134,12 @@ func TestBridgeOptsShape(t *testing.T) {
 	}
 }
 
-// The tag is a pure tmux format, so the only honest test is tmux evaluating it:
-// a substring check passes with the comparison inverted.
-func TestCrewRepoTagEvaluates(t *testing.T) {
+// scratchTmux starts nothing itself: it returns a runner for a private server
+// (socket name sock) with its own TMUX_TMPDIR, status and data dirs, killed at
+// cleanup, plus the scratch dir. It skips when tmux is absent unless
+// OG_REQUIRE_TMUX is set.
+func scratchTmux(t *testing.T, sock string) (string, func(args ...string) string) {
+	t.Helper()
 	tmuxBin, err := exec.LookPath("tmux")
 	if err != nil {
 		if os.Getenv("OG_REQUIRE_TMUX") != "" {
@@ -157,13 +160,13 @@ func TestCrewRepoTagEvaluates(t *testing.T) {
 	env := append(os.Environ(), "TMUX_TMPDIR="+dir, "TMUX=",
 		"CLAUDE_STATUS_DIR="+filepath.Join(dir, "status"), "XDG_DATA_HOME="+filepath.Join(dir, "data"))
 	t.Cleanup(func() {
-		kill := exec.Command(tmuxBin, "-L", "crewrepo", "kill-server") //nolint:gosec // tmux path from LookPath
+		kill := exec.Command(tmuxBin, "-L", sock, "kill-server") //nolint:gosec // tmux path from LookPath
 		kill.Env = env
 		_ = kill.Run()
 	})
-	run := func(args ...string) string {
+	return dir, func(args ...string) string {
 		t.Helper()
-		cmd := exec.Command(tmuxBin, append([]string{"-f", "/dev/null", "-L", "crewrepo"}, args...)...) //nolint:gosec // tmux path from LookPath, args are test literals
+		cmd := exec.Command(tmuxBin, append([]string{"-f", "/dev/null", "-L", sock}, args...)...) //nolint:gosec // tmux path from LookPath, args are test literals
 		cmd.Env = env
 		out, err := cmd.CombinedOutput()
 		if err != nil {
@@ -171,6 +174,12 @@ func TestCrewRepoTagEvaluates(t *testing.T) {
 		}
 		return strings.TrimSpace(string(out))
 	}
+}
+
+// The tag is a pure tmux format, so the only honest test is tmux evaluating it:
+// a substring check passes with the comparison inverted.
+func TestCrewRepoTagEvaluates(t *testing.T) {
+	dir, run := scratchTmux(t, "crewrepo")
 	sessDir := filepath.Join(dir, "tmux-og")
 	if err := os.Mkdir(sessDir, 0o755); err != nil {
 		t.Fatal(err)
@@ -200,7 +209,15 @@ func TestCrewRepoTagEvaluates(t *testing.T) {
 	}
 	run("set-option", "-w", "-t", "probe:", "@bridge_placed", "1")
 	if got := eval(); got != "" {
-		t.Errorf("placed mirror: %q, want empty (host badge already shows origin)", got)
+		t.Errorf("placed mirror with neither @bridge_repo nor a placed repo: %q, want empty (not %q)", got, ".")
+	}
+	run("set-option", "-w", "-t", "probe:", "@bridge_repo", "noamsto/nix-config")
+	if got := eval(); !strings.Contains(got, "nix-config ") || strings.Contains(got, "dispatcher") {
+		t.Errorf("placed mirror, @bridge_repo noamsto/nix-config: %q, want the short repo name and not @crew_repo", got)
+	}
+	run("set-option", "-w", "-t", "probe:", "@bridge_repo", "noamsto/tmux-og")
+	if got := eval(); got != "" {
+		t.Errorf("placed mirror, @bridge_repo equal to the session repo: %q, want empty", got)
 	}
 }
 

@@ -61,7 +61,7 @@ var fieldDocs = map[string]string{
 		"Not yet wired into og generate's output off-Nix (Nix path bakes these into scripts directly) — editing this here currently has no effect.",
 	"enrich.pr_check_refresh_seconds": "How often to poll the more expensive PR CI-check rollup, in seconds. " +
 		"Not yet wired into og generate's output off-Nix (Nix path bakes these into scripts directly) — editing this here currently has no effect.",
-	"enrich.icons": "Overrides for the enrichment glyphs (linear, github, pending, success, failure, merged, closed, conflict, draft). Keys are icon names.",
+	"enrich.icons": "Overrides for the enrichment glyphs (linear, github, pr, pending, success, failure, merged, closed, conflict, draft). Keys are icon names.",
 
 	"notifications.enable": "Whether to wire up desktop notifications for tmux bell and activity events.",
 
@@ -77,6 +77,10 @@ var fieldDocs = map[string]string{
 	"resume.carousel": "Whether the image carousel reopens automatically for a restored pane, replaying images from the resumed Claude session's transcript.",
 
 	"dwindle.enable": "Dwindle auto-balance: when a pane closes, even out the split group it leaves. prefix + A toggles it per window.",
+
+	"window_list.placement": "Where the window list lives: side (tmux's side status line when the running tmux supports it, else the top bar) or top (the multi-row top bar).",
+	"window_list.side":      "Which edge the side window list sits on: left or right.",
+	"window_list.width":     "Width of the side window list in columns (10 to 200).",
 
 	"process_icons": "Per-process-name icon overrides shown in window tabs and the status line. " +
 		"Real defaults live only in config/process-icons.nix (Nix-only data) — this stays empty off-Nix; see that file.",
@@ -164,6 +168,12 @@ func Render() (string, error) {
 
 	b.WriteString("[dwindle]\n")
 	writeCommented(&b, "enable", boolLit(d.Dwindle.Enable), "dwindle.enable")
+	b.WriteString("\n")
+
+	b.WriteString("[window_list]\n")
+	writeCommented(&b, "placement", strLit(d.WindowList.Placement), "window_list.placement")
+	writeCommented(&b, "side", strLit(d.WindowList.Side), "window_list.side")
+	writeCommented(&b, "width", intLit(d.WindowList.Width), "window_list.width")
 	b.WriteString("\n")
 
 	writeCommentedTable(&b, "[process_icons]", "process_icons")

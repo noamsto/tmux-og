@@ -1,0 +1,26 @@
+direction: right
+dispatcher: dispatcher dispatch.sh {
+  label: "dispatch.sh\nnew-window -n dir\n(automatic-rename off)"
+}
+opts: window options {
+  label: "@crew_repo @crew_name\n@issue_id @bridge_repo\n@bridge_host @pr_*"
+}
+reflow: scripts/tmux-reflow-windows.sh {
+  label: "tmux-reflow-windows.sh\nstamps @window_label_*\ngrid of 3-4 status rows"
+}
+fmt: config/tmux.conf.tmpl {
+  label: "status-format[1]\ncrewRepoTag skips\n@bridge_placed"
+}
+bar: top bar {
+  label: "top bar columns\ntitles truncate\nat 10+ windows"
+}
+dispatcher -> opts: stamps
+opts -> reflow: FMT read
+reflow -> fmt: label stamps
+fmt -> bar: renders
+reflow -> bar: grid columns
+gap: gap {
+  label: "no side-status use\nPR chip uses #\nplaced mirror: no repo tag"
+  style.stroke-dash: 3
+}
+bar -> gap

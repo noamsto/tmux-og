@@ -11,6 +11,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/noamsto/tmux-og/picker/clientarea"
 )
 
 // revealQueue is a mutex-guarded set of local window ids a local client has
@@ -79,10 +81,11 @@ func (q *revealQueue) take() []string {
 // attaches of the same client NAME apart — a detach/reattach gets a fresh
 // created stamp, and that is what a re-attach needs to look like a reveal
 // again rather than an unchanged view. client_flags and client_activity trail
-// for activityRows; the width/height/status tail feeds clientGeoms, watchReveal's
-// geometry signal to the resize watcher (#1266). clientViews reads only the
-// first four fields.
-const clientViewsFormat = "#{client_control_mode}|#{client_name}|#{client_created}|#{window_id}|#{client_flags}|#{client_activity}|#{client_width}|#{client_height}|#{status}"
+// for activityRows; the width/height/status/sidebar tail feeds clientGeoms,
+// watchReveal's geometry signal to the resize watcher (#1266). The sidebar field
+// is the side-status columns tmux draws (clientarea.SidebarWidthFormat), so toggling the
+// sidebar moves the signal. clientViews reads only the first four fields.
+const clientViewsFormat = "#{client_control_mode}|#{client_name}|#{client_created}|#{window_id}|#{client_flags}|#{client_activity}|#{client_width}|#{client_height}|#{status}|" + clientarea.SidebarWidthFormat
 
 // clientViewsArgs returns the list-clients argv for sess.
 func clientViewsArgs(sess string) []string {
@@ -116,9 +119,10 @@ func clientViews(out string) map[string]string {
 
 // activityRows parses the same list-clients output as clientViews into one
 // activityRow per non-control client, skipping blank and malformed lines and
-// rows whose activity stamp is missing or unparsable. clientViewsFormat now
-// carries a width/height/status tail, so a well-formed row has all nine fields;
-// a six-field row predates the tail and is malformed (#1266).
+// rows whose activity stamp is missing or unparsable. clientViewsFormat carries
+// a width/height/status/sidebar tail, so a well-formed row has ten fields; a
+// nine-field row predates the sidebar and still parses, a six-field row predates
+// the geometry tail and is malformed (#1266).
 func activityRows(out string) []activityRow {
 	var rows []activityRow
 	for line := range strings.SplitSeq(out, "\n") {
@@ -126,8 +130,8 @@ func activityRows(out string) []activityRow {
 		if line == "" {
 			continue
 		}
-		fields := strings.SplitN(line, "|", 9)
-		if len(fields) != 9 || fields[0] == "1" {
+		fields := strings.SplitN(line, "|", 10)
+		if len(fields) < 9 || fields[0] == "1" {
 			continue
 		}
 		stamp, err := strconv.ParseInt(fields[5], 10, 64)
@@ -166,7 +170,7 @@ func (g *geomSignal) take() bool {
 }
 
 // clientGeoms maps each non-control view's "<name>|<created>" identity to its
-// "<width>|<height>|<status>" geometry, skipping control-mode and malformed
+// "<width>|<height>|<status>[|<sidebar>]" geometry, skipping control-mode and malformed
 // rows. watchReveal diffs successive polls with maps.Equal: a resize, a
 // status-line count change and an attach or detach all move the map (#1266).
 func clientGeoms(out string) map[string]string {
@@ -176,11 +180,11 @@ func clientGeoms(out string) map[string]string {
 		if line == "" {
 			continue
 		}
-		fields := strings.SplitN(line, "|", 9)
-		if len(fields) != 9 || fields[0] == "1" {
+		fields := strings.SplitN(line, "|", 10)
+		if len(fields) < 9 || fields[0] == "1" {
 			continue
 		}
-		geoms[fields[1]+"|"+fields[2]] = fields[6] + "|" + fields[7] + "|" + fields[8]
+		geoms[fields[1]+"|"+fields[2]] = strings.Join(fields[6:], "|")
 	}
 	return geoms
 }

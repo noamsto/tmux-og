@@ -155,3 +155,11 @@ func TestBridgedFloatToolIsKeyPlusBody(t *testing.T) {
 		t.Fatalf("btopBind =\n%q\nwant\n%q", got, want)
 	}
 }
+
+// The Nix table in config/tmux.conf.nix carries the same default; the
+// extraction check diffs the two renderings, this pins the Go side.
+func TestEnrichIconDefaultsPRGlyph(t *testing.T) {
+	if got := enrichIconDefaults["pr"]; got != "" {
+		t.Errorf(`enrichIconDefaults["pr"] = %U, want U+F407 (nf-oct-git_pull_request)`, []rune(got))
+	}
+}

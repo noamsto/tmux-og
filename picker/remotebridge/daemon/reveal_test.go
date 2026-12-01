@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/noamsto/tmux-og/picker/clientarea"
 	"github.com/noamsto/tmux-og/picker/remotebridge/graphics"
 	"github.com/noamsto/tmux-og/picker/remotebridge/wire"
 )
@@ -250,6 +251,38 @@ func TestClientGeomsSkipsControlAndMalformed(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("clientGeoms = %v, want %v", got, want)
+	}
+}
+
+func TestClientViewsFormatCarriesSidebarWidthLast(t *testing.T) {
+	if !strings.HasSuffix(clientViewsFormat, "|#{status}|"+clientarea.SidebarWidthFormat) {
+		t.Fatalf("clientViewsFormat = %q, want the sidebar width as its last field", clientViewsFormat)
+	}
+}
+
+func TestClientGeomsAndActivityRowsSidebarField(t *testing.T) {
+	out := strings.Join([]string{
+		"0|tty0|100|@7|focused|5|80|24|attached|36",
+		"0|tty1|200|@7|focused|6|80|24|attached|0",
+		"0|tty2|300|@7|focused|7|80|24|attached", // old nine-field row
+	}, "\n") + "\n"
+
+	wantGeoms := map[string]string{
+		"tty0|100": "80|24|attached|36",
+		"tty1|200": "80|24|attached|0",
+		"tty2|300": "80|24|attached",
+	}
+	if got := clientGeoms(out); !reflect.DeepEqual(got, wantGeoms) {
+		t.Fatalf("clientGeoms = %v, want %v", got, wantGeoms)
+	}
+	if got := activityRows(out); len(got) != 3 {
+		t.Fatalf("activityRows kept %d rows, want 3: %v", len(got), got)
+	}
+	// A sidebar toggle alone moves the geometry map.
+	off := "0|tty0|100|@7|focused|5|80|24|attached|0\n"
+	on := "0|tty0|100|@7|focused|5|80|24|attached|36\n"
+	if reflect.DeepEqual(clientGeoms(off), clientGeoms(on)) {
+		t.Fatal("clientGeoms did not change when the sidebar width did")
 	}
 }
 

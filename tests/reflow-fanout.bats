@@ -56,7 +56,7 @@ setup() {
 	lenrich="$TDIR/lib-enrich.sh"
 	sed \
 		-e 's/@providers@/linear github/g' \
-		-e 's/@enrich_icon_linear@/L/g' -e 's/@enrich_icon_github@/G/g' \
+		-e 's/@enrich_icon_linear@/L/g' -e 's/@enrich_icon_github@/G/g' -e 's/@enrich_icon_pr@/R/g' \
 		-e 's/@enrich_icon_pending@/P/g' -e 's/@enrich_icon_success@/S/g' \
 		-e 's/@enrich_icon_failure@/F/g' -e 's/@enrich_icon_merged@/M/g' \
 		-e 's/@enrich_icon_closed@/X/g' -e 's/@enrich_icon_conflict@/C/g' \
@@ -403,6 +403,47 @@ stamp_placed() {
 	[ "$(tmux show -v @window_per)" -lt 2 ]
 }
 
+@test "a placed mirror's @bridge_repo short name is charged to its row" {
+	tmux set -g @icon_remote "R"
+	tmux new-window -d
+	stamp_mirror 0 aaaa "" ""
+	stamp_placed 1 lab
+
+	# Control: "R lab " plus the two ids fills the 61-wide row exactly.
+	bash "$REFLOW" S 61 --force >/dev/null 2>&1
+	[ "$(tmux show -v @reflow_lines)" -eq 2 ]
+	[ "$(tmux show -v @window_per)" -eq 2 ]
+
+	# "nix-config " (the short name of owner/name) no longer fits it.
+	tmux set -wq -t S:1 @bridge_repo noamsto/nix-config
+	bash "$REFLOW" S 61 --force >/dev/null 2>&1
+	[ "$(tmux show -v @window_per)" -lt 2 ]
+}
+
+@test "a placed mirror draws its @bridge_repo short name in the grid, unless it is the session's repo" {
+	local i own
+	tmux set -g @icon_remote "R"
+	for i in 1 2 3 4 5; do tmux new-window -d; done
+	for i in 0 1 2 3 4 5; do
+		tmux set -wq -t "S:$i" @branch "feat/a-long-branch-name-number-$i-with-plenty-of-room-to-clip-here"
+	done
+	own="$(tmux display-message -t S:0 -p '#{b:session_path}')"
+	stamp_placed 1 lab
+	tmux set -wq -t S:1 @bridge_repo noamsto/nix-config
+	stamp_placed 2 lab
+	tmux set -wq -t S:2 @bridge_repo "noamsto/$own"
+	stamp_placed 3 lab
+	# A placed window never takes @crew_repo, and without @bridge_repo has no tag.
+	tmux set -wq -t S:3 @crew_repo foreignrepo
+
+	bash "$REFLOW" S 140 --force >/dev/null 2>&1
+
+	[ "$(tmux show-options -t S -qv status)" -ge 3 ]
+	[ "$(tmux show -wv -t S:1 @window_repo_disp)" = "nix-config " ]
+	[ -z "$(tmux show -wv -t S:2 @window_repo_disp)" ]
+	[ -z "$(tmux show -wv -t S:3 @window_repo_disp)" ]
+}
+
 @test "a dedicated mirror window gets no host badge" {
 	tmux set -g @icon_remote "R"
 	tmux set -wq -t S:0 @bridge_win 1
@@ -440,7 +481,7 @@ stamp_placed() {
 	# No recorded branch is not evidence of a move, so the stamp — and the PR
 	# segment that rode it — still renders.
 	[ "$(tmux show -wv -t S:1 @window_label_id)" = "G #123" ]
-	[ "$(tmux show -wv -t S:1 @window_pr_num)" = "#5" ]
+	[ "$(tmux show -wv -t S:1 @window_pr_num)" = "R5" ]
 }
 
 @test "a stamp naming a different branch is still suppressed" {
@@ -459,6 +500,41 @@ stamp_placed() {
 	# window's own branch (bare number, no '#') and the PR goes with it.
 	[ "$(tmux show -wv -t S:1 @window_label_id)" = "G 123" ]
 	[ -z "$(tmux show -wv -t S:1 @window_pr_num)" ]
+}
+
+@test "an empty @branch does not drop the issue stamp (worktree-named pane path)" {
+	# update-icons leaves @branch empty when git fails for the pane path; the
+	# label must keep the id instead of falling back to the worktree directory's
+	# basename.
+	mkdir -p "$TDIR/wt/feat-99-x"
+	tmux new-window -d -c "$TDIR/wt/feat-99-x"
+	tmux set -wq -t S:1 @issue_id "#99"
+	tmux set -wq -t S:1 @issue_title "Ninety nine"
+	tmux set -wq -t S:1 @issue_branch feat/99-x
+	[ -z "$(tmux show -wv -t S:1 @branch)" ]
+
+	bash "$REFLOW" S 200 --force >/dev/null 2>&1
+
+	[ "$(tmux show -wv -t S:1 @window_label_id)" = "G #99" ]
+	[ "$(tmux show -wv -t S:1 @window_label_rest_long)" = " Ninety nine" ]
+}
+
+@test "a pane that moves out of its repo (@branch goes empty) keeps its issue stamp" {
+	mkdir -p "$TDIR/plain"
+	tmux new-window -d -c "$TDIR/plain"
+	tmux set -wq -t S:1 @issue_id "#99"
+	tmux set -wq -t S:1 @issue_title "Ninety nine"
+	tmux set -wq -t S:1 @issue_branch feat/99-x
+	tmux set -wq -t S:1 @branch feat/99-x
+
+	bash "$REFLOW" S 200 --force >/dev/null 2>&1
+	[ "$(tmux show -wv -t S:1 @window_label_id)" = "G #99" ]
+
+	# The pane leaves the repo: update-icons writes an empty @branch.
+	tmux set -wq -t S:1 @branch ""
+	bash "$REFLOW" S 200 --force >/dev/null 2>&1
+
+	[ "$(tmux show -wv -t S:1 @window_label_id)" = "G #99" ]
 }
 
 @test "a PR badge appearing clips the widest label instead of adding a row" {
@@ -534,6 +610,29 @@ stamp_placed() {
 	[ "$(tmux show -wv -t S:2 @window_pr_pad)" = "      " ]
 	[ -z "$(tmux show -wv -t S:1 @window_pr_pad)" ]
 	[ -z "$(tmux show -wv -t S:3 @window_pr_pad)" ]
+}
+
+@test "a multi-cell PR icon is charged to its column at the drawn width" {
+	# The badge is drawn as " <glyph> " + ENRICH_ICON_PR + "<n>", not with the
+	# '#' the stored badge carries: a user-set icon wider than one cell must
+	# widen the column, or it pushes every slot to its right.
+	sed -i 's/^ENRICH_ICON_PR=.*/ENRICH_ICON_PR="PR"/' "$TDIR/lib-enrich.sh"
+	tmux set -wq -t S:0 @branch "feat/alpha-branch"
+	local i
+	for i in 1 2 3; do
+		tmux new-window -d
+		tmux set -wq -t "S:$i" @branch "feat/branch-number-$i"
+	done
+	tmux set -wq -t S:0 @pr_number 12
+	tmux set -wq -t S:0 @pr_state open
+	tmux set -wq -t S:0 @pr_check_state success
+	tmux set -wq -t S:0 @pr_glyph S
+
+	bash "$REFLOW" S 100 --force >/dev/null 2>&1
+
+	[ "$(tmux show -wv -t S:0 @window_pr_num)" = "PR12" ]
+	# " S " + "PR12" is 7 cells; S:2 shares the column and pads the whole width.
+	[ "$(tmux show -wv -t S:2 @window_pr_pad)" = "       " ]
 }
 
 @test "a grid with cells to spare renders past the label cap" {

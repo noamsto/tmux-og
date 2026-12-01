@@ -1,0 +1,28 @@
+direction: right
+opts: window options {
+  label: "@crew_repo @bridge_repo\n@crew_name @bridge_host\n@issue_id @pr_*"
+}
+gen: generator/render {
+  label: "sidebar.go\nSideStatusBlock behind\n%if \"#{side-status}\" (NEW)"
+}
+conf: tmux.conf {
+  label: "side-status-format\n@og_side_status marker (NEW)"
+}
+reflow: tmux-reflow-windows.sh {
+  label: "marker in @reflow_key (NEW)\nsidebar mode: status on,\nside-status left|right|off\nkeeps stamping labels"
+}
+side: side status line {
+  label: "one row per window\ntitle cut first, chip kept\nclick selects (default bind)"
+}
+topbar: top bar fallback {
+  label: "unchanged without side-status\nrepo tag from @bridge_repo (NEW)\nPR glyph U+F407 (NEW)"
+}
+bridge: bridge mirror sizing {
+  label: "clientarea: subtract sidebar\nonly while tmux draws it (NEW)"
+}
+opts -> gen: rendered by
+gen -> conf: emits
+conf -> reflow: marker
+reflow -> side: sets side-status
+reflow -> topbar: marker off / unset
+side -> bridge: visible width

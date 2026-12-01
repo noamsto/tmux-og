@@ -370,6 +370,11 @@ set -g @window_split 999
 set -g @window_split2 999
 set -g @window_split3 999
 
+# The window list as a sidebar. %if on the live #{side-status}, not a build-time
+# check: a resident server can predate this binary (#407) and would reject the
+# option. @og_side_status is the marker tmux-reflow-windows reads.
+{{.SideStatusBlock}}
+
 # Read by the CC plugin's UserPromptSubmit hook to gate the window-naming
 # nudge (programs.tmux-og.aiNaming.enable).
 set -g @ai_naming "{{.AINamingFlag}}"

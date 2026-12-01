@@ -336,3 +336,68 @@ func TestDefaultPath(t *testing.T) {
 		}
 	})
 }
+
+func TestWindowListDefaultsAndExplicit(t *testing.T) {
+	tests := []struct {
+		name      string
+		body      string
+		placement string
+		side      string
+		width     int
+	}{
+		{"absent", minimal, "side", "left", 36},
+		{"explicit", minimal + "\n[window_list]\nplacement = \"top\"\nside = \"right\"\nwidth = 40\n", "top", "right", 40},
+		{"width only", minimal + "\n[window_list]\nwidth = 10\n", "side", "left", 10},
+		{"max width", minimal + "\n[window_list]\nwidth = 200\n", "side", "left", 200},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c, err := Load(write(t, tt.body))
+			if err != nil {
+				t.Fatal(err)
+			}
+			w := c.WindowList
+			if w.Placement != tt.placement || w.Side != tt.side || w.Width != tt.width {
+				t.Fatalf("window_list = %+v, want %s/%s/%d", w, tt.placement, tt.side, tt.width)
+			}
+		})
+	}
+}
+
+func TestWindowListDefaultsFunc(t *testing.T) {
+	c, err := Defaults()
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := c.WindowList
+	if w.Placement != "side" || w.Side != "left" || w.Width != 36 {
+		t.Fatalf("window_list = %+v, want side/left/36", w)
+	}
+}
+
+func TestWindowListRejected(t *testing.T) {
+	tests := []struct {
+		name string
+		body string
+		want string
+	}{
+		{"bad placement", "\n[window_list]\nplacement = \"bottom\"\n", `window_list.placement: "bottom" is not one of side, top`},
+		{"empty placement", "\n[window_list]\nplacement = \"\"\n", `window_list.placement: "" is not one of`},
+		{"bad side", "\n[window_list]\nside = \"middle\"\n", `window_list.side: "middle" is not one of left, right`},
+		{"zero width", "\n[window_list]\nwidth = 0\n", "window_list.width: 0 is not between 10 and 200"},
+		{"width 9", "\n[window_list]\nwidth = 9\n", "window_list.width: 9 is not between 10 and 200"},
+		{"width 201", "\n[window_list]\nwidth = 201\n", "window_list.width: 201 is not between 10 and 200"},
+		{"negative width", "\n[window_list]\nwidth = -5\n", "window_list.width: -5 is not between 10 and 200"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := Load(write(t, minimal+tt.body))
+			if err == nil {
+				t.Fatal("Load succeeded, want error")
+			}
+			if !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("error = %q, want it to contain %q", err, tt.want)
+			}
+		})
+	}
+}

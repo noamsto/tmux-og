@@ -115,6 +115,7 @@ setup() {
 		-e 's/@providers@/linear github/g' \
 		-e 's/@enrich_icon_linear@/L/g' \
 		-e 's/@enrich_icon_github@/G/g' \
+		-e 's/@enrich_icon_pr@/R/g' \
 		-e 's/@enrich_icon_pending@/P/g' \
 		-e 's/@enrich_icon_success@/S/g' \
 		-e 's/@enrich_icon_failure@/F/g' \

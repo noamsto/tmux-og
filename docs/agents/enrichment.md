@@ -131,7 +131,7 @@ options' values, writers and readers are tabled in [pr-options.md](pr-options.md
   `--limit` raised past the fork PRs that could share the name. The field is
   stripped before the answer is cached, so the cached JSON shape is unchanged.
   A window already stamped with a fork PR clears to no PR on the next refresh.
-- **Icons:** override the 9 glyphs (linear/github/pending/success/failure/
+- **Icons:** override the 10 glyphs (linear/github/pr/pending/success/failure/
   merged/closed/conflict/draft) via `enrich.icons`; defaults are nerd-font
   glyphs. The `#` escape: Nix replaces `#` with `##` in icon values for tmux
   format safety.
@@ -172,6 +172,12 @@ options' values, writers and readers are tabled in [pr-options.md](pr-options.md
   not user-configurable.
 - **Display test:** `./tests/test-display.sh` after `nix build .#default`
   (manual; not in `nix flake check`).
+- **A stamp is dropped only on positive evidence of a move.** `tmux-reflow-windows`
+  drops a window's `@issue_*`/PR segment from its label only when `@issue_branch`
+  and `@branch` are both non-empty and differ. An empty `@branch` (`tmux-update-icons`
+  writes `""` when `git -C <pane_path>` fails or the pane is outside any repo, and
+  it persists) keeps the id; dropping it left the label as the worktree directory basename.
+  Pinned by `tests/reflow-fanout.bats`.
 
 ## Window cwd tracking
 

@@ -82,15 +82,25 @@ func bridgeOpts() map[string]string {
 	return m
 }
 
-// crewRepoTag is the repo badge on a worker window whose repo is not the
-// session's: @crew_repo (stamped by the dispatcher) set and different from the
-// session directory's basename. It stays off a placed mirror, which already
-// carries its origin in the host badge. The colour is the per-repo hash
-// tmux-reflow-windows stamps in @window_repo_color, peach when unstamped.
+// crewRepoName is the repo a window belongs to: @crew_repo (stamped by the
+// dispatcher) on a local window, the short name of @bridge_repo (the daemon's
+// validated owner/name) on a placed mirror. The inner guard matters: b: of an
+// empty value is ".", which would read as a repo.
+const crewRepoName = "#{?#{@bridge_placed},#{?#{@bridge_repo},#{b:@bridge_repo},},#{@crew_repo}}"
+
+// crewRepoShown is the visibility predicate of crewRepoTag, on its own so the
+// side-status width probe can reuse it.
+const crewRepoShown = "#{&&:" + crewRepoName + ",#{!=:" + crewRepoName + ",#{b:session_path}}}"
+
+// crewRepoTag is the repo badge on a window whose repo is not the session's:
+// crewRepoName set and different from the session directory's basename. A
+// placed mirror shows it too, beside its host badge. The colour is the per-repo
+// hash tmux-reflow-windows stamps in @window_repo_color, peach when unstamped.
 // The visibility predicate is repeated in that script's FMT field (it charges
-// the tag's width): change both together. Unescaped commas, as
-// in bridgeOpts: the style commas are '#,'-escaped, the conditional's are not.
-const crewRepoTag = "#{?#{&&:#{@crew_repo},#{&&:#{!:#{@bridge_placed}},#{!=:#{@crew_repo},#{b:session_path}}}},#[fg=#{?#{@window_repo_color},#{E:@window_repo_color},#{@og_c_host_peach}}#,bg=#{@thm_bg}]#{@crew_repo} #{?window_active,#[fg=#{@thm_mauve}#,bg=#{@thm_bg}#,bold],#[fg=#{@thm_subtext_0}#,bg=#{@thm_bg}]},}"
+// the tag's width) and inlined in config/tmux.conf.reference.nix: change all
+// together. Unescaped commas, as in bridgeOpts: the style commas are
+// '#,'-escaped, the conditional's are not.
+const crewRepoTag = "#{?" + crewRepoShown + ",#[fg=#{?#{@window_repo_color},#{E:@window_repo_color},#{@og_c_host_peach}}#,bg=#{@thm_bg}]" + crewRepoName + " #{?window_active,#[fg=#{@thm_mauve}#,bg=#{@thm_bg}#,bold],#[fg=#{@thm_subtext_0}#,bg=#{@thm_bg}]},}"
 
 // tickHookNames is the CLEAR list, not the set list — the setters below carry
 // their names inline, so the two lists are deliberately different lengths.

@@ -29,6 +29,7 @@ type Config struct {
 	AINaming      AINaming      `toml:"ai_naming"`
 	Resume        Resume        `toml:"resume"`
 	Dwindle       Dwindle       `toml:"dwindle"`
+	WindowList    WindowList    `toml:"window_list"`
 
 	// The merged map (process-icons.nix // extraProcessIcons), never the
 	// overrides alone — the defaults have exactly one home, on the Nix side.
@@ -96,10 +97,24 @@ type Dwindle struct {
 	Enable bool `toml:"enable"`
 }
 
+const (
+	windowListWidthDefault = 36
+	windowListWidthMin     = 10
+	windowListWidthMax     = 200
+)
+
+type WindowList struct {
+	Placement string `toml:"placement"`
+	Side      string `toml:"side"`
+	Width     int    `toml:"width"`
+}
+
 var (
 	copyModeLineNumbersValues = []string{"off", "default", "absolute", "relative", "hybrid"}
 	pickerLayoutValues        = []string{"preview", "list"}
 	splashRemoteValues        = []string{"full", "static", "skip"}
+	windowListPlacementValues = []string{"side", "top"}
+	windowListSideValues      = []string{"left", "right"}
 )
 
 // enumField pairs an enum key with the config/tmux.conf.nix argument default it
@@ -187,6 +202,9 @@ func (c *Config) applyDefaults(md *toml.MetaData) {
 	if !md.IsDefined("dwindle", "enable") {
 		c.Dwindle.Enable = true
 	}
+	if !md.IsDefined("window_list", "width") {
+		c.WindowList.Width = windowListWidthDefault
+	}
 }
 
 func (c *Config) enumFields() []enumField {
@@ -194,6 +212,8 @@ func (c *Config) enumFields() []enumField {
 		{[]string{"tmux", "copy_mode_line_numbers"}, &c.Tmux.CopyModeLineNumbers, copyModeLineNumbersValues, "off"},
 		{[]string{"picker", "layout"}, &c.Picker.Layout, pickerLayoutValues, "preview"},
 		{[]string{"splash", "remote"}, &c.Splash.Remote, splashRemoteValues, "full"},
+		{[]string{"window_list", "placement"}, &c.WindowList.Placement, windowListPlacementValues, "side"},
+		{[]string{"window_list", "side"}, &c.WindowList.Side, windowListSideValues, "left"},
 	}
 }
 
@@ -203,6 +223,10 @@ func (c *Config) validate() error {
 			return fmt.Errorf("config: %s: %q is not one of %s",
 				strings.Join(f.key, "."), *f.target, strings.Join(f.allowed, ", "))
 		}
+	}
+	if w := c.WindowList.Width; w < windowListWidthMin || w > windowListWidthMax {
+		return fmt.Errorf("config: window_list.width: %d is not between %d and %d",
+			w, windowListWidthMin, windowListWidthMax)
 	}
 	return c.checkVS16()
 }

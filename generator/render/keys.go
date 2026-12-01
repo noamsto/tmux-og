@@ -204,11 +204,12 @@ func k9sBind(p *paths.Paths) string {
 		`"command -v k9s >/dev/null 2>&1 && exec k9s || { echo 'k9s not found in PATH — add pkgs.k9s to programs.tmux-og.popupTools'; read -r; }" \; set -p @pane_label k9s`)
 }
 
-// enrichIconDefaults are the Nerd Font (Material Design) glyph defaults;
+// enrichIconDefaults are the Nerd Font glyph defaults;
 // config.toml carries the user's overrides alone, so the defaults live here.
 var enrichIconDefaults = map[string]string{
 	"linear":   "󰰍",
 	"github":   "󰊤",
+	"pr":       "", // nerd: nf-oct-git_pull_request (U+F407)
 	"pending":  "󰦖",
 	"success":  "󰗠",
 	"failure":  "󰀨",

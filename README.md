@@ -157,6 +157,26 @@ and reports the result in the status line). It is skipped for dispatcher grid wi
 zoomed windows and mirror windows (the remote balances), and tmux-remux
 restores keep their saved sizes.
 
+## Window list side bar
+
+On a tmux with `side-status` (the pinned next-3.9 has it) the window list is a
+sidebar, one row per window: codename, repo, host, issue id, title, state icon,
+age and PR chip. Clicking a row selects the window. The top bar keeps the
+session/host/repo/branch/model line. <kbd>prefix</kbd> <kbd>Z</kbd> hides and
+shows the sidebar.
+
+```nix
+programs.tmux-og.windowList = {
+  placement = "side"; # or "top": keep the window list in the top bar
+  side = "left";      # or "right"
+  width = 36;         # columns, 10-200
+};
+```
+
+Off-Nix, the same keys live under `[window_list]` in `config.toml`
+(`placement`, `side`, `width`). A tmux without `side-status` ignores the
+setting and keeps the multi-row top bar.
+
 ## Requirements
 
 - **Nerd Font terminal** — any terminal with a Nerd Font renders window icons correctly (Kitty, Alacritty, WezTerm, etc.)

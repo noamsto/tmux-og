@@ -501,7 +501,7 @@ build_reflow() {
 	sed -e 's/@ICON_MAP@//' -e 's/@FALLBACK_ICON@//' "$repo/scripts/lib-icons.sh" >"$tdir/lib-icons.sh"
 	sed \
 		-e 's/@providers@/linear github/g' \
-		-e 's/@enrich_icon_linear@/L/g' -e 's/@enrich_icon_github@/G/g' \
+		-e 's/@enrich_icon_linear@/L/g' -e 's/@enrich_icon_github@/G/g' -e 's/@enrich_icon_pr@/R/g' \
 		-e 's/@enrich_icon_pending@/P/g' -e 's/@enrich_icon_success@/S/g' \
 		-e 's/@enrich_icon_failure@/F/g' -e 's/@enrich_icon_merged@/M/g' \
 		-e 's/@enrich_icon_closed@/X/g' -e 's/@enrich_icon_conflict@/C/g' \
@@ -687,6 +687,24 @@ line1_has() {
 @test "local window: no host segment, border unchanged" {
 	title
 	[ "$(render "$WIN")" = "━━ #858 feat: full title ━━" ]
+}
+
+@test "placed mirror: the border host is @bridge_host, never the dispatcher's @crew_dispatcher_host" {
+	tmux setw -t "$WIN" @bridge_win 1
+	tmux setw -t "$WIN" @bridge_placed 1
+	tmux setw -t "$WIN" @bridge_host tp-g6
+	tmux setw -t "$WIN" @crew_dispatcher_host halo
+	out="$(render "$WIN")"
+	[[ $out == *"⇄ tp-g6"* ]]
+	[[ $out != *halo* ]]
+
+	# The only source of a dispatcher-origin host on the border: the
+	# dispatcher's own window-level format, which beats ours.
+	tmux setw -t "$WIN" pane-border-format ' #{@crew_name} · ⇄ #{@crew_dispatcher_host} '
+	tmux setw -t "$WIN" @crew_name coral
+	out="$(tmux -u display-message -p -t "$WIN" -F '#{E:pane-border-format}')"
+	[[ $out == *"⇄ halo"* ]]
+	[[ $out != *tp-g6* ]]
 }
 
 @test "a long remote host is charged against the title width" {
