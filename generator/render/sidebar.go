@@ -106,8 +106,10 @@ func newSideRowPieces(base string) sideRowPieces {
 // overflow the margin and another segment remains, so the right end (age, PR
 // chip) is never what tmux cuts and the repo tag is never the lone casualty
 // that would leave a bare index. Only the always-kept segments (index, codename,
-// host, issue id, icon, age, chip) can still overflow, on a sidebar narrower
-// than they are.
+// host, issue id, icon, age, chip, and a repo tag that is line 1's only segment)
+// can still overflow, on a sidebar narrower than they are. The row shape follows
+// window state including the icon, so a window whose foreground process gains or
+// loses an icon changes between one and two rows.
 func sideRow(current bool) string {
 	open := "#[range=window|#{window_index}]#[nobold]"
 	open2 := open

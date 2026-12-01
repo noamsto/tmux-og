@@ -289,7 +289,9 @@ window_opt() { t show-options -wv -t "s:$1" "$2" 2>/dev/null; }
 	done
 	# Without a client reflow exits on an empty width, hence the forced width.
 	t run-shell "$(t show -gv @reflow_bin) s 100 --force"
-	for n in {1..10}; do
+	# Window 1 stays out of the assertions: setup() opened it in the caller's
+	# directory, so its title and git state depend on where bats runs.
+	for n in {2..10}; do
 		for _ in {1..100}; do
 			[ -n "$(window_opt "$n" @window_label_rest_long)" ] && break
 			sleep 0.1
@@ -313,7 +315,7 @@ window_opt() { t show-options -wv -t "s:$1" "$2" 2>/dev/null; }
 	done <<<"${fmt//'#[nl]'/$'\n'}"
 
 	local want ones=0 title lead
-	for n in {1..10}; do
+	for n in {2..10}; do
 		title=$(window_opt "$n" @window_label_rest_long)
 		want=2
 		if [ "$n" -lt 9 ] &&

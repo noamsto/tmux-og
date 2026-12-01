@@ -298,6 +298,9 @@ func TestSideStatusRowLine2AlignsUnderLine1(t *testing.T) {
 		if want := utf8.RuneCountInString(prefix); indent != want {
 			t.Errorf("window %d line 2 = %q, indent %d, want %d (the cells of %q)", idx, line2, indent, want, prefix)
 		}
+		if got, want := strings.TrimSpace(line2), "title"+n; got != want {
+			t.Errorf("window %d line 2 text = %q, want %q", idx, got, want)
+		}
 	}
 }
 
@@ -364,6 +367,10 @@ func TestSideStatusRowWidths(t *testing.T) {
 	}
 	f.setW("1", "@bridge_host", "h")
 	f.setW("2", "@window_label_id", "")
+	// A 2-digit index widens "N: ", so the title budget must measure it.
+	f.run("new-window", "-d", "-t", "side:10")
+	f.setW("10", "@window_label_rest_long", long)
+	f.setW("10", "@window_label_id", "#7")
 	for _, zoomed := range []bool{false, true} {
 		if zoomed {
 			f.zoom("2")
@@ -371,7 +378,7 @@ func TestSideStatusRowWidths(t *testing.T) {
 		for _, width := range []int{20, cfgWidth, 60} {
 			f.run("set-option", "-g", "side-status-width", strconv.Itoa(width))
 			for _, e := range f.entries(t) {
-				if want := map[int]int{0: 2, 1: 2, 2: 1}[e.idx]; len(e.rows) != want {
+				if want := map[int]int{0: 2, 1: 2, 2: 1, 10: 2}[e.idx]; len(e.rows) != want {
 					t.Errorf("zoomed %v width %d window %d: %d rows, want %d", zoomed, width, e.idx, len(e.rows), want)
 				}
 				for _, row := range e.rows {
@@ -381,6 +388,37 @@ func TestSideStatusRowWidths(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// Each metadata source alone takes a plain window to two rows, with its value on
+// line 1.
+func TestSideStatusRowEachMetadataMakesTwoRows(t *testing.T) {
+	cases := []struct {
+		name  string
+		stamp func(f *sideFixture)
+		want  string
+	}{
+		{"icon", func(f *sideFixture) { f.setW("2", "@window_icon_display", "ICOX") }, "ICOX"},
+		{"age", func(f *sideFixture) { f.setW("2", "@window_claude_ago", "agoX") }, "agoX"},
+		{"chip", func(f *sideFixture) { f.stampChip("2", "2003") }, prIcon + "2003"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newSideFixture(t)
+			f.plainWindow("2")
+			if rows := f.entry(t, 2); len(rows) != 1 {
+				t.Fatalf("plain window draws %d rows, want 1: %q", len(rows), rows)
+			}
+			tc.stamp(f)
+			rows := f.entry(t, 2)
+			if len(rows) != 2 {
+				t.Fatalf("window with only %s draws %d rows, want 2: %q", tc.name, len(rows), rows)
+			}
+			if got := plain(rows[0]); !strings.Contains(got, tc.want) {
+				t.Errorf("line 1 = %q, want it to contain %q", got, tc.want)
+			}
+		})
 	}
 }
 
