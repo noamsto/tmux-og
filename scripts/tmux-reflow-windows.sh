@@ -208,13 +208,14 @@ has_zoom=0
 # local session): every other window yields an empty field, so a '|' in a stray
 # window-scoped value cannot shift the columns after it.
 # The repo-tag field (#1216) follows it, evaluated with the same predicate as
-# status-format[1]'s crewRepoTag (generator/render/status.go) so a hidden tag
+# status-format[1]'s crewRepoTag (generator/render/status.go: @crew_repo, or the
+# short name of @bridge_repo on a @bridge_placed mirror) so a hidden tag
 # reads empty and its width is charged only when the tag is drawn; '|' squashed.
 # The four @bridge_* label fields between them are daemon-sanitized (never
 # contain '|'). Only these four are pulled here: the seven @bridge_* colour/state
 # values are read live by the format fragments below, so naming them would only
 # add unused variables.
-FMT='#{window_index}|#{window_id}|#{@window_label_clipped}|#{@branch}|#{pane_current_path}|#{window_zoomed_flag}|#{@issue_provider}|#{@issue_id}|#{@issue_title}|#{@pr_number}|#{@pr_glyph}|#{@issue_branch}|#{@crew_name}|#{s/[|]/ /:@crew_dispatcher_host}|#{@window_has_agent}|#{@window_manual_name}|#{automatic-rename}|#{@window_ai_name}|#{@bridge_win}|#{@bridge_label_id}|#{@bridge_label_rest_long}|#{@bridge_pr_plain}|#{@bridge_crew_name}|#{?#{@bridge_placed},#{@bridge_host},}|#{?#{&&:#{@crew_repo},#{&&:#{!:#{@bridge_placed}},#{!=:#{@crew_repo},#{b:session_path}}}},#{s/[|]/ /:@crew_repo},}|#{s/[|]/ /:window_name}|#{@window_bridge_name}|#{@window_task}'
+FMT='#{window_index}|#{window_id}|#{@window_label_clipped}|#{@branch}|#{pane_current_path}|#{window_zoomed_flag}|#{@issue_provider}|#{@issue_id}|#{@issue_title}|#{@pr_number}|#{@pr_glyph}|#{@issue_branch}|#{@crew_name}|#{s/[|]/ /:@crew_dispatcher_host}|#{@window_has_agent}|#{@window_manual_name}|#{automatic-rename}|#{@window_ai_name}|#{@bridge_win}|#{@bridge_label_id}|#{@bridge_label_rest_long}|#{@bridge_pr_plain}|#{@bridge_crew_name}|#{?#{@bridge_placed},#{@bridge_host},}|#{?#{&&:#{?#{@bridge_placed},#{?#{@bridge_repo},#{b:@bridge_repo},},#{@crew_repo}},#{!=:#{?#{@bridge_placed},#{?#{@bridge_repo},#{b:@bridge_repo},},#{@crew_repo}},#{b:session_path}}},#{s/[|]/ /:#{?#{@bridge_placed},#{?#{@bridge_repo},#{b:@bridge_repo},},#{@crew_repo}}},}|#{s/[|]/ /:window_name}|#{@window_bridge_name}|#{@window_task}'
 declare -A win_short win_short_dw win_long_dw
 declare -A win_id win_id_dw win_rest_short win_rest_long win_pr win_pr_dw
 declare -A win_crew win_crew_dw win_crew_disp win_zoom_dw win_clip_prev

@@ -131,7 +131,7 @@ options' values, writers and readers are tabled in [pr-options.md](pr-options.md
   `--limit` raised past the fork PRs that could share the name. The field is
   stripped before the answer is cached, so the cached JSON shape is unchanged.
   A window already stamped with a fork PR clears to no PR on the next refresh.
-- **Icons:** override the 9 glyphs (linear/github/pending/success/failure/
+- **Icons:** override the 10 glyphs (linear/github/pr/pending/success/failure/
   merged/closed/conflict/draft) via `enrich.icons`; defaults are nerd-font
   glyphs. The `#` escape: Nix replaces `#` with `##` in icon values for tmux
   format safety.

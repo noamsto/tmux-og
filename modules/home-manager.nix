@@ -722,7 +722,7 @@ in {
         default = {};
         example = lib.literalExpression ''{ linear = "<glyph>"; github = "<glyph>"; }'';
         description = ''
-          Override enrichment icon glyphs (keys: linear, github, pending,
+          Override enrichment icon glyphs (keys: linear, github, pr, pending,
           success, failure, merged, closed, conflict, draft). Unset keys fall
           back to nerd-font defaults. Values must not contain '#' (tmux format
           escape).

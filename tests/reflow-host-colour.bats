@@ -25,7 +25,7 @@ setup() {
 	sed -e 's/@ICON_MAP@//' -e 's/@FALLBACK_ICON@//' scripts/lib-icons.sh >"$licons"
 	sed \
 		-e 's/@providers@/linear github/g' \
-		-e 's/@enrich_icon_linear@/L/g' -e 's/@enrich_icon_github@/G/g' \
+		-e 's/@enrich_icon_linear@/L/g' -e 's/@enrich_icon_github@/G/g' -e 's/@enrich_icon_pr@/R/g' \
 		-e 's/@enrich_icon_pending@/P/g' -e 's/@enrich_icon_success@/S/g' \
 		-e 's/@enrich_icon_failure@/F/g' -e 's/@enrich_icon_merged@/M/g' \
 		-e 's/@enrich_icon_closed@/X/g' -e 's/@enrich_icon_conflict@/C/g' \
@@ -285,7 +285,7 @@ picker_token() {
 	measure_display_width "$(tmux show -wv -t S:0 @window_label_disp)"
 	# "foreignrepo " is 12 cells: the label gives up at least that much.
 	[ "$((base - REPLY_DW))" -ge 12 ]
-	[ "$(tmux show -wv -t S:0 @window_pr_num)" = "#12" ]
+	[ "$(tmux show -wv -t S:0 @window_pr_num)" = "R12" ]
 }
 
 grid_windows() {

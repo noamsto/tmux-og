@@ -61,7 +61,7 @@ var fieldDocs = map[string]string{
 		"Not yet wired into og generate's output off-Nix (Nix path bakes these into scripts directly) — editing this here currently has no effect.",
 	"enrich.pr_check_refresh_seconds": "How often to poll the more expensive PR CI-check rollup, in seconds. " +
 		"Not yet wired into og generate's output off-Nix (Nix path bakes these into scripts directly) — editing this here currently has no effect.",
-	"enrich.icons": "Overrides for the enrichment glyphs (linear, github, pending, success, failure, merged, closed, conflict, draft). Keys are icon names.",
+	"enrich.icons": "Overrides for the enrichment glyphs (linear, github, pr, pending, success, failure, merged, closed, conflict, draft). Keys are icon names.",
 
 	"notifications.enable": "Whether to wire up desktop notifications for tmux bell and activity events.",
 

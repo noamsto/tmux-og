@@ -218,6 +218,12 @@ _unescape_tsv() {
 	[ "$REPLY_REST" = " refactor services" ]
 }
 
+@test "build_window_label: a github issue id keeps its # while the PR badge stays plain" {
+	build_window_label short github "#123" "t" 9 "D S" br /x
+	[ "$REPLY_ID" = "G #123" ]
+	[ "$REPLY_PR" = " D S #9" ]
+}
+
 @test "build_window_label: PR segment is the glyph then #number" {
 	build_window_label short linear ENG-1 "t" 9 "D S" br /x
 	[ "$REPLY_PR" = " D S #9" ]
@@ -394,10 +400,11 @@ _unescape_tsv() {
 	[ "$REPLY_ID" = "" ]
 }
 
-@test "split_pr_badge: glyph half keeps its trailing space, number half starts at #" {
+@test "split_pr_badge: glyph half keeps its trailing space, number half is the PR glyph then the number" {
 	split_pr_badge " D S #247"
 	[ "$REPLY_GLYPH" = " D S " ]
-	[ "$REPLY_NUM" = "#247" ]
+	[ "$ENRICH_ICON_PR" = "R" ]
+	[ "$REPLY_NUM" = "R247" ]
 	split_pr_badge ""
 	[ -z "$REPLY_GLYPH" ]
 	[ -z "$REPLY_NUM" ]

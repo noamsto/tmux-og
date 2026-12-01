@@ -200,7 +200,15 @@ func TestCrewRepoTagEvaluates(t *testing.T) {
 	}
 	run("set-option", "-w", "-t", "probe:", "@bridge_placed", "1")
 	if got := eval(); got != "" {
-		t.Errorf("placed mirror: %q, want empty (host badge already shows origin)", got)
+		t.Errorf("placed mirror with neither @bridge_repo nor a placed repo: %q, want empty (not %q)", got, ".")
+	}
+	run("set-option", "-w", "-t", "probe:", "@bridge_repo", "noamsto/nix-config")
+	if got := eval(); !strings.Contains(got, "nix-config ") || strings.Contains(got, "dispatcher") {
+		t.Errorf("placed mirror, @bridge_repo noamsto/nix-config: %q, want the short repo name and not @crew_repo", got)
+	}
+	run("set-option", "-w", "-t", "probe:", "@bridge_repo", "noamsto/tmux-og")
+	if got := eval(); got != "" {
+		t.Errorf("placed mirror, @bridge_repo equal to the session repo: %q, want empty", got)
 	}
 }
 

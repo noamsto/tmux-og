@@ -28,6 +28,7 @@ ENRICH_STAMP_LOCK_DIR="${OG_ENRICH_LOCK_DIR:-/tmp/og-enrich-lock}"
 # the status template applies color and appends process/claude icons separately.
 ENRICH_ICON_LINEAR="@enrich_icon_linear@"
 ENRICH_ICON_GITHUB="@enrich_icon_github@"
+ENRICH_ICON_PR="@enrich_icon_pr@"
 
 # branch_to_linear_key BRANCH
 # Extracts a Linear issue key (TEAM-123) from a branch name.
@@ -118,13 +119,13 @@ truncate_ellipsis() {
 # split_pr_badge BADGE
 # Splits a REPLY_PR badge (" <glyph> #<n>") at its number so a renderer can style
 # the halves apart. Sets REPLY_GLYPH (" <glyph> ", trailing space included) and
-# REPLY_NUM ("#<n>"); both "" for an empty BADGE.
+# REPLY_NUM (ENRICH_ICON_PR + "<n>"); both "" for an empty BADGE.
 split_pr_badge() {
 	REPLY_GLYPH=""
 	REPLY_NUM=""
 	[[ -n $1 ]] || return 0
 	REPLY_GLYPH="${1%#*}"
-	REPLY_NUM="#${1##*#}"
+	REPLY_NUM="${ENRICH_ICON_PR}${1##*#}"
 }
 
 # provider_priority_list

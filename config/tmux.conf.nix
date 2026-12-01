@@ -131,10 +131,11 @@
   enrichProvidersStr = lib.concatStringsSep " " enrichProviders;
   # Nerd Font (Material Design) glyph defaults. Override per-icon with Nerd Font
   # glyphs via programs.tmux-og.enrich.icons (see CLAUDE.md). Keys: linear,
-  # github, pending, success, failure, merged, closed, conflict, draft.
+  # github, pr, pending, success, failure, merged, closed, conflict, draft.
   enrichIconDefaults = {
     linear = "󰰍"; # nerd: nf-md-alpha-l-circle (U+F0C0D)
     github = "󰊤"; # nerd: nf-md-github (U+F02A4)
+    pr = ""; # nerd: nf-oct-git_pull_request (U+F407)
     pending = "󰦖"; # nerd: nf-md-progress-clock (U+F0996)
     success = "󰗠"; # nerd: nf-md-check-circle (U+F05E0)
     failure = "󰀨"; # nerd: nf-md-alert-circle (U+F0028)
@@ -190,11 +191,13 @@
         "@providers@"
         "@enrich_icon_linear@"
         "@enrich_icon_github@"
+        "@enrich_icon_pr@"
       ]
       [
         enrichProvidersStr
         enrichIconsRaw.linear
         enrichIconsRaw.github
+        enrichIconsRaw.pr
       ]
       raw;
   in
@@ -978,7 +981,7 @@
       providers = enrichProviders;
       pr_refresh_seconds = enrichPrRefreshSeconds;
       pr_check_refresh_seconds = enrichPrCheckRefreshSeconds;
-      # Overrides only. The nine defaults live twice — enrichIconDefaults here
+      # Overrides only. The ten defaults live twice — enrichIconDefaults here
       # and enrichIconDefaults in generator/render/keys.go — kept in step by
       # hand and by the extraction check alone, so edit both.
       icons = enrichIcons;

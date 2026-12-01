@@ -56,7 +56,7 @@ setup() {
 	lenrich="$TDIR/lib-enrich.sh"
 	sed \
 		-e 's/@providers@/linear github/g' \
-		-e 's/@enrich_icon_linear@/L/g' -e 's/@enrich_icon_github@/G/g' \
+		-e 's/@enrich_icon_linear@/L/g' -e 's/@enrich_icon_github@/G/g' -e 's/@enrich_icon_pr@/R/g' \
 		-e 's/@enrich_icon_pending@/P/g' -e 's/@enrich_icon_success@/S/g' \
 		-e 's/@enrich_icon_failure@/F/g' -e 's/@enrich_icon_merged@/M/g' \
 		-e 's/@enrich_icon_closed@/X/g' -e 's/@enrich_icon_conflict@/C/g' \
@@ -403,6 +403,47 @@ stamp_placed() {
 	[ "$(tmux show -v @window_per)" -lt 2 ]
 }
 
+@test "a placed mirror's @bridge_repo short name is charged to its row" {
+	tmux set -g @icon_remote "R"
+	tmux new-window -d
+	stamp_mirror 0 aaaa "" ""
+	stamp_placed 1 lab
+
+	# Control: "R lab " plus the two ids fills the 61-wide row exactly.
+	bash "$REFLOW" S 61 --force >/dev/null 2>&1
+	[ "$(tmux show -v @reflow_lines)" -eq 2 ]
+	[ "$(tmux show -v @window_per)" -eq 2 ]
+
+	# "nix-config " (the short name of owner/name) no longer fits it.
+	tmux set -wq -t S:1 @bridge_repo noamsto/nix-config
+	bash "$REFLOW" S 61 --force >/dev/null 2>&1
+	[ "$(tmux show -v @window_per)" -lt 2 ]
+}
+
+@test "a placed mirror draws its @bridge_repo short name in the grid, unless it is the session's repo" {
+	local i own
+	tmux set -g @icon_remote "R"
+	for i in 1 2 3 4 5; do tmux new-window -d; done
+	for i in 0 1 2 3 4 5; do
+		tmux set -wq -t "S:$i" @branch "feat/a-long-branch-name-number-$i-with-plenty-of-room-to-clip-here"
+	done
+	own="$(tmux display-message -t S:0 -p '#{b:session_path}')"
+	stamp_placed 1 lab
+	tmux set -wq -t S:1 @bridge_repo noamsto/nix-config
+	stamp_placed 2 lab
+	tmux set -wq -t S:2 @bridge_repo "noamsto/$own"
+	stamp_placed 3 lab
+	# A placed window never takes @crew_repo, and without @bridge_repo has no tag.
+	tmux set -wq -t S:3 @crew_repo foreignrepo
+
+	bash "$REFLOW" S 140 --force >/dev/null 2>&1
+
+	[ "$(tmux show-options -t S -qv status)" -ge 3 ]
+	[ "$(tmux show -wv -t S:1 @window_repo_disp)" = "nix-config " ]
+	[ -z "$(tmux show -wv -t S:2 @window_repo_disp)" ]
+	[ -z "$(tmux show -wv -t S:3 @window_repo_disp)" ]
+}
+
 @test "a dedicated mirror window gets no host badge" {
 	tmux set -g @icon_remote "R"
 	tmux set -wq -t S:0 @bridge_win 1
@@ -440,7 +481,7 @@ stamp_placed() {
 	# No recorded branch is not evidence of a move, so the stamp — and the PR
 	# segment that rode it — still renders.
 	[ "$(tmux show -wv -t S:1 @window_label_id)" = "G #123" ]
-	[ "$(tmux show -wv -t S:1 @window_pr_num)" = "#5" ]
+	[ "$(tmux show -wv -t S:1 @window_pr_num)" = "R5" ]
 }
 
 @test "a stamp naming a different branch is still suppressed" {
