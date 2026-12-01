@@ -50,7 +50,7 @@ func newSideFixture(t *testing.T) *sideFixture {
 	// The wrapped tmux's own config may set base-index; the rows are asserted by index.
 	run("set-option", "-g", "base-index", "0")
 	run("move-window", "-r", "-t", "side:")
-	run("set-option", "-g", "side-status-width", "35")
+	run("set-option", "-g", "side-status-width", strconv.Itoa(cfgWidth))
 	run("set-option", "-g", "@icon_remote", "RMT")
 	set := func(idx, k, v string) { run("set-option", "-w", "-t", "side:"+idx, k, v) }
 	for i, id := range []string{"#1999", "#7", "#12"} {
@@ -737,6 +737,18 @@ func TestSideStatusRowTypicalRowFitsDefaultWidth(t *testing.T) {
 	}
 }
 
+// The width tests measure against cfgWidth, so lowering the shipped default
+// must fail here rather than leave them passing against a stale constant.
+func TestSideStatusDefaultWidthMatchesFixture(t *testing.T) {
+	c, err := config.Defaults()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.WindowList.Width != cfgWidth {
+		t.Errorf("default window_list width is %d, but the width tests measure against cfgWidth %d", c.WindowList.Width, cfgWidth)
+	}
+}
+
 func TestSideStatusRowTypedRenameIsTheLabel(t *testing.T) {
 	f := newSideFixture(t)
 	// reflow's manual-name path stamps the typed name into @window_label_rest_long.
@@ -753,7 +765,7 @@ func TestSideStatusBlockSide(t *testing.T) {
 	want := strings.Join([]string{
 		`%if "#{side-status}"`,
 		`set -g @og_side_status left`,
-		`set -g side-status-width 35`,
+		`set -g side-status-width ` + strconv.Itoa(cfgWidth),
 		`set -g side-status-style "fg=#{@thm_mauve},bg=#{@thm_bg}"`,
 		`set -g side-status-format "` + row + `"`,
 		`%endif`,
@@ -832,8 +844,8 @@ func TestSideStatusBlockSources(t *testing.T) {
 			if got := run("show-options", "-gv", "@og_side_status"); got != "left" {
 				t.Errorf("@og_side_status = %q, want left", got)
 			}
-			if got := run("show-options", "-gv", "side-status-width"); got != "35" {
-				t.Errorf("side-status-width = %q, want 35", got)
+			if got := run("show-options", "-gv", "side-status-width"); got != strconv.Itoa(cfgWidth) {
+				t.Errorf("side-status-width = %q, want %d", got, cfgWidth)
 			}
 			if got := run("show-options", "-gv", "side-status-format"); got != sideStatusRow(cfg) {
 				t.Errorf("side-status-format =\n%s\nwant\n%s", got, sideStatusRow(cfg))

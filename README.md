@@ -179,9 +179,10 @@ Off-Nix, the same keys live under `[window_list]` in `config.toml`
 (`placement`, `side`, `width`). A tmux without `side-status` ignores the
 setting and keeps the multi-row top bar.
 
-Mirror (remote bridge) rows carry a host tag and need about 38 columns; at the
-default 35 the tail of their PR chip is clipped, so set `width = 38` or more if
-you use mirrors.
+Mirror (remote bridge) rows carry a host tag: a mirror row with the content of
+a typical local row plus a host tag needs about 42 cells, so at the default 35
+the tail of its PR chip is clipped. If you use mirrors, set `width = 43` (longer
+host names need more).
 
 ## Requirements
 
