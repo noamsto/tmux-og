@@ -1,0 +1,22 @@
+direction: down
+
+remote: "Remote pane: aeye sends a=T root, a=f frames, a=a control"
+scanner: "Scanner.Feed -> Chunk.Seq (graphics/scan.go)"
+coalesce: "Coalesce (graphics/coalesce.go)"
+filter: "Proxy.Filter (graphics/proxy.go)"
+store: "isStore (a=T / a=t) -> retainStore"
+live: "forward a=f / a=a live only"
+retain: "retain map[string]*retained"
+replay: "Proxy.Replay"
+term: "Local kitty terminal"
+
+remote -> scanner: "kitty APC batch"
+scanner -> coalesce
+coalesce -> filter
+filter -> store
+filter -> live
+store -> retain: "root store, localised"
+live -> term: "frames + control reach terminal while live"
+retain -> replay: "store only"
+replay -> term: "re-emit store on reveal/reseed"
+term -> term: "static root stuck; loop not restored"

@@ -1,0 +1,28 @@
+direction: down
+
+remote: "Remote pane: aeye a=T root, a=f frames (t=f,o=z), a=a control"
+filter: "Proxy.Filter (graphics/proxy.go)"
+store: "isStore -> retainStore (unchanged)"
+newframe: "isFrame -> retainFrame  [NEW]"
+newanim: "isAnimControl -> retainAnim  [NEW]"
+budget: "budget: len(order)+framesRetained <= retainCap  [NEW]"
+retain: "retain map[string]*retained"
+frames: "frames []retainedFrame + anim + framesRefused  [NEW]"
+reloc: "relocaliseVanished: re-localise store AND frame files  [EXTENDED]"
+replay: "Proxy.Replay"
+out: "store -> frames -> control"
+term: "Local kitty terminal"
+
+remote -> filter: "kitty APC batch"
+filter -> store
+filter -> newframe
+filter -> newanim
+newframe -> budget: "admit, else drop frames (still)"
+budget -> frames
+store -> retain
+frames -> retain
+retain -> reloc: "vanished local copies"
+reloc -> replay
+retain -> replay
+replay -> out
+out -> term: "animated image resumes on reveal/reseed"
