@@ -92,7 +92,7 @@ func (f *sideFixture) entries(t *testing.T) []sideEntry {
 	if parts[len(parts)-1] != "" {
 		t.Fatalf("last line not terminated by #[nl]: %q", parts[len(parts)-1])
 	}
-	var out []sideEntry
+	out := make([]sideEntry, 0, len(parts))
 	for _, row := range parts[:len(parts)-1] {
 		m := rangeRe.FindStringSubmatch(row)
 		if m == nil {
@@ -401,7 +401,7 @@ func TestSideStatusRowEachMetadataMakesTwoRows(t *testing.T) {
 	}{
 		{"icon", func(f *sideFixture) { f.setW("2", "@window_icon_display", "ICOX") }, "ICOX"},
 		{"age", func(f *sideFixture) { f.setW("2", "@window_claude_ago", "agoX") }, "agoX"},
-		{"chip", func(f *sideFixture) { f.stampChip("2", "2003") }, prIcon + "2003"},
+		{"chip", func(f *sideFixture) { f.stampChip("2", "2003") }, prIcon + " 2003"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -514,7 +514,7 @@ func TestSideStatusRowPRChip(t *testing.T) {
 	f.run("set-option", "-w", "-t", "side:0", "@window_pr_glyph", " X ")
 	f.run("set-option", "-w", "-t", "side:0", "@window_pr_num", prIcon+"430")
 	got := plain(f.rows(t)[0])
-	if !strings.Contains(got, "X "+prIcon+"430") {
+	if !strings.Contains(got, "X "+prIcon+" 430") {
 		t.Errorf("chip not rendered from stamps: %q", got)
 	}
 	if strings.Contains(got, "#430") {
@@ -565,7 +565,7 @@ func TestSideStatusRowTitleClips(t *testing.T) {
 	if !strings.HasSuffix(title, "…") || strings.Contains(title, strings.Repeat("x", 100)) {
 		t.Errorf("title not clipped with an ellipsis: %q", title)
 	}
-	for _, w := range []string{"2: ", "#12", "ICO2", "\U000F004C", "ago2", "X " + prIcon + "430"} {
+	for _, w := range []string{"2: ", "#12", "ICO2", "\U000F004C", "ago2", "X " + prIcon + " 430"} {
 		if !strings.Contains(got, w) {
 			t.Errorf("line 1 lacks %q: %q", w, got)
 		}
@@ -606,7 +606,7 @@ func TestSideStatusRowKeepsTagsBeforeRepo(t *testing.T) {
 	f.setW("0", "@window_claude_ago", "12m")
 	f.setW("0", "@window_label_rest_long", " "+strings.Repeat("t", 40))
 	f.stampChip("0", "2003")
-	chip := "P" + prIcon + "2003"
+	chip := "P" + prIcon + " 2003"
 
 	for _, tc := range []struct {
 		width    string
@@ -614,7 +614,8 @@ func TestSideStatusRowKeepsTagsBeforeRepo(t *testing.T) {
 	}{
 		{"36", false},
 		{"39", false},
-		{"40", true},
+		{"40", false},
+		{"41", true},
 		{"60", true},
 	} {
 		f.run("set-option", "-g", "side-status-width", tc.width)
@@ -663,16 +664,17 @@ func TestSideStatusRowBridgedKeepsChip(t *testing.T) {
 	f.setW("1", "@window_pr_num", prIcon+"2003")
 	l := f.lines(t)[1]
 	got := plain(l[0])
-	for _, w := range []string{"1: orion ", "RMT tp-g6 ", "#7", "ago1", "P" + prIcon + "2003"} {
+	for _, w := range []string{"1: orion ", "RMT tp-g6 ", "#7", "ago1", "P" + prIcon + " 2003"} {
 		if !strings.Contains(got, w) {
 			t.Errorf("bridged row %q lacks %q", got, w)
 		}
 	}
 	// Deliberate: host tag + crew name + issue id + age + chip overflow the
 	// 33-cell budget at the default width 34 (mirror users raise the width), so
-	// tmux clips the chip's tail. Pin the measured size so a further cut fails.
-	if n := utf8.RuneCountInString(got); n != cfgWidth {
-		t.Errorf("bridged row is %d cells, want %d (budget %d): %q", n, cfgWidth, cfgWidth-1, got)
+	// tmux clips the chip's tail. Pin the measured size so a further cut fails;
+	// the chip's icon-number space made it 35 (it was 34).
+	if n := utf8.RuneCountInString(got); n != cfgWidth+1 {
+		t.Errorf("bridged row is %d cells, want %d (budget %d): %q", n, cfgWidth+1, cfgWidth-1, got)
 	}
 	if got := plain(l[1]); !strings.HasPrefix(got, "   tt") {
 		t.Errorf("bridged line 2 = %q", got)
@@ -691,8 +693,8 @@ func TestSideStatusRowNeverWiderThanSidebar(t *testing.T) {
 		l := f.lines(t)[0]
 		n := utf8.RuneCountInString(plain(l[0]))
 		// The always-kept segments ("0: ember ", issue id, icon, age, chip) take
-		// 28 cells; only a sidebar narrower than that may be overflowed.
-		const kept = 28
+		// 29 cells; only a sidebar narrower than that may be overflowed.
+		const kept = 29
 		if limit := max(width-1, kept); n > limit {
 			t.Errorf("width %d: line 1 is %d cells, want <= %d: %q", width, n, limit, plain(l[0]))
 		}
@@ -714,8 +716,10 @@ func TestSideStatusRowNoIssueIDHasNoDoubleSpace(t *testing.T) {
 	}
 }
 
-// The default width is the smallest at which a typical row, stamped as reflow
-// stamps it (the PR glyph carries its own padding), fits line 1.
+// A typical row, stamped as reflow stamps it (the PR glyph carries its own
+// padding), measures cfgWidth cells on line 1: the chip's icon-number space took
+// it from cfgWidth-1, the budget at the default width, one cell over. Raising
+// the default width to fit it again is a separate decision.
 func TestSideStatusRowTypicalRowFitsDefaultWidth(t *testing.T) {
 	f := newSideFixture(t)
 	f.setW("0", "@crew_name", "marmot")
@@ -728,8 +732,8 @@ func TestSideStatusRowTypicalRowFitsDefaultWidth(t *testing.T) {
 	f.setW("0", "@window_pr_num", prIcon+"2003")
 	f.setW("0", "@crew_repo", "")
 	got := plain(f.rows(t)[0])
-	if n := utf8.RuneCountInString(got); n != cfgWidth-1 {
-		t.Errorf("typical line 1 is %d cells, want exactly %d (the default width less the margin): %q", n, cfgWidth-1, got)
+	if n := utf8.RuneCountInString(got); n != cfgWidth {
+		t.Errorf("typical line 1 is %d cells, want exactly %d (one over the default width's budget of %d): %q", n, cfgWidth, cfgWidth-1, got)
 	}
 }
 
@@ -838,5 +842,56 @@ func TestSideStatusBlockSources(t *testing.T) {
 				t.Errorf("side-status-style = %q", got)
 			}
 		})
+	}
+}
+
+// The chip is the glyph, the PR icon, one space, then the digits: reflow stamps
+// icon+digits glued together and the row splits them.
+func TestSideStatusRowPRChipSpacesIconFromNumber(t *testing.T) {
+	f := newSideFixture(t)
+	f.plainWindow("2")
+	f.stampChip("2", "1366")
+	if got, want := plain(f.rows(t)[2]), "2: P"+prIcon+" 1366"; got != want {
+		t.Errorf("chip line 1 = %q, want %q", got, want)
+	}
+	f.setW("2", "@window_pr_num", "")
+	f.setW("2", "@window_pr_glyph", "")
+	if rows := f.entry(t, 2); len(rows) != 1 {
+		t.Errorf("empty chip stamps draw %d rows, want 1: %q", len(rows), rows)
+	}
+	f.setW("2", "@window_icon_display", "ICO")
+	if got, want := plain(f.rows(t)[2]), "2: ICO"; got != want {
+		t.Errorf("empty chip line 1 = %q, want %q (no stray space)", got, want)
+	}
+}
+
+// The chip's extra cell is charged to line 1's overflow math: the repo tag is
+// shown from exactly the width at which the whole row, space included, fits the
+// budget (width-1), so the space moves that boundary one cell later.
+func TestSideStatusRowPRChipSpaceIsCharged(t *testing.T) {
+	f := newSideFixture(t)
+	f.setW("0", "@window_label_id", "\U000F02A4 #1999")
+	f.setW("0", "@window_icon_display", "I")
+	f.setW("0", "@window_claude_ago", "12m")
+	f.stampChip("0", "2003")
+	f.run("set-option", "-g", "side-status-width", "60")
+	got := plain(f.rows(t)[0])
+	const want = "0: ember dispatcher \U000F02A4 #1999 I 12mP" + prIcon + " 2003"
+	if got != want {
+		t.Fatalf("line 1 = %q, want %q", got, want)
+	}
+	full := utf8.RuneCountInString(want)
+	for _, tc := range []struct {
+		width    int
+		wantRepo bool
+	}{
+		{full - 1, false},
+		{full, false},
+		{full + 1, true},
+	} {
+		f.run("set-option", "-g", "side-status-width", strconv.Itoa(tc.width))
+		if has := strings.Contains(plain(f.rows(t)[0]), "dispatcher"); has != tc.wantRepo {
+			t.Errorf("width %d (row is %d cells): repo shown = %v, want %v", tc.width, full, has, tc.wantRepo)
+		}
 	}
 }

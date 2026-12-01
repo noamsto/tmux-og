@@ -69,6 +69,11 @@ func newSideRowPieces(base string) sideRowPieces {
 		"#{?#{==:" + review + ",review_required},#[fg=#{@og_c_pr_closed}],}}}" +
 		"#{?" + b["pr_auto_merge"] + ",#[underscore],},}"
 
+	// reflow stamps the number as the PR icon glued to the digits; splitting by
+	// regex puts one space between them without a change in reflow, and a format
+	// substitution is the same in a UTF-8 and a C locale (byte slicing is not).
+	prNum := "#{?#{@window_pr_num},#{s/[0-9]+//:#{@window_pr_num}} #{s/[^0-9]+//:#{@window_pr_num}},}"
+
 	return sideRowPieces{
 		base: base,
 		codename: "#{?" + nameGate + ",#{?" + color + ",#[fg=" + color + "#,bg=#{@thm_bg}],}" +
@@ -79,8 +84,8 @@ func newSideRowPieces(base string) sideRowPieces {
 		host: "#{?#{@bridge_placed},#[fg=" + sideHostColor + "#,bg=#{@thm_bg}]#{@icon_remote} #{@bridge_host} " +
 			base + ",}",
 		hostPlain: "#{?#{@bridge_placed},#{@icon_remote} #{@bridge_host} ,}",
-		chip:      prColor + "#{@window_pr_glyph}" + prNumTint + "#{@window_pr_num}#[nounderscore]",
-		chipPlain: "#{@window_pr_glyph}#{@window_pr_num}",
+		chip:      prColor + "#{@window_pr_glyph}" + prNumTint + prNum + "#[nounderscore]",
+		chipPlain: "#{@window_pr_glyph}" + prNum,
 	}
 }
 
