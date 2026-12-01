@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,12 +16,14 @@ func newEnricher(o opts, r runner, getenv func(string) string, now func() time.T
 		return def
 	}
 	return &enricher{
-		r:        r,
-		o:        o,
-		cacheDir: env("OG_ENRICH_CACHE_DIR", "/tmp/og-pr"),
-		srv:      srvSuffix(getenv("TMUX")),
-		now:      now,
-		sentinel: env("OG_DEBUG_SENTINEL", "/tmp/og-debug.on"),
+		r:            r,
+		o:            o,
+		cacheDir:     env("OG_ENRICH_CACHE_DIR", "/tmp/og-pr"),
+		srv:          srvSuffix(getenv("TMUX")),
+		now:          now,
+		sentinel:     env("OG_DEBUG_SENTINEL", "/tmp/og-debug.on"),
+		watchRecheck: 30 * time.Second,
+		watchBackoff: 30 * time.Second,
 	}
 }
 
@@ -42,6 +45,9 @@ func (e *enricher) run(self string) {
 	case o.mode == "tickrunpending":
 		e.mkCacheDir()
 		e.runFullPass(true)
+	case o.mode == "watchpending":
+		e.mkCacheDir()
+		e.runPendingWatch(context.Background())
 	case o.target != "" && o.url != "":
 		e.runURL()
 	case o.target != "" && o.branch != "":
@@ -114,12 +120,46 @@ func (e *enricher) hasPendingMarker() bool {
 	return false
 }
 
+// recentPendingMarker reports whether any of this server's pending markers is
+// still inside pendingMaxSeconds. With forged installed the episode is driven by
+// `forged watch` events only while it is fresh; past the cap the normal full
+// pass owns the checks.
+func (e *enricher) recentPendingMarker(now int64) bool {
+	entries, err := os.ReadDir(e.cacheDir)
+	if err != nil {
+		return false
+	}
+	for _, ent := range entries {
+		if !strings.HasSuffix(ent.Name(), ".checks-pending"+e.srv) {
+			continue
+		}
+		b, err := os.ReadFile(filepath.Join(e.cacheDir, ent.Name())) //nolint:gosec // marker under the poller's own cache dir
+		if err != nil {
+			continue
+		}
+		first := markerFirstSeen(b)
+		if first > 0 && now-first < pendingMaxSeconds {
+			return true
+		}
+	}
+	return false
+}
+
 // runTickGate is the cheap per-tick check: it detaches a full pass only when due.
 func (e *enricher) runTickGate(self string) {
 	now := e.now()
 	lastTick := filepath.Join(e.cacheDir, ".last-tick"+e.srv)
 	if last := fileMtime(lastTick); !e.o.force && last != 0 && now.Unix()-last < e.o.refreshSeconds {
 		if !e.hasPendingMarker() {
+			return
+		}
+		if _, forged := e.forgedCLI(); forged {
+			// With forged installed the clock is replaced by `forged watch`
+			// events: hold one watcher and let it re-read on each event. Past
+			// the cap the episode is over and the full pass owns checks.
+			if e.recentPendingMarker(now.Unix()) {
+				e.ensurePendingWatcher(self)
+			}
 			return
 		}
 		pendingTick := filepath.Join(e.cacheDir, ".last-pending-tick"+e.srv)

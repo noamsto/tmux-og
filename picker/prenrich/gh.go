@@ -9,6 +9,15 @@ var prURLRe = regexp.MustCompile(`^https://github\.com/[^/]+/[^/]+/pull/[0-9]+$`
 
 func prURLWellformed(u string) bool { return prURLRe.MatchString(u) }
 
+// forgedCLI reports whether the forged binary is installed; when it is, the
+// pending clock is replaced by the event watcher.
+func (e *enricher) forgedCLI() (string, bool) {
+	if e.r.lookPath("forged") {
+		return "forged", true
+	}
+	return "", false
+}
+
 // prCLI names the binary that reads PR state: forged when installed (it takes
 // gh's argv and serves it from the daemon cache), else gh.
 func (e *enricher) prCLI() (string, bool) {

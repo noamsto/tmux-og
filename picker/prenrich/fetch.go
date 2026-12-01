@@ -19,12 +19,17 @@ const (
 const prFields = "number,title,url,state,mergeable,isDraft,reviewDecision,autoMergeRequest,headRefOid,createdAt"
 
 type enricher struct {
-	r        runner
-	o        opts
-	cacheDir string
-	srv      string
-	now      func() time.Time
-	sentinel string
+	r            runner
+	o            opts
+	cacheDir     string
+	srv          string
+	now          func() time.Time
+	sentinel     string
+	watchRecheck time.Duration
+	watchBackoff time.Duration
+	// watchTickHook, when non-nil, runs once per supervisor loop iteration; it
+	// is nil in production and exists so tests can synchronise on re-check ticks.
+	watchTickHook func()
 }
 
 // fetchPRCached returns the identity cache path, refreshing it via the PR reader when the

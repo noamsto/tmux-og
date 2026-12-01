@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -67,6 +68,18 @@ func (m *mainEnv) stamp(t *testing.T, name string, ageSec int64) string {
 	m.mkdir(t)
 	p := filepath.Join(m.dir, name)
 	touchAt(p, time.Unix(testNowUnix-ageSec, 0))
+	return p
+}
+
+// armMarker writes a pending marker whose first-seen epoch is firstSeen.
+func (m *mainEnv) armMarker(t *testing.T, name string, firstSeen int64) string {
+	t.Helper()
+	m.mkdir(t)
+	p := filepath.Join(m.dir, name)
+	body := strconv.FormatInt(firstSeen, 10) + "\n" + sha1Key("feat|abc123")
+	if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	return p
 }
 
@@ -439,6 +452,30 @@ func TestGate_PendingMarkerStalePendingTickDispatchesPending(t *testing.T) {
 				t.Fatal(".last-pending-tick not touched")
 			}
 		})
+	}
+}
+
+func TestGate_ForgedStartsWatcher(t *testing.T) {
+	o := argv("--tick")
+	m := newMainEnv(t, o, testTmuxEv, "forged")
+	m.stamp(t, ".last-tick"+m.e.srv, 1)
+	m.armMarker(t, "abc.checks-pending"+m.e.srv, testNowUnix-1)
+	m.e.run(testSelf)
+	wantDetach(t, m.f, o, "--watch-pending")
+	if fileMtime(filepath.Join(m.dir, ".last-pending-tick"+m.e.srv)) != 0 {
+		t.Fatal(".last-pending-tick must not be created by the forged path")
+	}
+}
+
+func TestGate_PastCapDoesNotStartWatcher(t *testing.T) {
+	o := argv("--tick")
+	m := newMainEnv(t, o, testTmuxEv, "forged")
+	m.stamp(t, ".last-tick"+m.e.srv, 1)
+	m.armMarker(t, "abc.checks-pending"+m.e.srv, testNowUnix-pendingMaxSeconds-1)
+	m.e.run(testSelf)
+	wantNoDetach(t, m)
+	if fileMtime(filepath.Join(m.dir, ".last-pending-tick"+m.e.srv)) != 0 {
+		t.Fatal(".last-pending-tick must not be created past the cap")
 	}
 }
 

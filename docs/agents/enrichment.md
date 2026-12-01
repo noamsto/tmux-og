@@ -42,15 +42,32 @@ options' values, writers and readers are tabled in [pr-options.md](pr-options.md
   (60s TTL) — except the `--url` mode a gone checkout reaches (#958, the
   mirror's `[r]`), which refetches regardless: it is the on-demand path, so a
   cached answer must not be served in its place. A repo whose last applied
-  rollup was still pending re-polls checks alone via the `--tick-run-pending`
-  pass, so a running check suite
-  doesn't sit stale for a whole `prCheckRefreshSeconds` window. The fast
-  cadence is stepped and bounded: 30s for the first 10 minutes of a pending
-  episode, 60s from 10 to 30 minutes, then `prCheckRefreshSeconds` until the
-  checks settle. A required status stuck at `EXPECTED` or a deployment awaiting
-  approval therefore stops costing the shared GraphQL bucket after 30 minutes;
-  the gate keeps dispatching a gh-free pending pass every 30s during the 60s
-  tier, so the extra cadence costs forks, not API calls. An **episode** is the
+  rollup was still pending re-polls checks alone. **With `forged` on PATH that
+  refresh is event-driven:** the 5s gate detaches one `--watch-pending` process,
+  which holds one `forged watch` per pending repo — repo-wide, or `--pr N` when
+  exactly one PR is pending — over
+  `checks.completed,state.changed,head.changed`, re-reads the repo group with
+  `--max-age 0` once at watch start, again on every event for a PR in the
+  group's pending set (events for other open PRs in a repo-wide watch are
+  ignored), and after a `resync` line, reconnects with `--since N` after a
+  `stream ended after seq N`, exits when the pending set empties (its deadline
+  is 30 minutes from the watcher's own start; the gate starts no new watcher
+  once the marker's first-seen is past `pendingMaxSeconds`), and is guarded by a
+  `.pending-watch.pid<srv>` pidfile
+  (a dead pid is cleared and replaced). While forged is present the full pass
+  never pending-polls: a pending repo's checks refresh only on the
+  `prCheckRefreshSeconds` tick, on a `prRefreshSeconds` identity pass that
+  finds the checks cache stale for the head (`headStale`, `head.go`), and on
+  watch events — not on the 30s/60s clock.
+  **Without `forged`** the clock is the fallback and is byte-for-byte
+  unchanged: a running check suite doesn't sit stale for a whole
+  `prCheckRefreshSeconds` window, and the cadence is stepped and bounded — 30s
+  for the first 10 minutes of a pending episode, 60s from 10 to 30 minutes,
+  then `prCheckRefreshSeconds` until the checks settle. A required status stuck
+  at `EXPECTED` or a deployment awaiting approval therefore stops costing the
+  shared GraphQL bucket after 30 minutes; the gate keeps dispatching a gh-free
+  pending pass every 30s during the 60s tier, so the extra cadence costs forks,
+  not API calls. An **episode** is the
   set of pending heads, not the repo: the marker's content holds a first-seen
   epoch and a fingerprint of the sorted pending `branch|headRefOid` set (the
   head is the identity cache's `headRefOid`, falling back to the checks cache's:
@@ -65,7 +82,9 @@ options' values, writers and readers are tabled in [pr-options.md](pr-options.md
   has lost its windows is removed by the next pass, and `prefix + i` `r` on a
   pending PR arms the fast cadence immediately. Upgrade note: a one-line marker
   written by an older build has no fingerprint, so the first pass after upgrade
-  restarts the window once.
+  restarts the window once. `fetch.go`'s 60s/15s/3600s TTLs are kept over
+  forged's own cache: they encode the poller's terminal/no-PR policy and are
+  read on every path, event-driven or not.
 - **Head tracking (#1170).** The identity query (`prFields`) carries
   `headRefOid,createdAt`, so the cheap identity poll sees a push before the
   checks poll does. Rules in `head.go`, applied to open PRs only:

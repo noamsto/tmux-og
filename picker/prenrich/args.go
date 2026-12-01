@@ -41,6 +41,9 @@ func parseArgs(argv []string) opts {
 		case "--tick-run-pending":
 			o.mode = "tickrunpending"
 			continue
+		case "--watch-pending":
+			o.mode = "watchpending"
+			continue
 		case "--force":
 			o.force = true
 			continue
