@@ -9,9 +9,9 @@
 # with a left sidebar L narrows and R widens, a right sidebar is mirrored.
 #
 # The width is clamped to 10..200 (the config's range) and below the client width,
-# since a sidebar as wide as the client is not drawn at all. It is written to the
-# session (by id: a numeric name also resolves as a pane index), which outranks the
-# global default, so neither a reflow nor a config reload resets it.
+# since a sidebar as wide as the client is not drawn at all. It is written
+# globally so every session, local and mirrored, shares one value, and every
+# session-scoped override is cleared so no stale per-session value shadows it.
 set -uo pipefail
 
 pane=${1:-}
@@ -36,6 +36,13 @@ esac
 ((new < 10)) && new=10
 ((new > 200)) && new=200
 ((new > client_w - 1)) && new=$((client_w - 1))
-((new == width)) && exit 0
 
-tmux set-option -t "$sess" side-status-width "$new"
+# Write the shared value globally, then clear the session-scoped override on every
+# session so no stale per-session value shadows it. One tmux invocation, so the
+# press does not fork per session. `set-option -u` on an unset option is a clean
+# no-op.
+args=(set-option -g side-status-width "$new")
+while IFS= read -r sid; do
+	args+=(\; set-option -u -t "$sid" side-status-width)
+done < <(tmux list-sessions -F '#{session_id}' 2>/dev/null)
+tmux "${args[@]}"
