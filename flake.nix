@@ -598,7 +598,7 @@
 
             claude-progress-tests =
               pkgs.runCommand "claude-progress-tests" {
-                nativeBuildInputs = [pkgs.bats pkgs.coreutils];
+                nativeBuildInputs = [pkgs.bats pkgs.coreutils (mkTmux pkgs)];
               } ''
                 cp -r ${scriptsSrc coreScripts} scripts
                 cp -r ${testsSrc ["claude-progress.bats" "helper.bash"]} tests
