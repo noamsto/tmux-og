@@ -142,7 +142,7 @@
   enrichIconDefaults = {
     linear = "󰰍"; # nerd: nf-md-alpha-l-circle (U+F0C0D)
     github = "󰊤"; # nerd: nf-md-github (U+F02A4)
-    pr = ""; # nerd: nf-oct-git_pull_request (U+F407)
+    pr = ""; # nerd: nf-oct-git_pull_request (U+F407)
     pending = "󰦖"; # nerd: nf-md-progress-clock (U+F0996)
     success = "󰗠"; # nerd: nf-md-check-circle (U+F05E0)
     failure = "󰀨"; # nerd: nf-md-alert-circle (U+F0028)

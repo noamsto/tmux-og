@@ -2083,6 +2083,21 @@
                 touch $out
               '';
 
+            # The enrich icon defaults live twice: the Nix table feeds the shell
+            # scripts, the Go table feeds the generator. Nothing else compares them,
+            # and a glyph lost in one copy (a private-use character is easy to drop
+            # when an edit round-trips) renders as nothing instead of failing.
+            enrich-icon-defaults-parity = pkgs.runCommand "enrich-icon-defaults-parity" {} ''
+              nix=$(sed -n '/enrichIconDefaults = {/,/^  };/s/^ *\([a-z]*\) = "\(.*\)";.*/\1 \2/p' ${./config/tmux.conf.nix} | sort)
+              go=$(sed -n '/^var enrichIconDefaults = /,/^}/s/^\t"\([a-z]*\)": *"\(.*\)",.*/\1 \2/p' ${./generator/render/keys.go} | sort)
+              if [ -z "$nix" ] || [ "$nix" != "$go" ]; then
+                echo "enrichIconDefaults differ between config/tmux.conf.nix and generator/render/keys.go" >&2
+                diff <(echo "$nix") <(echo "$go") >&2 || true
+                exit 1
+              fi
+              touch $out
+            '';
+
             # Build-time guard for the #603 tick floor's wiring in
             # config/tmux.conf.nix: five `-B` session monitors driving the
             # former status-format[0] poller jobs. Modelled on
