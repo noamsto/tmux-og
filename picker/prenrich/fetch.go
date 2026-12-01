@@ -27,6 +27,9 @@ type enricher struct {
 	sentinel     string
 	watchRecheck time.Duration
 	watchBackoff time.Duration
+	// watchTickHook, when non-nil, runs once per supervisor loop iteration; it
+	// is nil in production and exists so tests can synchronise on re-check ticks.
+	watchTickHook func()
 }
 
 // fetchPRCached returns the identity cache path, refreshing it via the PR reader when the

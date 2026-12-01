@@ -181,7 +181,7 @@ watch-then-read ordering (new, tested).
 | `picker/prenrich/runner.go` | `watch` streaming method on `runner` + `execRunner` impl + `watchExitError` |
 | `picker/prenrich/pdeathsig_linux.go` / `pdeathsig_other.go` (new) | build-tagged process-death signal for the watch child |
 | `picker/prenrich/fake_test.go` | `fakeRunner.watch` scripted via a `watchFn` field |
-| `picker/prenrich/watch.go` (new) | `runPendingWatch`, `watchRepo`, `watchHandle`, `watchKey`, `pendingGroups`, `ensurePendingWatcher`, `refreshPendingRepo`, pidfile, event parse, reconnect, intervals |
+| `picker/prenrich/watch.go` (new) | `runPendingWatch`, `watchRepo`, `watchHandle`, `watchKey`, `ensurePendingWatcher`, `refreshPendingRepo` (calls `pendingGroups`, pass.go), pidfile, event parse, reconnect, intervals |
 | `picker/prenrich/watch_test.go` (new) | red-first unit tests (see steps) |
 | `picker/prenrich/main.go` | `--watch-pending` dispatch; gate chooses watcher vs clock |
 | `picker/prenrich/args.go` | `--watch-pending` mode flag |
@@ -193,6 +193,7 @@ watch-then-read ordering (new, tested).
 | `picker/prenrich/args_test.go` | extend the mode table with `--watch-pending` |
 | `docs/agents/enrichment.md` | forged-first refresh behaviour + TTL note |
 | `docs/agents/scripts.md` | `tmux-pr-enrich` row: watcher mode |
+| `scripts/tmux-pr-enrich.sh` | watcher mode (`--watch-pending`) comment |
 | `modules/home-manager.nix` | `prCheckRefreshSeconds` description: clock is the no-forged fallback |
 | `docs/diagrams/2026-12-01-feat-1357-pending-ci-refresh-via-forged-watch-inst-{issue,plan}.d2` | diagrams |
 | `docs/superpowers/plans/2026-12-01-pending-ci-forged-watch.md` | this plan |
@@ -209,7 +210,7 @@ watch-then-read ordering (new, tested).
   `watchRecheck`/`watchBackoff` fields set in `newEnricher`.
   Prove: `cd picker && go build ./prenrich/ && go vet ./prenrich/` → clean.
 - [ ] **Step 2: red watcher tests** — `watch_test.go`:
-  `TestWatch_EventTriggersOneFreshRead`: marker + pending cache + window armed;
+  `TestWatch_EventTriggersFreshReads`: marker + pending cache + window armed;
   `watchFn` records an order log, calls `onStart`, then emits
   `{"seq":1,"type":"checks.completed","number":7}` and blocks. Assert the watch
   argv names the three events, `onStart` ran **before** the first line was
@@ -228,7 +229,7 @@ watch-then-read ordering (new, tested).
   `--since`, with the backoff observed).
   Record the concrete assertion failure (first red must compile): e.g.
   `cd picker && go test ./prenrich/ -run 'TestWatch'` →
-  `--- FAIL: TestWatch_EventTriggersOneFreshRead ... want 2 checks reads, got 0`.
+  `--- FAIL: TestWatch_EventTriggersFreshReads ... want 2 checks reads, got 0`.
 - [ ] **Step 3: implement the watcher** — `watch.go` (supervisor keeping
   handles across ticks + re-keying, `watchRepo`, event parse, reconnect,
   terminal `settled`, cap, ctx+WaitGroup), `main.go` (`--watch-pending`

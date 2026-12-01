@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strconv"
@@ -134,7 +135,9 @@ func TestWatch_EventTriggersFreshReads(t *testing.T) {
 	}
 }
 
-// TestWatch_NoTimedReread: a re-check tick with no event must not re-read.
+// TestWatch_NoTimedReread: a re-check tick with no event must not re-read. The
+// tick hook makes the assertion deterministic: it waits for real supervisor
+// iterations instead of racing a wall-clock sleep.
 func TestWatch_NoTimedReread(t *testing.T) {
 	p := newWatchEnv(t)
 	p.windows(pendingRow("$1:@1", "/a", "feat/x", "7"))
@@ -151,6 +154,13 @@ func TestWatch_NoTimedReread(t *testing.T) {
 		<-ctx.Done()
 		return nil
 	}
+	ticks := make(chan struct{}, 8)
+	p.e.watchTickHook = func() {
+		select {
+		case ticks <- struct{}{}:
+		default:
+		}
+	}
 
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -162,7 +172,14 @@ func TestWatch_NoTimedReread(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("watch event was never consumed")
 	}
-	time.Sleep(60 * time.Millisecond) // many re-check ticks, no events
+	// Block until at least two re-check ticks have run with no events.
+	for i := 0; i < 2; i++ {
+		select {
+		case <-ticks:
+		case <-time.After(3 * time.Second):
+			t.Fatalf("only %d re-check ticks fired", i)
+		}
+	}
 	if got := len(forgedCalls(p.f, forgedChecksPrefix)); got != 2 {
 		t.Errorf("checks reads = %d, want 2 (no timed re-read)", got)
 	}
@@ -300,6 +317,33 @@ func TestWatch_StalePidIsReplaced(t *testing.T) {
 	}
 }
 
+// TestWatch_StaleMtimeLivePidIsReplaced: a live PID whose pidfile mtime is old
+// is a recycled PID, not a watcher (SIGKILL skips the deferred remove); a fresh
+// mtime still suppresses the detach.
+func TestWatch_StaleMtimeLivePidIsReplaced(t *testing.T) {
+	p := newWatchEnv(t)
+	p.e.watchRecheck = time.Second // freshness window = 2s
+	body := []byte(strconv.Itoa(os.Getpid()) + "\n" + strconv.FormatInt(testNowUnix, 10) + "\n")
+	if err := os.WriteFile(p.e.pidPath(), body, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	touchAt(p.e.pidPath(), time.Unix(testNowUnix-3, 0))
+	p.e.ensurePendingWatcher("/bin/self")
+	det := p.f.kind("detach")
+	if len(det) != 1 || !slices.Contains(det[0].args, "--watch-pending") {
+		t.Fatalf("detach = %v, want one --watch-pending (stale mtime, live pid)", det)
+	}
+	// A fresh mtime on the same live PID suppresses a second detach.
+	if err := os.WriteFile(p.e.pidPath(), body, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	touchAt(p.e.pidPath(), p.e.now())
+	p.e.ensurePendingWatcher("/bin/self")
+	if n := len(p.f.kind("detach")); n != 1 {
+		t.Errorf("detach calls = %d, want 1 (fresh mtime suppresses)", n)
+	}
+}
+
 // TestWatch_ClassifiesReconnect: stderr drives --since, or a bare rerun after
 // the backoff.
 func TestWatch_ClassifiesReconnect(t *testing.T) {
@@ -309,7 +353,7 @@ func TestWatch_ClassifiesReconnect(t *testing.T) {
 		want    int
 		backoff bool
 	}{
-		{"after seq", "stream ended after seq 5; reconnect with --since 5", 5, false},
+		{"after seq", "stream ended after seq 5; reconnect with --since 5", 5, true},
 		{"before any event", "stream ended before any event", 0, true},
 	}
 	for _, tc := range cases {
@@ -406,6 +450,189 @@ func TestWatch_DialFailureBacksOff(t *testing.T) {
 	if n > 50 {
 		t.Errorf("watch invocations = %d, looks like a busy loop", n)
 	}
+}
+
+// TestExecWatch_OverCapLineReturnsError: a >1 MiB stdout line must not wedge
+// the handle. watch returns promptly with a *watchExitError and kills the
+// child, rather than parking on Wait while it sleeps.
+func TestExecWatch_OverCapLineReturnsError(t *testing.T) {
+	start := time.Now()
+	err := (execRunner{}).watch(t.Context(), t.TempDir(), "sh", []string{"-c",
+		"head -c 2000000 /dev/zero | tr '\\0' x; echo; exec sleep 30"},
+		nil, func(string) bool { return true })
+	if err == nil {
+		t.Fatal("watch returned nil, want *watchExitError")
+	}
+	var we *watchExitError
+	if !errors.As(err, &we) {
+		t.Fatalf("watch error = %T (%v), want *watchExitError", err, err)
+	}
+	if !strings.Contains(we.line, "watch stdout") {
+		t.Errorf("watchExitError.line = %q, want a watch stdout error", we.line)
+	}
+	if elapsed := time.Since(start); elapsed > 10*time.Second {
+		t.Fatalf("watch returned after %v; the over-cap line wedged the handle", elapsed)
+	}
+}
+
+// TestWatch_PidfileWriteFailsClosed: a pidfile write failure must stop the
+// supervisor instead of detaching a watcher on every tick.
+func TestWatch_PidfileWriteFailsClosed(t *testing.T) {
+	p := newWatchEnv(t)
+	// A regular file where the cache dir must be makes the pidfile write fail.
+	blocker := filepath.Join(t.TempDir(), "blocker")
+	if err := os.WriteFile(blocker, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	p.e.cacheDir = blocker
+	p.windows(pendingRow("$1:@1", "/a", "feat/x", "7"))
+	p.repo("/a", "/a/.git")
+	p.forged(forgedIdentPrefix, "["+prObj("feat/x")+"]", nil)
+	p.forged(forgedChecksPrefix, "["+checksObj("feat/x", "aaaa", pendingRollup)+"]", nil)
+	p.f.watchFn = func(ctx context.Context, dir, name string, args []string, onStart func(), onLine func(string) bool) error {
+		t.Error("watch started despite the pidfile write failing")
+		return nil
+	}
+
+	done := make(chan struct{})
+	go func() { defer close(done); p.e.runPendingWatch(t.Context()) }()
+	waitDone(t, done)
+	if n := len(p.f.kind("watch")); n != 0 {
+		t.Errorf("watch incarnations = %d, want 0", n)
+	}
+}
+
+// TestWatch_SpawnThrottle: a tick must not re-detach while a start is in
+// flight, and the throttle lifts after watchRecheck.
+func TestWatch_SpawnThrottle(t *testing.T) {
+	p := newWatchEnv(t)
+	p.e.watchRecheck = 30 * time.Second
+	p.e.ensurePendingWatcher("/bin/self")
+	if n := len(p.f.kind("detach")); n != 1 {
+		t.Fatalf("detach calls = %d, want 1", n)
+	}
+	p.e.ensurePendingWatcher("/bin/self")
+	if n := len(p.f.kind("detach")); n != 1 {
+		t.Errorf("detach calls = %d, want 1 (throttled)", n)
+	}
+	stamp := filepath.Join(p.e.cacheDir, ".last-watch-spawn"+p.e.srv)
+	touchAt(stamp, time.Unix(testNowUnix-31, 0))
+	p.e.ensurePendingWatcher("/bin/self")
+	if n := len(p.f.kind("detach")); n != 2 {
+		t.Errorf("detach calls = %d, want 2 after the throttle window", n)
+	}
+}
+
+// TestWatch_RekeysOnNewWindow: a window added on an already-pending branch
+// changes the group identity, so the handle re-keys and the new incarnation's
+// onStart writes the new window's options.
+func TestWatch_RekeysOnNewWindow(t *testing.T) {
+	p := newWatchEnv(t)
+	p.windows(pendingRow("$1:@1", "/a", "feat/x", "7"))
+	p.repo("/a", "/a/.git")
+	p.forged(forgedIdentPrefix, "["+prObj("feat/x")+"]", nil)
+	p.forged(forgedChecksPrefix, "["+checksObj("feat/x", "aaaa", pendingRollup)+"]", nil)
+
+	firstStarted := make(chan struct{})
+	firstDone := make(chan struct{})
+	secondStarted := make(chan struct{})
+	var mu sync.Mutex
+	n := 0
+	p.f.watchFn = func(ctx context.Context, dir, name string, args []string, onStart func(), onLine func(string) bool) error {
+		mu.Lock()
+		n++
+		cur := n
+		mu.Unlock()
+		onStart()
+		if cur == 1 {
+			close(firstStarted)
+			<-ctx.Done()
+			close(firstDone)
+			return nil
+		}
+		close(secondStarted)
+		<-ctx.Done()
+		return nil
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan struct{})
+	go func() { defer close(done); p.e.runPendingWatch(ctx) }()
+
+	select {
+	case <-firstStarted:
+	case <-time.After(3 * time.Second):
+		t.Fatal("first watch did not start")
+	}
+	// Same branch and PR: only the window set changes.
+	p.windows(
+		pendingRow("$1:@1", "/a", "feat/x", "7"),
+		pendingRow("$1:@2", "/a", "feat/x", "7"),
+	)
+	select {
+	case <-secondStarted:
+	case <-time.After(3 * time.Second):
+		t.Fatal("second watch did not start after the window set changed")
+	}
+	select {
+	case <-firstDone:
+	case <-time.After(3 * time.Second):
+		t.Fatal("old watch was not cancelled")
+	}
+	if got, ok := setOptForTarget(p.f, "$1:@2", "@pr_number"); !ok || got != "7" {
+		t.Errorf("new window @pr_number = %q (found=%v), want 7", got, ok)
+	}
+	cancel()
+	waitDone(t, done)
+}
+
+// TestWatch_UnrelatedEventSkipsRead: an event for a PR outside the group's
+// pending set must not force a checks read.
+func TestWatch_UnrelatedEventSkipsRead(t *testing.T) {
+	p := newWatchEnv(t)
+	p.windows(pendingRow("$1:@1", "/a", "feat/x", "7"))
+	p.repo("/a", "/a/.git")
+	p.forged(forgedIdentPrefix, "["+prObj("feat/x")+"]", nil)
+	p.forged(forgedChecksPrefix, "["+checksObj("feat/x", "aaaa", pendingRollup)+"]", nil)
+
+	lineDone := make(chan struct{})
+	var once sync.Once
+	p.f.watchFn = func(ctx context.Context, dir, name string, args []string, onStart func(), onLine func(string) bool) error {
+		onStart()
+		onLine(`{"seq":1,"type":"checks.completed","number":999}`)
+		once.Do(func() { close(lineDone) })
+		<-ctx.Done()
+		return nil
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan struct{})
+	go func() { defer close(done); p.e.runPendingWatch(ctx) }()
+
+	select {
+	case <-lineDone:
+	case <-time.After(3 * time.Second):
+		t.Fatal("watch event was never consumed")
+	}
+	if got := len(forgedCalls(p.f, forgedChecksPrefix)); got != 1 {
+		t.Errorf("checks reads = %d, want 1 (unrelated event skipped)", got)
+	}
+	cancel()
+	waitDone(t, done)
+}
+
+// setOptForTarget returns the last @-option value written to one window target.
+func setOptForTarget(f *fakeRunner, target, opt string) (string, bool) {
+	var val string
+	found := false
+	for _, c := range setOptCalls(f) {
+		if len(c.args) >= 6 && c.args[2] == target && c.args[4] == opt {
+			val, found = c.args[5], true
+		}
+	}
+	return val, found
 }
 
 // TestWatchArgs is the no-daemon rule: repo-wide for several PRs, --pr N for

@@ -49,11 +49,15 @@ options' values, writers and readers are tabled in [pr-options.md](pr-options.md
   `checks.completed,state.changed,head.changed`, re-reads the repo group with
   `--max-age 0` once at watch start and again on every event (and after a
   `resync` line), reconnects with `--since N` after a
-  `stream ended after seq N`, exits when the pending set empties or after the
-  30-minute episode cap, and is guarded by a `.pending-watch.pid<srv>` pidfile
+  `stream ended after seq N`, exits when the pending set empties (its deadline
+  is 30 minutes from the watcher's own start; the gate starts no new watcher
+  once the marker's first-seen is past `pendingMaxSeconds`), and is guarded by a
+  `.pending-watch.pid<srv>` pidfile
   (a dead pid is cleared and replaced). While forged is present the full pass
   never pending-polls: a pending repo's checks refresh only on the
-  `prCheckRefreshSeconds` tick and on watch events, not on the 30s/60s clock.
+  `prCheckRefreshSeconds` tick, on a `prRefreshSeconds` identity pass that
+  finds the checks cache stale for the head (`headStale`, `head.go`), and on
+  watch events — not on the 30s/60s clock.
   **Without `forged`** the clock is the fallback and is byte-for-byte
   unchanged: a running check suite doesn't sit stale for a whole
   `prCheckRefreshSeconds` window, and the cadence is stepped and bounded — 30s

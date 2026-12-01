@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -60,9 +61,22 @@ func (e *enricher) pidPath() string {
 	return filepath.Join(e.cacheDir, ".pending-watch.pid"+e.srv)
 }
 
-// watchKeyOf is the handle key: a repo plus its sorted PR set.
+// watchKeyOf is the handle key: a repo plus the whole group identity it
+// captured (dir, sorted PRs, sorted branches and sorted window targets), so a
+// window opened on an already-pending branch mid-episode re-keys the handle
+// (cancel old, start a new incarnation) rather than being silently uncovered.
 func watchKeyOf(g pendingGroup) watchKey {
-	return watchKey(sha1Key(g.repoID) + "|" + strings.Join(g.prs, ","))
+	prs := slices.Clone(g.prs)
+	slices.Sort(prs)
+	branches := slices.Clone(g.branches)
+	slices.Sort(branches)
+	targets := make([]string, 0, len(g.windows))
+	for _, w := range g.windows {
+		targets = append(targets, w.target)
+	}
+	slices.Sort(targets)
+	return watchKey(sha1Key(g.repoID) + "|" + g.dir + "|" + strings.Join(prs, ",") + "|" +
+		strings.Join(branches, ",") + "|" + strings.Join(targets, ","))
 }
 
 // watchInterval clamps a zero or negative ticker/backoff, which NewTicker and
@@ -79,7 +93,11 @@ func watchInterval(d time.Duration) time.Duration {
 func (e *enricher) runPendingWatch(ctx context.Context) {
 	e.mkCacheDir()
 	pid := e.pidPath()
-	_ = os.WriteFile(pid, []byte(strconv.Itoa(os.Getpid())+"\n"+strconv.FormatInt(e.now().Unix(), 10)+"\n"), 0o644) //nolint:gosec // pidfile under the poller's own cache dir
+	// Fail closed: without the pidfile every 5s tick would detach another
+	// long-lived watcher, so a write failure must not run the supervisor.
+	if err := os.WriteFile(pid, []byte(strconv.Itoa(os.Getpid())+"\n"+strconv.FormatInt(e.now().Unix(), 10)+"\n"), 0o644); err != nil { //nolint:gosec // pidfile under the poller's own cache dir
+		return
+	}
 	defer func() { _ = os.Remove(pid) }()
 
 	ctx, cancel := context.WithCancel(ctx)
@@ -161,6 +179,14 @@ func (e *enricher) runPendingWatch(ctx context.Context) {
 			}
 			break
 		}
+		// Keep the pidfile mtime fresh so a recycled PID cannot be mistaken for
+		// a live watcher after this one is SIGKILLed (its deferred remove never
+		// runs).
+		touchAt(pid, e.now())
+		// Test seam: one call per supervisor loop iteration, after each wakeup.
+		if e.watchTickHook != nil {
+			e.watchTickHook()
+		}
 	}
 	cancel()
 	wg.Wait()
@@ -191,6 +217,11 @@ func (e *enricher) watchRepo(ctx context.Context, g pendingGroup) {
 			if ev.Type == "resync" {
 				since = 0
 			}
+			if ev.Type != "resync" && ev.Number != 0 && !slices.Contains(g.prs, strconv.Itoa(ev.Number)) {
+				// An event for a PR outside this group's pending set: no read, keep
+				// watching while the marker survives.
+				return e.stillPending(g)
+			}
 			e.refreshPendingRepo(g, true)
 			if !e.stillPending(g) {
 				terminal = true
@@ -217,6 +248,9 @@ func (e *enricher) watchRepo(ctx context.Context, g pendingGroup) {
 			case strings.Contains(we.line, "stream ended after seq"):
 				if n, ok := reconnectSince(we.line); ok {
 					since = n
+				}
+				if !e.sleep(ctx, watchInterval(e.watchBackoff)) {
+					return
 				}
 			case strings.Contains(we.line, "stream ended before any event"):
 				since = 0
@@ -253,9 +287,20 @@ func (e *enricher) stillPending(g pendingGroup) bool {
 // live pidfile already records one.
 func (e *enricher) ensurePendingWatcher(self string) {
 	p := e.pidPath()
-	if pid, ok := readPidfile(p); ok && pidAlive(pid) {
+	// A recorded pid is live only while its pidfile is also fresh: a SIGKILLed
+	// watcher leaves the pidfile behind, and the OS may recycle that PID to an
+	// unrelated long-lived process.
+	if pid, ok := readPidfile(p); ok && pidAlive(pid) &&
+		e.now().Unix()-fileMtime(p) < int64(2*watchInterval(e.watchRecheck)/time.Second) {
 		return
 	}
+	// Throttle a re-detach while a start is still in flight: the child has not
+	// written its pidfile yet, so a tick would otherwise spawn a second watcher.
+	stamp := filepath.Join(e.cacheDir, ".last-watch-spawn"+e.srv)
+	if m := fileMtime(stamp); m != 0 && e.now().Unix()-m < int64(watchInterval(e.watchRecheck)/time.Second) {
+		return
+	}
+	touchAt(stamp, e.now())
 	_ = os.Remove(p)
 	e.r.detach(self, append(append([]string(nil), e.o.cfgArgs...), "--watch-pending")...)
 }
