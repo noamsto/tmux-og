@@ -1,0 +1,8 @@
+direction: down
+fmt: "generator/render/sidebar.go\nsideRow: one line per window,\ntitle squeezed between tags"
+width: "windowList.width = 36\n(titles still clipped)"
+keys: "tmpl M-J / M-K\n→ tmux-window-nav (grid row jump)\nsteps @window_per windows in a list"
+resize: "prefix M-Left/Right\n→ resize-pane only;\nsidebar edge has no key"
+fmt -> width: forces wide sidebar
+keys -> fmt: wrong in a vertical list
+resize -> width: "width only via config"
