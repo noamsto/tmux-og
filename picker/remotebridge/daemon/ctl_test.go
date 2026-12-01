@@ -1432,9 +1432,9 @@ func toolVerbDoesNotStackFloats(t *testing.T, tool, bin string) {
 	}
 }
 
-// prefix + h in a mirror window must close a remote tiled crew-dash-side pane
-// when no float is up, and prefer the float when both are.
-func TestToolVerbToggleClosesSideDash(t *testing.T) {
+// prefix + h in a mirror window is float-only: it opens the float when none is
+// up and kills it when one is, and never closes a tiled crew-dash-side pane.
+func TestToolVerbToggleLeavesSideDash(t *testing.T) {
 	if _, err := exec.LookPath("tmux"); err != nil {
 		t.Skip("tmux not on PATH")
 	}
@@ -1499,33 +1499,18 @@ func TestToolVerbToggleClosesSideDash(t *testing.T) {
 		}
 	}
 
-	// Side only: the press closes it and opens no float.
-	press(func() bool { all, _ := panes(); return !has(all, side) })
+	// Side only: the press opens the float and keeps the side pane.
+	press(func() bool { _, floats := panes(); return len(floats) == 1 })
 	all, floats := panes()
-	if has(all, side) || len(floats) != 0 {
-		t.Fatalf("side-only toggle: panes %v floats %v, want side closed and no float", all, floats)
+	if !has(all, side) || len(floats) != 1 {
+		t.Fatalf("side-only toggle: panes %v floats %v, want side kept and one float", all, floats)
 	}
 
 	// Side and float: the float is dismissed, the side stays.
-	sideOut, err = tmux("split-window", "-h", "-d", "-t", base, "-P", "-F", "#{pane_id}", "sleep 600").Output()
-	if err != nil {
-		t.Fatal(err)
-	}
-	side = strings.TrimSpace(string(sideOut))
-	if out, err := tmux("set-option", "-p", "-t", side, "@pane_label", "crew-dash-side").CombinedOutput(); err != nil {
-		t.Fatalf("label: %v\n%s", err, out)
-	}
-	fl, err := tmux("new-pane", "-t", base, "-P", "-F", "#{pane_id}", "sleep 600").Output()
-	if err != nil {
-		t.Fatal(err)
-	}
-	float := strings.TrimSpace(string(fl))
-	if out, err := tmux("set-option", "-p", "-t", float, "@pane_label", "crew-dash").CombinedOutput(); err != nil {
-		t.Fatalf("label: %v\n%s", err, out)
-	}
+	float := floats[0]
 	press(func() bool { all, _ := panes(); return !has(all, float) })
-	all, _ = panes()
-	if has(all, float) || !has(all, side) {
+	all, floats = panes()
+	if has(all, float) || !has(all, side) || len(floats) != 0 {
 		t.Fatalf("float+side toggle: panes %v, want the float gone and %s kept", all, side)
 	}
 }

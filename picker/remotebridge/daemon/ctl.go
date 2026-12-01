@@ -360,8 +360,7 @@ func floatLookup(tool string) string {
 
 // floatToolCommand is the tool verb's reuse-gated float press: focus the
 // window's float labelled tool, else create it. cwd is already tmux-quoted.
-// toggle turns the press into a dismissal: the float is killed. For crew-dash
-// a tiled crew-dash-side pane is closed when no float is up, else it is created.
+// toggle turns the press into a dismissal: the float is killed.
 func floatToolCommand(pane, win, tool, cwd string, toggle bool) string {
 	flags, ok := remoteToolFloat[tool]
 	if !ok {
@@ -376,14 +375,6 @@ func floatToolCommand(pane, win, tool, cwd string, toggle bool) string {
 	act := "select-pane"
 	if toggle {
 		act = "kill-pane"
-	}
-	if toggle && tool == "crew-dash" {
-		// Reached only when no float is up.
-		closeSide := fmt.Sprintf("set -wF -t %s %s %s ; run-shell -t %s %s",
-			pane, floatRegister(remoteToolSide), tmuxQuote(sideTiledLookup),
-			pane, tmuxQuote(fmt.Sprintf("tmux kill-pane -t #{q:%s}", floatRegister(remoteToolSide))))
-		create = fmt.Sprintf("if-shell -t %s -F %s %s %s",
-			pane, tmuxQuote(sideTiledLookup), tmuxQuote(closeSide), tmuxQuote(create))
 	}
 	focus := fmt.Sprintf("set -wF -t %s %s %s ; run-shell -t %s %s",
 		pane, floatRegister(tool), tmuxQuote(loop),
@@ -754,12 +745,12 @@ var verbs = map[string]verb{
 	// remote layout string exactly like split-h.
 	//
 	// A third argument, exactly "toggle", turns a plain `crew-dash` press into a
-	// dismissal (prefix + h on a visible dash): the float is killed, else a tiled
-	// crew-dash-side pane is, else the float opens. Killed, not hidden: the reuse
+	// dismissal (prefix + h on a visible dash): the float is killed, else it
+	// opens; a tiled crew-dash-side pane is never touched. Killed, not hidden: the reuse
 	// gate cannot see a stashed pane and a remote may lack tmux-float-group. The
 	// cwd slot is always sent (possibly empty) so toggle lands at a[2]. Any tool's
-	// float is killed by toggle; crew-dash also closes a tiled side pane when no float is up;
-	// crew-dash-side with toggle kills its own tiled pane (never the float), and a plain crew-dash-side press only focuses.
+	// float is killed by toggle; crew-dash-side with toggle kills its own tiled pane
+	// (never the float), and a plain crew-dash-side press only focuses.
 	"tool": {args: 1, optArgs: 2, layout: true, moves: true, build: func(pane, win, _ string, a []string) ([]string, error) {
 		if !remoteTools[a[0]] {
 			return nil, fmt.Errorf("tool: unknown tool %q", a[0])

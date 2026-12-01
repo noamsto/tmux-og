@@ -80,6 +80,16 @@ func ranKill(tool string) func(*testing.T, *pairRig) {
 	}
 }
 
+// ranSideKept: a plain crew-dash toggle with only a side pane opens the float
+// and must leave the side pane alone. The float's stub exits at once, so this
+// asserts the side pane survives, not the float.
+func ranSideKept(t *testing.T, r *pairRig) {
+	t.Helper()
+	if r.paneGone(t, r.fix) {
+		t.Errorf("side fixture %s was closed: a plain crew-dash toggle must leave the side pane", r.fix)
+	}
+}
+
 // TestRunShellReplyPairing drives every run-shell shape the daemon sends, plus
 // synthetic ones it does not, through the production ctlConn against a live
 // tmux and checks the reply accounting stays paired: the batch's last reply is
@@ -133,9 +143,9 @@ func TestRunShellReplyPairing(t *testing.T) {
 		{name: "float-toggle-kill", float: "yazi",
 			cmds: single(func(t *testing.T, r *pairRig) string { return floatToolCommand(r.base, r.win, "yazi", cwd, true) }),
 			ran:  ranKill("yazi")},
-		{name: "float-close-side", side: true,
+		{name: "float-toggle-side-kept", side: true,
 			cmds: single(func(t *testing.T, r *pairRig) string { return floatToolCommand(r.base, r.win, "crew-dash", cwd, true) }),
-			ran:  ranKill(remoteToolSide)},
+			ran:  ranSideKept},
 		{name: "side-focus", side: true,
 			cmds: single(func(t *testing.T, r *pairRig) string { return sideToolCommand(r.base, r.win, cwd, false) }),
 			ran:  ranFocus(remoteToolSide)},
