@@ -144,8 +144,7 @@ type retained struct {
 	// framesRefused is sticky until this id's store is replaced or deleted: the
 	// first frame that would break the retention budget drops the id's frames
 	// and marks it so, and re-admitting it after a neighbour's eviction would
-	// make replay nondeterministic for no benefit — the id simply replays as a
-	// still.
+	// make replay nondeterministic — the id simply replays as a still.
 	framesRefused bool
 }
 
@@ -345,8 +344,7 @@ func (p *Proxy) Filter(data []byte) []byte {
 				// The frame analogue of the store m=1 branch: replay would
 				// re-emit a frame head without its continuation chunks,
 				// leaving the terminal's chain open. Drop the id's frames and
-				// control so a stale loop cannot outlive them. The frame head
-				// is forwarded live regardless.
+				// control so a stale loop cannot outlive them.
 				p.evictFrames(q.Get("i"))
 				out = append(out, wrapped...)
 				continue
@@ -766,8 +764,8 @@ func (p *Proxy) retainAnim(id string, wrapped []byte) {
 }
 
 // trimFrames drops frames (and controls) from the oldest ids until the budget
-// invariant len(order)+framesRetained <= retainCap holds again. Frames yield
-// to stores, so a store admission that fills their headroom evicts the loops.
+// invariant holds again. Frames yield to stores, so a store admission that
+// fills their headroom evicts the loops.
 func (p *Proxy) trimFrames() {
 	for len(p.order)+p.framesRetained > p.retainCap {
 		trimmed := false
