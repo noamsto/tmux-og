@@ -849,8 +849,8 @@
     # with the sidebar window list drawn they step to the next/previous window.
     bind -N 'Previous window' -n M-H previous-window
     bind -N 'Next window' -n M-L next-window
-    bind -N 'Move down a row in the window grid (next/previous window with the sidebar)' -n M-J if-shell -F '#{&&:#{||:#{==:#{side-status},left},#{==:#{side-status},right}},#{e|>:#{client_width},#{side-status-width}}}' { next-window } { run-shell '${script.tmux-window-nav}/bin/tmux-window-nav down #{qs:session_name} #{q:window_index} #{q:@window_per}' }
-    bind -N 'Move up a row in the window grid (next/previous window with the sidebar)' -n M-K if-shell -F '#{&&:#{||:#{==:#{side-status},left},#{==:#{side-status},right}},#{e|>:#{client_width},#{side-status-width}}}' { previous-window } { run-shell '${script.tmux-window-nav}/bin/tmux-window-nav up #{qs:session_name} #{q:window_index} #{q:@window_per}' }
+    bind -N 'Move down a row in the window grid (next/previous window with the sidebar)' -n M-J if-shell -F '${sidebarShownGate}' { next-window } { run-shell '${script.tmux-window-nav}/bin/tmux-window-nav down #{qs:session_name} #{q:window_index} #{q:@window_per}' }
+    bind -N 'Move up a row in the window grid (next/previous window with the sidebar)' -n M-K if-shell -F '${sidebarShownGate}' { previous-window } { run-shell '${script.tmux-window-nav}/bin/tmux-window-nav up #{qs:session_name} #{q:window_index} #{q:@window_per}' }
 
     # Session/window pickers (wrappers pre-compute agent status), plus the
     # tiled wall (W) — the same window list rendered as live preview tiles.
