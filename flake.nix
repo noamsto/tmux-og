@@ -1492,11 +1492,13 @@
                 # same bytes whether its plumbing is right or entirely dead, and a
                 # wrong hard-coded Go default is invisible.
                 #
-                # Five of the eleven are carried for the Nix->TOML key spelling
+                # Six of the twelve are carried for the Nix->TOML key spelling
                 # only and reach no tmux.conf byte: enrichProviders, the two
                 # enrich refresh seconds, claudeStatusAssumeDeadAfter and
                 # extraProcessIcons are baked into scripts on the Nix side (the
-                # last into their icon maps), so no render diff can witness them.
+                # last into their icon maps), and windowListWidth reaches no
+                # byte until the generator renders the side status block, so
+                # no render diff can witness them.
                 {
                   name = "13-leaf-values";
                   args = {
@@ -1510,6 +1512,7 @@
                     remoteAuthPersistSeconds = 3600;
                     prefix = "a";
                     claudeStatusAssumeDeadAfter = 30;
+                    windowListWidth = 40;
                     extraProcessIcons.claude = "C";
                   };
                   # The entry asserts nothing if its values happen to render the

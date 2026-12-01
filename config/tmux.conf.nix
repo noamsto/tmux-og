@@ -91,6 +91,13 @@
   # out the split group it left instead of leaving tmux's uneven hand-down.
   # Exposed as the window-scoped @dwindle option; prefix + A flips it per window.
   dwindleEnable ? true,
+  # Window list placement (threaded from the module): "side" uses tmux's side
+  # status line when the running tmux supports it (top bar otherwise), "top"
+  # keeps the multi-row top bar. Side is "left" or "right"; width is columns
+  # (10..200). Serialized to [window_list] in config.toml.
+  windowListPlacement ? "side",
+  windowListSide ? "left",
+  windowListWidth ? 36,
   # Resume Claude sessions on tmux-remux restore (threaded from the module).
   # When on, tmux-update-icons stamps each Claude pane's @remux_relaunch override
   # so restore relaunches `claude --resume <uuid>` instead of a bare shell.
@@ -994,6 +1001,11 @@
     };
     ai_naming.enable = aiNamingEnable;
     dwindle.enable = dwindleEnable;
+    window_list = {
+      placement = windowListPlacement;
+      side = windowListSide;
+      width = windowListWidth;
+    };
     resume = {
       claude = resumeClaudeEnable;
       carousel = resumeCarouselEnable;
@@ -1093,6 +1105,7 @@
     inherit remoteBridgeHosts remoteAuthPersistSeconds;
     inherit splashEnable enrichEnable notifyEnable;
     inherit aiNamingEnable dwindleEnable resumeClaudeEnable resumeCarouselEnable;
+    inherit windowListPlacement windowListSide windowListWidth;
     inherit extraConfText persistWireScript;
     inherit carousel-toggle prdash wrapperBinDir;
     inherit script;

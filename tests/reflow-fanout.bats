@@ -502,6 +502,38 @@ stamp_placed() {
 	[ -z "$(tmux show -wv -t S:1 @window_pr_num)" ]
 }
 
+@test "an empty @branch does not drop the issue stamp (worktree-named pane path)" {
+	# A freshly created worker window has @issue_branch stamped before
+	# tmux-update-icons seeds @branch; until then the label must keep the id
+	# instead of falling back to the worktree directory's basename.
+	mkdir -p "$TDIR/wt/feat-99-x"
+	tmux new-window -d -c "$TDIR/wt/feat-99-x"
+	tmux set -wq -t S:1 @issue_id "#99"
+	tmux set -wq -t S:1 @issue_title "Ninety nine"
+	tmux set -wq -t S:1 @issue_branch feat/99-x
+	[ -z "$(tmux show -wv -t S:1 @branch)" ]
+
+	bash "$REFLOW" S 200 --force >/dev/null 2>&1
+
+	[ "$(tmux show -wv -t S:1 @window_label_id)" = "G #99" ]
+	[ "$(tmux show -wv -t S:1 @window_label_rest_long)" = " Ninety nine" ]
+}
+
+@test "a pane outside any git repo (empty @branch) keeps its issue stamp" {
+	# Intended: an empty @branch is absence of evidence, not a branch change, so
+	# a pane that cd'd into a non-git dir keeps the stamp it was given.
+	mkdir -p "$TDIR/plain"
+	tmux new-window -d -c "$TDIR/plain"
+	tmux set -wq -t S:1 @issue_id "#99"
+	tmux set -wq -t S:1 @issue_title "Ninety nine"
+	tmux set -wq -t S:1 @issue_branch feat/99-x
+	tmux set -wq -t S:1 @branch ""
+
+	bash "$REFLOW" S 200 --force >/dev/null 2>&1
+
+	[ "$(tmux show -wv -t S:1 @window_label_id)" = "G #99" ]
+}
+
 @test "a PR badge appearing clips the widest label instead of adding a row" {
 	# #686: the single-line fit charges every window its own PR segment, so a
 	# badge arriving on one window used to tip a full row into the multi-line

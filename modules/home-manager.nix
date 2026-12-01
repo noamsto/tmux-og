@@ -182,6 +182,9 @@
     splashRemote = cfg.splash.remote;
     aiNamingEnable = cfg.aiNaming.enable;
     dwindleEnable = cfg.dwindle.enable;
+    windowListPlacement = cfg.windowList.placement;
+    windowListSide = cfg.windowList.side;
+    windowListWidth = cfg.windowList.width;
     claudeStatusAssumeDeadAfter = cfg.claudeStatus.assumeDeadAfter;
     notifyEnable = cfg.notifications.enable;
     # Only stamp @remux_relaunch when tmux-remux is actually installed to read it.
@@ -886,6 +889,28 @@ in {
           `prefix + A` toggles it per window; `prefix + Enter` splits by the
           pane's shape either way.
         '';
+      };
+    };
+
+    windowList = {
+      placement = lib.mkOption {
+        type = lib.types.enum ["side" "top"];
+        default = "side";
+        description = ''
+          Where the window list is drawn. `side` uses tmux's side status line
+          when the running tmux supports it and falls back to the top bar
+          otherwise. `top` keeps the multi-row top bar.
+        '';
+      };
+      side = lib.mkOption {
+        type = lib.types.enum ["left" "right"];
+        default = "left";
+        description = "Which edge the side window list sits on. Ignored when `placement` is `top`.";
+      };
+      width = lib.mkOption {
+        type = lib.types.ints.between 10 200;
+        default = 36;
+        description = "Width of the side window list in columns. Ignored when `placement` is `top`.";
       };
     };
 

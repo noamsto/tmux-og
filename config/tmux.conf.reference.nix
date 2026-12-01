@@ -31,6 +31,13 @@
   notifyEnable,
   aiNamingEnable,
   dwindleEnable,
+  # Unused until the sidebar block lands in this text.
+  # deadnix: skip
+  windowListPlacement,
+  # deadnix: skip
+  windowListSide,
+  # deadnix: skip
+  windowListWidth,
   resumeClaudeEnable,
   resumeCarouselEnable,
   extraConfText,
