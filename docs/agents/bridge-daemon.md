@@ -176,8 +176,11 @@ switches a client into. Several placed daemons share one host session. `--window
   one `kill-window` per window. It never runs `kill-session`,
   `resetMirrorSession` or `tombstoneMirror`. A `host` session left holding only
   our windows ends with the last kill: accepted. The rebuild path
-  (`errServerReplaced`, `rebuildPlaceholder`) first adds one `sleep 2147483647`
-  window carrying our identity (no `@bridge_win`), then kills the other own
+  (`errServerReplaced`, `rebuildPlaceholder`) first adds one placeholder
+  window (`new-window -E`: an empty pane, no process; `emptyPaneSupported` probes the
+  live local `#{version}` on every call and allows `-E` only for release >= 3.8 or
+  `next-X.Y` >= 3.9, else the old `-- sleep 2147483647`; `setupWindow`'s `respawn-pane -k`
+  into the empty pane keeps window and pane ids, live-tested) carrying our identity (no `@bridge_win`), then kills the other own
   windows, so the session never empties mid-rebuild. It lists the own windows
   *before* that `new-window`: a listing that fails logs and returns no
   placeholder (as `resetMirrorSession` does) instead of adding a window it
@@ -347,7 +350,7 @@ path, which every caller already handles.
   A reply that arrives malformed tears the mirror down; one that arrives and
   **mismatches** tears the *old* mirror down and `Run` **re-opens** a
   fresh one onto the new server — `runMirror` again, the same first-open code
-  path, in the same local session (reset to one `sleep` placeholder window;
+  path, in the same local session (reset to one placeholder window, an empty pane or the `sleep` fallback;
   every old window is killed by id before the new connection exists; the
   pidfile is kept so `og-remote-detach` still SIGTERMs this daemon) — so the
   new server's output never reaches the old panes, registry or renderers. The

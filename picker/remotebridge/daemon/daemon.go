@@ -1479,7 +1479,7 @@ func runMirror(cfg Config) error {
 		}
 		switch ending {
 		case endReplaced:
-			resetMirrorSession(cfg, "sleep", "2147483647")
+			resetMirrorSession(cfg)
 		case endGone:
 			tombstoneMirror(cfg, tombstoneText(cfg.RemoteHost, cfg.RemoteSession))
 		default:
