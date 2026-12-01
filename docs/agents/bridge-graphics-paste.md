@@ -307,6 +307,29 @@ option.
   `TestProxyReplayRetry*`, `TestProxyStaleReadyFileIsNotReplayedAfterAFreshStore`,
   `TestProxyCloseStopsWaiters`, `TestProxyNoHookStartsNoWaiter`. The sink
   refreshes `hasImages` after the replay too.
+- **`Replay` restores an animated image, not just its root store (#1367).** A
+  retained id keeps its `a=f` animation frames in arrival order and its latest
+  `a=a` control, and `Replay` emits store → frames → control, so a revealed or
+  reseeded aeye carousel resumes its loop instead of freezing on the static
+  root. Frames count against the same `retainMaxIDs` budget as stores (the
+  invariant `len(order)+framesRetained <= retainCap`); the first frame that
+  would exceed it drops that id's frames, which then replays store-only as a
+  still (a store admitted onto a full budget trims the oldest ids' frames the
+  same way — frames yield to stores, never the reverse). Replacing or
+  deleting the image drops its frames and control, an `a=f` head with `m=1`
+  drops them too (its continuation chunks are gone), and
+  a frame for an id with no retained store is ignored. A frame's vanished
+  local file is re-localised in the same fetch batch as a store's, but frames
+  have no background retry: a frame that cannot be restored this replay leaves
+  the id a still until the next reveal, and a frame the remote cannot serve at
+  all is not evicted (unlike a store), so its fetch repeats on every replay
+  until its frames are dropped — the store replaced, the id deleted, or a
+  budget trim or `m=1` head drops them. Pinned by
+  `TestProxyReplayReemitsFramesAndControlInOrder`,
+  `TestProxyOverBudgetFramesReplayStoreOnly`,
+  `TestProxyReplacingStoreDropsFrames`, `TestProxyDeleteDropsFrames`,
+  `TestCompressedFrameReplayRelocalisesVanishedFile` and
+  `TestCompressedChunkedFrameHeadDropsRetainedFrames`.
 - **Sixel over the bridge is megabytes per repaint**, not the short path
   kitty's `t=f` sends — a real cost, not parity with kitty. A sink frame
   dropped under that burst truncates the sequence, which the

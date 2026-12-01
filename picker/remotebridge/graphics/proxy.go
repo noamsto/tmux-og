@@ -21,9 +21,10 @@ import (
 // for N×timeout on a slow link (#556).
 const fetchTimeout = 2 * time.Second
 
-// retainMaxIDs caps how many distinct kitty image ids one pane's proxy keeps
-// for post-reseed replay. Each id holds only its newest localised store. Set
-// high enough for the aeye carousel: one preview id plus one id per visible
+// retainMaxIDs caps how many replay units one pane's proxy keeps for
+// post-reseed replay: each retained id counts once, plus one per retained
+// animation frame, so a store and a frame draw on the same budget. Set high
+// enough for the aeye carousel: one preview id plus one id per visible
 // filmstrip thumbnail — an LRU cap any tighter would evict the preview first.
 const retainMaxIDs = 32
 
@@ -65,10 +66,15 @@ type Proxy struct {
 	logf      func(format string, args ...any)
 	timeout   time.Duration
 	retainCap int
-	// retain holds the last localised store per image id for replay after a
-	// mirror re-seed restores placeholders without the store APC.
+	// retain holds each retained id's replay state: its newest localised store
+	// plus any animation frames and latest control, for replay after a mirror
+	// re-seed restores placeholders without the store APC.
 	retain map[string]*retained
 	order  []string // oldest-to-newest ids; drives Replay order and LRU eviction
+	// framesRetained counts every retained frame across all ids, so the budget
+	// bounds stores and frames together: len(order)+framesRetained <= retainCap
+	// holds at all times.
+	framesRetained int
 
 	src  *RelaySource // nil for a Proxy built via New; live capability for NewRelay (R4)
 	rel  Relay        // pump-local cache of src's last load; synced at the top of Filter
@@ -120,11 +126,35 @@ type waitItem struct {
 
 // retained is one replayable store. A file-backed entry keeps the sequence it
 // was localised from, so Replay can re-localise it when the cache file it
-// names has since vanished.
+// names has since vanished. It also keeps the animation frames and latest
+// control received for its id, so a reseed of an animated image replays the
+// loop and not just its root frame.
 type retained struct {
 	remote  string // remote path the store was localised from; "" when not file-backed (t=d)
 	local   string // local path wrapped names; "" when not file-backed
 	seq     Seq    // the localised sequence, Keys and Payload owned by this entry
+	wrapped []byte
+	// frames are the id's a=f transmissions in arrival order, each kept whole
+	// so Replay can re-localise a vanished frame file like the store.
+	frames []retainedFrame
+	// anim is the id's latest a=a control, emitted after its frames on replay.
+	// It is cleared with the frames, so a control never lands on an image whose
+	// frames the terminal does not have.
+	anim []byte
+	// framesRefused is sticky until this id's store is replaced or deleted: the
+	// first frame that would break the retention budget drops the id's frames
+	// and marks it so, and re-admitting it after a neighbour's eviction would
+	// make replay nondeterministic — the id simply replays as a still.
+	framesRefused bool
+}
+
+// retainedFrame is one retained a=f transmission under a retained id. Like
+// retained, it keeps the localised sequence with its remote/local paths, so a
+// vanished frame file can be re-localised on replay.
+type retainedFrame struct {
+	remote  string
+	local   string
+	seq     Seq
 	wrapped []byte
 }
 
@@ -291,13 +321,15 @@ func (p *Proxy) Filter(data []byte) []byte {
 					// cannot resurrect images the sender already killed.
 					p.retain = make(map[string]*retained)
 					p.order = nil
+					p.framesRetained = 0
 					clear(p.misses)
 					clear(p.deferred)
 				}
 			}
 		}
 		wrapped := q.EncodeWrapped()
-		if isStore(q) {
+		switch {
+		case isStore(q):
 			if q.Get("m") == "1" {
 				// Replay would re-emit the head without its continuation
 				// chunks, leaving the terminal's chain open to swallow the
@@ -307,6 +339,19 @@ func (p *Proxy) Filter(data []byte) []byte {
 				continue
 			}
 			p.retainStore(q.Get("i"), usedRemote, usedLocal, q, wrapped)
+		case isFrame(q):
+			if q.Get("m") == "1" {
+				// The frame analogue of the store m=1 branch: replay would
+				// re-emit a frame head without its continuation chunks,
+				// leaving the terminal's chain open. Drop the id's frames and
+				// control so a stale loop cannot outlive them.
+				p.evictFrames(q.Get("i"))
+				out = append(out, wrapped...)
+				continue
+			}
+			p.retainFrame(q.Get("i"), usedRemote, usedLocal, q, wrapped)
+		case isAnimControl(q):
+			p.retainAnim(q.Get("i"), wrapped)
 		}
 		out = append(out, wrapped...)
 	}
@@ -372,36 +417,55 @@ func (p *Proxy) localizePaths(ctx context.Context, paths []string) map[string]fe
 	return outcomes
 }
 
-// Replay returns the retained localised stores in oldest-to-newest id order,
-// ready to write immediately before a FrameSeed. It must precede the seed: a
+// Replay returns the retained replay state in oldest-to-newest id order, ready
+// to write immediately before a FrameSeed. It must precede the seed: a
 // placeholder (U=1 virtual) store only resolves its image once the cell
 // carrying it is painted, so the store needs to already be in the terminal's
-// cache when the seed repaints. A store whose local cache file vanished while
-// the pane was hidden is re-localised first, so Replay may block for at most
-// p.timeout, like Filter, and only in that case. A store the remote can no
-// longer serve is evicted; a transient failure keeps it for the next replay
-// and omits it from this one. With a retry hook set, that miss also starts a
-// background waiter whose success calls the hook, so the owner can replay
-// again without waiting for another reveal.
+// cache when the seed repaints. Each id emits its store first, then its
+// retained animation frames in arrival order, then its latest control, so a
+// reseeded animated image comes back moving rather than still. An id with no
+// frames (none sent, or its frames were refused/dropped for the budget) emits
+// its store alone; a skipped id emits nothing, frames and control included. A
+// store or frame file whose local cache copy vanished while the pane was
+// hidden is re-localised first, stores and frames sharing one fetch batch, so
+// Replay may block for at most p.timeout, like Filter, and only in that case.
+// A store the remote can no longer serve is evicted; a transient failure keeps
+// it for the next replay and omits it from this one. With a retry hook set,
+// that miss also starts a background waiter whose success calls the hook, so
+// the owner can replay again without waiting for another reveal. Frames have
+// no background retry: a frame this replay cannot restore turns its id into a
+// store-only still for this replay, and the next reveal tries the frame again.
 func (p *Proxy) Replay() []byte {
-	skip := p.relocaliseVanished()
+	skip, framesSkip := p.relocaliseVanished()
 	var out []byte
 	for _, id := range p.order {
-		if e, ok := p.retain[id]; ok && !skip[id] {
-			out = append(out, e.wrapped...)
+		e, ok := p.retain[id]
+		if !ok || skip[id] {
+			continue
 		}
+		out = append(out, e.wrapped...)
+		if e.framesRefused || framesSkip[id] || len(e.frames) == 0 {
+			continue
+		}
+		for i := range e.frames {
+			out = append(out, e.frames[i].wrapped...)
+		}
+		out = append(out, e.anim...)
 	}
 	return out
 }
 
-// relocaliseVanished refetches every retained file-backed store whose local
-// file is gone and returns the ids to leave out of this replay. A file a
-// waiter already fetched for the entry is used without a round-trip, and a
-// path an outstanding waiter covers is left out without fetching or counting
-// a miss: that waiter's hook brings the next replay.
-func (p *Proxy) relocaliseVanished() map[string]bool {
+// relocaliseVanished refetches every retained file-backed store and frame
+// whose local file is gone and returns the ids to leave out of this replay,
+// plus the ids whose frames to omit. Stores and frames share the one fetch
+// batch. A file a waiter already fetched for the entry is used without a
+// round-trip, and a path an outstanding waiter covers is left out without
+// fetching or counting a miss: that waiter's hook brings the next replay. A
+// frame has no waiter of its own: when its fetch misses, the id replays
+// store-only this time and the next reveal retries the frame.
+func (p *Proxy) relocaliseVanished() (skip map[string]bool, framesSkip map[string]bool) {
 	if p.loc == nil {
-		return nil
+		return nil, nil
 	}
 	p.retry.mu.Lock()
 	if len(p.retry.ready) > 0 {
@@ -415,7 +479,7 @@ func (p *Proxy) relocaliseVanished() map[string]bool {
 	waiting := maps.Clone(p.retry.waiting)
 	p.retry.mu.Unlock()
 
-	skip := map[string]bool{}
+	skip = map[string]bool{}
 	var consumed []*retained // entries whose ready key this replay settles
 	var missing []string
 	for _, id := range p.order {
@@ -446,6 +510,27 @@ func (p *Proxy) relocaliseVanished() map[string]bool {
 		}
 		if !slices.Contains(missing, e.remote) {
 			missing = append(missing, e.remote)
+		}
+	}
+	// Collect vanished frame files separately: a t=d store has no local file
+	// but its id's frames are still file-backed, so this must not sit behind
+	// the store loop's e.local == "" continue.
+	for _, id := range p.order {
+		e, ok := p.retain[id]
+		if !ok {
+			continue
+		}
+		for i := range e.frames {
+			fr := &e.frames[i]
+			if fr.local == "" {
+				continue
+			}
+			if _, err := os.Stat(fr.local); err == nil {
+				continue
+			}
+			if !slices.Contains(missing, fr.remote) {
+				missing = append(missing, fr.remote)
+			}
 		}
 	}
 	var outcomes map[string]fetchOutcome
@@ -495,6 +580,37 @@ func (p *Proxy) relocaliseVanished() map[string]bool {
 		batch = append(batch, waitItem{e.remote, e})
 		p.deferred[id] = true
 	}
+	// Mirror the store second pass for frames: rebuild each vanished frame
+	// from the fetch, or drop the id's frames+control for this replay (a
+	// store-only still) when the remote cannot serve one.
+	framesSkip = map[string]bool{}
+	for _, id := range slices.Clone(p.order) {
+		e, ok := p.retain[id]
+		if !ok || skip[id] {
+			continue
+		}
+		for i := range e.frames {
+			fr := &e.frames[i]
+			if fr.local == "" {
+				continue
+			}
+			if _, err := os.Stat(fr.local); err == nil {
+				continue
+			}
+			oc, ok := outcomes[fr.remote]
+			if !ok || oc.err != nil {
+				if ok {
+					p.logf("graphics: replay frame i=%s skipped: %v", id, oc.err)
+				}
+				framesSkip[id] = true
+				break
+			}
+			cp := fr.seq
+			cp.Payload = []byte(base64.StdEncoding.EncodeToString([]byte(oc.local)))
+			fr.local = oc.local
+			fr.wrapped = cp.EncodeWrapped()
+		}
+	}
 	if len(consumed) > 0 {
 		p.retry.mu.Lock()
 		for _, e := range consumed {
@@ -505,7 +621,7 @@ func (p *Proxy) relocaliseVanished() map[string]bool {
 	if len(batch) > 0 {
 		p.startWaiter(batch)
 	}
-	return skip
+	return skip, framesSkip
 }
 
 // relocalised points entry e (id) at its fresh local file.
@@ -587,7 +703,10 @@ func (p *Proxy) retainStore(id, remote, local string, q *Seq, wrapped []byte) {
 	if id == "" {
 		return
 	}
-	if _, ok := p.retain[id]; ok {
+	if e, ok := p.retain[id]; ok {
+		// Replacing the store discards the old id's frames (the new store's
+		// payload is not theirs) and frees their budget.
+		p.framesRetained -= len(e.frames)
 		p.removeFromOrder(id)
 	} else if len(p.order) >= p.retainCap {
 		p.evict(p.order[0])
@@ -597,14 +716,98 @@ func (p *Proxy) retainStore(id, remote, local string, q *Seq, wrapped []byte) {
 	seq.Payload = slices.Clone(q.Payload)
 	p.retain[id] = &retained{remote: remote, local: local, seq: seq, wrapped: slices.Clone(wrapped)}
 	p.order = append(p.order, id)
+	// Admitting the store may have filled headroom the frames were using;
+	// frames yield to stores, so trim the oldest ids back under budget.
+	p.trimFrames()
 	// The old entry's ready file, if any, is pruned at the next Replay.
 	delete(p.misses, id)
 	delete(p.deferred, id)
 }
 
+// retainFrame keeps one a=f transmission for a retained id. It is a no-op for
+// an unretained or already-refused id: there is no image to animate, or the id
+// has committed to replaying as a still.
+func (p *Proxy) retainFrame(id, remote, local string, q *Seq, wrapped []byte) {
+	e, ok := p.retain[id]
+	if !ok || e.framesRefused {
+		return
+	}
+	if len(p.order)+p.framesRetained >= p.retainCap {
+		// No headroom for another frame: drop the id's frames so it replays
+		// store-only, and refuse further ones until its store is replaced.
+		p.framesRetained -= len(e.frames)
+		e.frames = nil
+		e.framesRefused = true
+		return
+	}
+	seq := *q
+	seq.Keys = slices.Clone(q.Keys)
+	seq.Payload = slices.Clone(q.Payload)
+	e.frames = append(e.frames, retainedFrame{
+		remote:  remote,
+		local:   local,
+		seq:     seq,
+		wrapped: slices.Clone(wrapped),
+	})
+	p.framesRetained++
+}
+
+// retainAnim records the latest a=a control for a retained, non-refused id. A
+// refused id replays no frames, so a control for it would land on an image the
+// terminal has nothing to animate.
+func (p *Proxy) retainAnim(id string, wrapped []byte) {
+	e, ok := p.retain[id]
+	if !ok || e.framesRefused {
+		return
+	}
+	e.anim = slices.Clone(wrapped)
+}
+
+// trimFrames drops frames (and controls) from the oldest ids until the budget
+// invariant holds again. Frames yield to stores, so a store admission that
+// fills their headroom evicts the loops.
+func (p *Proxy) trimFrames() {
+	for len(p.order)+p.framesRetained > p.retainCap {
+		trimmed := false
+		for _, id := range p.order {
+			e, ok := p.retain[id]
+			if !ok || len(e.frames) == 0 {
+				continue
+			}
+			p.framesRetained -= len(e.frames)
+			e.frames = nil
+			e.anim = nil
+			trimmed = true
+			break
+		}
+		if !trimmed {
+			// No id holds frames: the invariant can only be broken by order
+			// alone, which retainStore's id eviction keeps bounded.
+			return
+		}
+	}
+}
+
+// evictFrames drops a retained id's frames and control but keeps its store,
+// so it replays as a still. Used by the frame m=1 head, whose continuation
+// chunks are gone and whose loop must not survive.
+func (p *Proxy) evictFrames(id string) {
+	e, ok := p.retain[id]
+	if !ok {
+		return
+	}
+	p.framesRetained -= len(e.frames)
+	e.frames = nil
+	e.anim = nil
+}
+
 func (p *Proxy) evict(id string) {
 	if id == "" {
 		return
+	}
+	if e, ok := p.retain[id]; ok {
+		p.framesRetained -= len(e.frames)
+		e.anim = nil
 	}
 	delete(p.retain, id)
 	p.removeFromOrder(id)
@@ -634,6 +837,7 @@ func (p *Proxy) Close() []byte {
 	}
 	p.retain = make(map[string]*retained)
 	p.order = nil
+	p.framesRetained = 0
 	clear(p.misses)
 	clear(p.deferred)
 	p.retry.mu.Lock()

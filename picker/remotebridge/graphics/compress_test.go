@@ -271,6 +271,69 @@ func TestCompressedReplay(t *testing.T) {
 	})
 }
 
+// A file-backed animation frame (t=f,o=z,S=) is retained like a store and
+// re-localised on replay when its local copy was pruned, keeping o=z and S.
+func TestCompressedFrameReplayRelocalisesVanishedFile(t *testing.T) {
+	dir := t.TempDir()
+	a1 := touch(t, path.Join(dir, "root"))
+	a2 := path.Join(dir, "blob")
+	touch(t, a2)
+	a2b := path.Join(dir, "blob2")
+
+	loc := &stubLocalizer{}
+	loc.fn = func() (string, error) {
+		if loc.calls == 1 {
+			return a1, nil
+		}
+		return a2, nil
+	}
+	p := New(loc, nil)
+	p.Filter([]byte("\x1b_Ga=T,i=9,f=100,t=f,o=z,S=77;" + b64("/remote/root.z") + "\x1b\\"))
+	p.Filter([]byte("\x1b_Ga=f,i=9,f=100,t=f,o=z,S=31;" + b64("/remote/blob.z") + "\x1b\\"))
+	if err := os.Remove(a2); err != nil {
+		t.Fatal(err)
+	}
+	loc.fn = func() (string, error) { return touch(t, a2b), nil }
+
+	ups := parseUploads(t, p.Replay())
+	if len(ups) != 2 {
+		t.Fatalf("replayed uploads = %d, want 2", len(ups))
+	}
+	if got := ups[0].head.Get("a"); got != "T" {
+		t.Errorf("upload 0 a = %q, want %q", got, "T")
+	}
+	if got := ups[0].payload; got != b64(a1) {
+		t.Errorf("upload 0 payload = %q, want %q", got, b64(a1))
+	}
+	h := ups[1].head
+	for k, want := range map[string]string{"a": "f", "o": "z", "S": "31"} {
+		if got := h.Get(k); got != want {
+			t.Errorf("upload 1 key %s = %q, want %q", k, got, want)
+		}
+	}
+	if got := ups[1].payload; got != b64(a2b) {
+		t.Errorf("upload 1 payload = %q, want %q (the re-localised frame file)", got, b64(a2b))
+	}
+}
+
+// A chunked frame head (m=1) is never retained: replay would re-emit it without
+// its continuations, and the head must also drop the id's earlier frames.
+func TestCompressedChunkedFrameHeadDropsRetainedFrames(t *testing.T) {
+	p := New(unusedLocalizer(), nil)
+	p.Filter([]byte("\x1b_Ga=T,i=9,f=100,t=d;QUJD\x1b\\"))
+	p.Filter([]byte("\x1b_Ga=f,i=9,f=100,t=d;REVG\x1b\\"))
+	chunked := strings.Join(uploadChunks("a=f,i=9,f=100,t=d", "QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo=", 8), "")
+	p.Filter([]byte(chunked))
+
+	ups := parseUploads(t, p.Replay())
+	if len(ups) != 1 {
+		t.Fatalf("replayed uploads = %d, want 1", len(ups))
+	}
+	if got := ups[0].head.Get("a"); got != "T" {
+		t.Fatalf("replayed head a = %q, want %q: no a=f may survive Replay", got, "T")
+	}
+}
+
 // A chunked upload re-sent under one id in a single batch must never lose its
 // head while keeping its continuations.
 func TestCompressedChunkedSameIDInOneBatch(t *testing.T) {

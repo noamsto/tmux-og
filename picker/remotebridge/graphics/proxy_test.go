@@ -295,6 +295,17 @@ func storeSeq(id, remotePath string) string {
 	return "\x1b_Gi=" + id + ",a=T,t=f;" + base64.StdEncoding.EncodeToString([]byte(remotePath)) + "\x1b\\"
 }
 
+// frameSeq is one animated-frame transmission: inline bytes under the
+// retained image's id, so it never touches the localiser.
+func frameSeq(id, payload string) string {
+	return "\x1b_Gi=" + id + ",a=f,t=d;" + payload + "\x1b\\"
+}
+
+// animSeq is a kitty animation control (play/loop) for a retained image id.
+func animSeq(id, keys string) string {
+	return "\x1b_Gi=" + id + ",a=a," + keys + "\x1b\\"
+}
+
 // The #556 shape: one batch carrying a preview store plus filmstrip
 // thumbnails must reach the localizer as ONE batch call holding every
 // distinct path, not as N serialized Localize calls.
@@ -366,6 +377,96 @@ func TestProxyRetentionCapEvictsOldestID(t *testing.T) {
 	}
 	if countSub(replay, passStart) != 2 {
 		t.Fatalf("Replay() = %q, want two retained stores", replay)
+	}
+}
+
+// A revealed animated image replays its store, then its frames in arrival
+// order, then the latest control — the frames/control are forwarded live but
+// must also survive a reseed, or the image arrives still.
+func TestProxyReplayReemitsFramesAndControlInOrder(t *testing.T) {
+	p := New(&fakeLocalizer{local: "/local/a.bin"}, nil)
+	want := p.Filter([]byte(storeSeq("7", "/tmp/a.png")))
+	want = append(want, p.Filter([]byte(frameSeq("7", "Zm9v")))...)
+	want = append(want, p.Filter([]byte(frameSeq("7", "YmFy")))...)
+	want = append(want, p.Filter([]byte(animSeq("7", "s=3,v=1")))...)
+	if got := p.Replay(); !bytes.Equal(got, want) {
+		t.Fatalf("Replay() = %q, want %q", got, want)
+	}
+}
+
+// Replacing an id's store drops the frames retained for the replaced one: the
+// new store carries no payload its old frames belong to.
+func TestProxyReplacingStoreDropsFrames(t *testing.T) {
+	p := New(&fakeLocalizer{local: "/local/a.bin"}, nil)
+	p.Filter([]byte(storeSeq("7", "/tmp/a.png")))
+	p.Filter([]byte(frameSeq("7", "Zm9v")))
+	second := p.Filter([]byte(storeSeq("7", "/tmp/b.png")))
+	if got := p.Replay(); !bytes.Equal(got, second) {
+		t.Fatalf("Replay() = %q, want the newest store only %q", got, second)
+	}
+}
+
+// Deleting an id drops its frames along with its store.
+func TestProxyDeleteDropsFrames(t *testing.T) {
+	p := New(&fakeLocalizer{local: "/local/a.bin"}, nil)
+	p.Filter([]byte(storeSeq("7", "/tmp/a.png")))
+	p.Filter([]byte(frameSeq("7", "Zm9v")))
+	p.Filter([]byte("\x1b_Ga=d,i=7\x1b\\"))
+	if got := p.Replay(); len(got) != 0 {
+		t.Fatalf("Replay() = %q, want empty", got)
+	}
+}
+
+// Frames and controls for an id with no retained store replay nothing: there
+// is no image for them to animate.
+func TestProxyFramesForUnretainedIDAreIgnored(t *testing.T) {
+	p := New(&fakeLocalizer{local: "/local/a.bin"}, nil)
+	p.Filter([]byte(frameSeq("9", "Zm9v")))
+	p.Filter([]byte(animSeq("9", "s=3,v=1")))
+	if got := p.Replay(); len(got) != 0 {
+		t.Fatalf("Replay() = %q, want empty", got)
+	}
+	if p.Retained() {
+		t.Fatal("Retained() true for an id with no store")
+	}
+}
+
+// Frames share the store retention budget: with no headroom left the image
+// replays as a still (store only), never as half a loop.
+func TestProxyOverBudgetFramesReplayStoreOnly(t *testing.T) {
+	p := New(&fakeLocalizer{local: "/local/a.bin"}, nil)
+	p.retainCap = 2
+	store := p.Filter([]byte(storeSeq("7", "/tmp/a.png")))
+	p.Filter([]byte(frameSeq("7", "Zm9v")))
+	p.Filter([]byte(frameSeq("7", "YmFy")))
+	if got := p.Replay(); !bytes.Equal(got, store) {
+		t.Fatalf("Replay() = %q, want the store only %q", got, store)
+	}
+}
+
+// Admitting a store trims frames off the oldest ids to hold the budget
+// invariant (len(order)+framesRetained <= retainCap), keeping both stores;
+// the trimmed id is not refused, so it may admit a frame again.
+func TestProxyStoreAdmissionTrimsFramesToBudget(t *testing.T) {
+	p := New(&fakeLocalizer{local: "/local/a.bin"}, nil)
+	p.retainCap = 3
+	store7 := p.Filter([]byte(storeSeq("7", "/tmp/a.png")))
+	p.Filter([]byte(frameSeq("7", "Zm9v")))
+	p.Filter([]byte(frameSeq("7", "YmFy")))
+	store8 := p.Filter([]byte(storeSeq("8", "/tmp/b.png")))
+
+	want := append(append([]byte(nil), store7...), store8...)
+	if got := p.Replay(); !bytes.Equal(got, want) {
+		t.Fatalf("Replay() = %q, want both stores and no frames %q", got, want)
+	}
+	if strings.Contains(string(p.Replay()), "a=f") {
+		t.Fatalf("trimmed frames still replayed: %q", p.Replay())
+	}
+
+	frame := p.Filter([]byte(frameSeq("7", "YmF6")))
+	want = append(append(append([]byte(nil), store7...), frame...), store8...)
+	if got := p.Replay(); !bytes.Equal(got, want) {
+		t.Fatalf("Replay() = %q, want store7 + re-admitted frame + store8 %q", got, want)
 	}
 }
 

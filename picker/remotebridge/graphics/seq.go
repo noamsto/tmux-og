@@ -380,6 +380,15 @@ func isStore(q *Seq) bool {
 // isDelete reports whether q deletes an image by id.
 func isDelete(q *Seq) bool { return q.Get("a") == "d" && q.Get("i") != "" }
 
+// isFrame reports whether q transmits an animation frame for an id. Frames are
+// forwarded live and, for a retained id, kept so a reseed replays the loop.
+func isFrame(q *Seq) bool { return q.Get("a") == "f" && q.Get("i") != "" }
+
+// isAnimControl reports whether q is an animation control (play/pause/loop,
+// frame gap) for an id. Only the latest one is worth retaining: control
+// sequences are absolute state, not a delta.
+func isAnimControl(q *Seq) bool { return q.Get("a") == "a" && q.Get("i") != "" }
+
 // decodeOSC1337 decodes the OSC introducer at the head of b (\x1b]), which
 // indexOSC1337Start has already confirmed is either a still-resolving or a
 // confirmed \x1b]1337;File= (R3) — every other OSC 1337 verb, and every other
