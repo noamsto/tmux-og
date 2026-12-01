@@ -345,7 +345,7 @@ func TestWindowListDefaultsAndExplicit(t *testing.T) {
 		side      string
 		width     int
 	}{
-		{"absent", minimal, "side", "left", 34},
+		{"absent", minimal, "side", "left", 35},
 		{"explicit", minimal + "\n[window_list]\nplacement = \"top\"\nside = \"right\"\nwidth = 40\n", "top", "right", 40},
 		{"width only", minimal + "\n[window_list]\nwidth = 10\n", "side", "left", 10},
 		{"max width", minimal + "\n[window_list]\nwidth = 200\n", "side", "left", 200},
@@ -370,8 +370,8 @@ func TestWindowListDefaultsFunc(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := c.WindowList
-	if w.Placement != "side" || w.Side != "left" || w.Width != 34 {
-		t.Fatalf("window_list = %+v, want side/left/34", w)
+	if w.Placement != "side" || w.Side != "left" || w.Width != 35 {
+		t.Fatalf("window_list = %+v, want side/left/35", w)
 	}
 }
 

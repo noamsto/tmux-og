@@ -44,7 +44,7 @@ t() {
 		sleep 0.1
 	done
 	[ "$(t show -gv @og_side_status)" = left ]
-	[ "$(t show -gv side-status-width)" = 34 ]
+	[ "$(t show -gv side-status-width)" = 35 ]
 	[ "$(t show -gv side-status-style)" = 'fg=#{@thm_mauve},bg=#{@thm_bg}' ]
 	[[ $(t show -gv side-status-format) == *'#{W:'*'@window_label_id'* ]]
 
@@ -297,4 +297,78 @@ win_w() { t display-message -p -t s: '#{window_width}'; }
 	[ -z "$(t show-options -v -t s side-status-width)" ]
 	[ -z "$(t show-options -v -t other side-status-width)" ]
 	[ "$(t display-message -p -t other '#{side-status-width}')" = 10 ]
+}
+
+# strip_styles <row> -- <row> without its #[...] style markers, in REPLY.
+strip_styles() {
+	local s=$1 pre rest
+	while [[ $s == *'#['*']'* ]]; do
+		pre=${s%%'#['*}
+		rest=${s#*'#['}
+		s=$pre${rest#*']'}
+	done
+	REPLY=$s
+}
+
+# window_opt <index> <option> -- the window's own option value.
+window_opt() { t show-options -wv -t "s:$1" "$2" 2>/dev/null; }
+
+@test "the sidebar draws a plain window as one row and a tagged window as two rows aligned under line 1's text" {
+	for n in {2..10}; do
+		t new-window -d -t "s:$n" -c "$BATS_TEST_TMPDIR"
+	done
+	for _ in {1..50}; do
+		[ -n "$(t show -gv @reflow_bin 2>/dev/null)" ] && break
+		sleep 0.1
+	done
+	# Without a client reflow exits on an empty width, hence the forced width.
+	t run-shell "$(t show -gv @reflow_bin) s 100 --force"
+	# Window 1 stays out of the assertions: setup() opened it in the caller's
+	# directory, so its title and git state depend on where bats runs.
+	for n in {2..10}; do
+		for _ in {1..100}; do
+			[ -n "$(window_opt "$n" @window_label_rest_long)" ] && break
+			sleep 0.1
+		done
+		[ -n "$(window_opt "$n" @window_label_rest_long)" ]
+	done
+	# No local script writes these, and no second reflow runs after them.
+	t set-option -w -t s:9 @crew_repo zz-repo
+	t set-option -w -t s:10 @bridge_win 1
+	t set-option -w -t s:10 @bridge_crew_name zz-crew
+
+	local fmt row n re='range=window[|]([0-9]+)'
+	local -A rows line1 line2
+	fmt=$(t display-message -p -t s: "$(t show -gv side-status-format)")
+	while IFS= read -r row; do
+		[[ $row =~ $re ]] || continue
+		n=${BASH_REMATCH[1]}
+		strip_styles "$row"
+		rows[$n]=$((${rows[$n]:-0} + 1))
+		if [ "${rows[$n]}" = 1 ]; then line1[$n]=$REPLY; else line2[$n]=$REPLY; fi
+	done <<<"${fmt//'#[nl]'/$'\n'}"
+
+	local want ones=0 title lead
+	for n in {2..10}; do
+		title=$(window_opt "$n" @window_label_rest_long)
+		want=2
+		if [ "$n" -lt 9 ] &&
+			[ -z "$(window_opt "$n" @window_icon_display)$(window_opt "$n" @window_label_id)$(window_opt "$n" @window_claude_ago)" ]; then
+			want=1
+			ones=$((ones + 1))
+		fi
+		[ "${rows[$n]:-0}" = "$want" ]
+		[[ ${line1[$n]} == "$n: "* ]]
+		if [ "$want" = 1 ]; then
+			[ "${line1[$n]}" = "$n: $title" ]
+			continue
+		fi
+		# Line 2 starts exactly under line 1's text: the width of "N: ".
+		lead=${line2[$n]%%[! ]*}
+		[ "${#lead}" = $((${#n} + 2)) ]
+		[ "${line2[$n]#"$lead"}" = "$title" ]
+	done
+	[ "$ones" -ge 1 ]
+	[[ ${line1[9]} == "9: zz-repo"* ]]
+	[[ ${line1[10]} == "10: zz-crew"* ]]
 }

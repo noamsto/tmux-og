@@ -161,8 +161,9 @@ restores keep their saved sizes.
 ## Window list side bar
 
 On a tmux with `side-status` (the pinned next-3.9 has it) the window list is a
-sidebar, two rows per window: line 1 has codename, repo, host, issue id, state
-icon, age and PR chip; line 2 has the title. Clicking a row selects the window. The top bar keeps the
+sidebar. A plain window takes one row (`N: title`); a window with a codename,
+repo, host, issue id, state icon, age or PR chip takes two: line 1 has the index
+and that metadata, line 2 has the title aligned under line 1's text. Clicking a row selects the window. The top bar keeps the
 session/host/repo/branch/model line. <kbd>prefix</kbd> <kbd>Z</kbd> hides and
 shows the sidebar.
 
@@ -170,7 +171,7 @@ shows the sidebar.
 programs.tmux-og.windowList = {
   placement = "side"; # or "top": keep the window list in the top bar
   side = "left";      # or "right"
-  width = 34;         # columns, 10-200
+  width = 35;         # columns, 10-200
 };
 ```
 
@@ -178,9 +179,10 @@ Off-Nix, the same keys live under `[window_list]` in `config.toml`
 (`placement`, `side`, `width`). A tmux without `side-status` ignores the
 setting and keeps the multi-row top bar.
 
-Mirror (remote bridge) rows carry a host tag and need about 37 columns; at the
-default 34 the tail of their PR chip is clipped, so set `width = 37` or more if
-you use mirrors.
+Mirror (remote bridge) rows carry a host tag: a mirror row with the content of
+a typical local row plus a host tag needs about 42 cells, so at the default 35
+the tail of its PR chip is clipped. If you use mirrors, set `width = 43` (longer
+host names need more).
 
 ## Requirements
 

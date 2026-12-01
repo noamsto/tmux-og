@@ -69,6 +69,14 @@ func newSideRowPieces(base string) sideRowPieces {
 		"#{?#{==:" + review + ",review_required},#[fg=#{@og_c_pr_closed}],}}}" +
 		"#{?" + b["pr_auto_merge"] + ",#[underscore],},}"
 
+	// @window_pr_num is the PR icon glued to the digits. A format substitution
+	// splits them the same in a UTF-8 and a C locale (byte slicing does not). The
+	// icon is a user option that may hold ASCII digits or be empty, and a regex
+	// cannot tell its digit from the number's, so the digits come from the number
+	// option itself and the space is drawn only when an icon remains.
+	prIconPart := "#{s/[0-9]+//:#{@window_pr_num}}"
+	prNum := "#{?#{@window_pr_num}," + prIconPart + "#{?" + prIconPart + ", ,}" + prNumber + ",}"
+
 	return sideRowPieces{
 		base: base,
 		codename: "#{?" + nameGate + ",#{?" + color + ",#[fg=" + color + "#,bg=#{@thm_bg}],}" +
@@ -79,25 +87,37 @@ func newSideRowPieces(base string) sideRowPieces {
 		host: "#{?#{@bridge_placed},#[fg=" + sideHostColor + "#,bg=#{@thm_bg}]#{@icon_remote} #{@bridge_host} " +
 			base + ",}",
 		hostPlain: "#{?#{@bridge_placed},#{@icon_remote} #{@bridge_host} ,}",
-		chip:      prColor + "#{@window_pr_glyph}" + prNumTint + "#{@window_pr_num}#[nounderscore]",
-		chipPlain: "#{@window_pr_glyph}#{@window_pr_num}",
+		chip:      prColor + "#{@window_pr_glyph}" + prNumTint + prNum + "#[nounderscore]",
+		chipPlain: "#{@window_pr_glyph}" + prNum,
 	}
 }
 
-// sideRow is one window's two-line entry. Line 1 is the identity and status
-// (index, codename, repo, host, issue id, icon, zoom, age, PR chip); line 2 is
-// the title, indented under it. Each line carries its own range so a click on
-// either selects the window; list=focus opens line 1 and list=on closes line 2,
-// so the current window's whole entry stays in view.
+// sideRow is one window's entry. A window with no line-1 metadata (codename,
+// repo tag, host tag, issue id, icon, age, PR chip) takes one row, "N: title".
+// Any metadata gives it two: line 1 is the identity and status (index, codename,
+// repo, host, issue id, icon, zoom, age, PR chip) and line 2 the title, indented
+// to start under line 1's text. The choice is a function of the window's stamps
+// alone, so resizing the sidebar or retitling a window never reshapes the list.
+// Zoom is not metadata: reflow stamps no zoom option and the flag toggles live,
+// so on a one-row window the marker follows the title and is charged to its
+// budget instead.
+//
+// Every row carries its own range so a click on any of them selects the window;
+// list=focus opens the entry's first row and list=on closes its last, so the
+// current window's whole entry stays in view.
 //
 // The title is the elastic part: its budget is the sidebar width less the
-// indent and one cell of margin and one for the ellipsis (#{=/N/…:} appends the
-// marker after N cells, measured). A budget under 2 hides it: a 0 limit means
-// "no clip", a negative one keeps the tail, and 1 cell is only the ellipsis.
-// Line 1 drops the repo tag when its segments alone overflow the margin, so the
-// right end (age, PR chip) is never what tmux cuts. Only the always-kept
-// segments (index, codename, host, issue id, icon, age, chip) can still
-// overflow, on a sidebar narrower than they are.
+// indent (the cells of "N: ", measured) and one cell of margin and one for the
+// ellipsis (#{=/N/…:} appends the marker after N cells, measured). A budget under
+// 2 hides it: a 0 limit means "no clip", a negative one keeps the tail, and 1
+// cell is only the ellipsis. Line 1 drops the repo tag when its segments alone
+// overflow the margin and another segment remains, so the right end (age, PR
+// chip) is never what tmux cuts and the repo tag is never the lone casualty
+// that would leave a bare index. Only the always-kept segments (index, codename,
+// host, issue id, icon, age, chip, and a repo tag that is line 1's only segment)
+// can still overflow, on a sidebar narrower than they are. The row shape follows
+// window state including the icon, so a window whose foreground process gains or
+// loses an icon changes between one and two rows.
 func sideRow(current bool) string {
 	open := "#[range=window|#{window_index}]#[nobold]"
 	open2 := open
@@ -117,22 +137,33 @@ func sideRow(current bool) string {
 	// The cell between the issue id and the icon exists only with an id.
 	idGap := "#{?" + id + ", ,}"
 	suffix := idGap + "#{@window_icon_display}" + sideZoom + age + p.chip
+	// The zoom marker is left out of the metadata tests below: it never makes a
+	// window two-row, nor lets the lone repo tag drop.
+	suffixMeta := idGap + "#{@window_icon_display}" +
+		"#{?#{@window_claude_ago}, #{@window_claude_ago},}" + p.chipPlain
 	suffixPlain := idGap + "#{@window_icon_display}" + sideZoom +
 		"#{?#{@window_claude_ago}, #{@window_claude_ago},}" + p.chipPlain
+	otherMeta := p.codenamePlain + p.hostPlain + id + suffixMeta
+	meta := p.codenamePlain + p.repoPlain + p.hostPlain + id + suffixMeta
 
 	used := "#{e|+:#{w:#{window_index}: " + p.codenamePlain + p.repoPlain + p.hostPlain + id + "}," +
 		"#{w:" + suffixPlain + "}}"
-	repo := "#{?#{e|>:" + used + ",#{e|-:#{side-status-width},1}},," + p.repo + "}"
+	repo := "#{?#{&&:#{e|>:" + used + ",#{e|-:#{side-status-width},1}},#{!=:" + otherMeta + ",}},," + p.repo + "}"
 
 	// The title's leading space (reflow's rest after an issue id) is trimmed so
 	// the indent alone positions it.
-	budget := "#{e|-:#{side-status-width},6}"
-	title := "#{?#{e|<:" + budget + ",2},,#{=/" + budget + "/…:#{s/^ //:#{@window_label_rest_long}}}}"
+	budget2 := "#{e|-:#{e|-:#{side-status-width},2},#{w:#{window_index}: }}"
+	budget1 := "#{e|-:" + budget2 + ",#{w:" + sideZoom + "}}"
+	titleOf := func(budget string) string {
+		return "#{?#{e|<:" + budget + ",2},,#{=/" + budget + "/…:#{s/^ //:#{@window_label_rest_long}}}}"
+	}
+	pad := "#{s/./ /:#{window_index}: }"
 
+	one := open + base + "#{window_index}: " + titleOf(budget1) + sideZoom + end2 + "#[nl]"
 	line1 := open + base + "#{window_index}: " + p.codename + repo + p.host +
 		idStyle + id + tail + suffix + end + "#[nl]"
-	line2 := open2 + base + "    " + title + end2 + "#[nl]"
-	return line1 + line2
+	line2 := open2 + base + pad + titleOf(budget2) + end2 + "#[nl]"
+	return "#{?#{==:" + meta + ",}," + one + "," + line1 + line2 + "}"
 }
 
 // sideStatusRow is the side-status-format[0] value: a blank pad row, tmux's list

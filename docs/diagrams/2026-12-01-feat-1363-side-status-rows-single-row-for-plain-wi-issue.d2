@@ -1,0 +1,18 @@
+direction: down
+
+reflow: "scripts/tmux-reflow-windows.sh\nstamps @window_label_id, @window_label_rest_long,\n@window_icon_display, PR chip"
+row: "sideStatusRow\ngenerator/render/sidebar.go" {
+  line1: "line 1: 'N: ' + codename, repo, host,\nissue id, icons, age, PR chip"
+  line2: "line 2: fixed 4-space indent + title"
+}
+bug1: "plain window: line 1 is a bare '1:'\ntitle alone on line 2" {style.stroke: red}
+bug2: "'N: ' is 3 cells (0-9), indent always 4\nline 2 misaligned under line 1" {style.stroke: red}
+ref: "config/tmux.conf.reference.nix\nbyte-identical mirror (flake parity check)"
+tests: "sidebar_test.go (assumes 2 rows/window)\ntests/sidebar-live.bats"
+
+reflow -> row: "option stamps"
+row.line1 -> row.line2
+row -> bug1
+row -> bug2
+row -> ref
+tests -> row
