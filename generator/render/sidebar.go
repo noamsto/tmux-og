@@ -69,13 +69,11 @@ func newSideRowPieces(base string) sideRowPieces {
 		"#{?#{==:" + review + ",review_required},#[fg=#{@og_c_pr_closed}],}}}" +
 		"#{?" + b["pr_auto_merge"] + ",#[underscore],},}"
 
-	// reflow stamps the number as the PR icon glued to the digits; splitting by
-	// regex puts one space between them without a change in reflow, and a format
-	// substitution is the same in a UTF-8 and a C locale (byte slicing is not).
-	// The icon is a user option that may hold ASCII digits or be empty. The digits
-	// are the number option itself (a regex cannot tell an icon's own digit from
-	// the number's), so an icon's digit is dropped from the icon side rather than
-	// moved into the number; the space is drawn only when an icon remains.
+	// @window_pr_num is the PR icon glued to the digits. A format substitution
+	// splits them the same in a UTF-8 and a C locale (byte slicing does not). The
+	// icon is a user option that may hold ASCII digits or be empty, and a regex
+	// cannot tell its digit from the number's, so the digits come from the number
+	// option itself and the space is drawn only when an icon remains.
 	prIconPart := "#{s/[0-9]+//:#{@window_pr_num}}"
 	prNum := "#{?#{@window_pr_num}," + prIconPart + "#{?" + prIconPart + ", ,}" + prNumber + ",}"
 
