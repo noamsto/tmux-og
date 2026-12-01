@@ -759,6 +759,16 @@ and the racing close usually lands first); they extract the real hook from `TMUX
   report their own widths. Pinned by `TestReadClientsSubtractsTheSidebarWidth`,
   `TestLocalParseMirrorArea`, `TestClientGeomsAndActivityRowsSidebarField` and
   `TestContentWidth`.
+  **A width change needs no daemon-side nudge (#1360).** The keyboard sidebar
+  resize (`tmux-sidebar-resize`, `status-bar.md`) only rewrites the session's
+  `side-status-width`; no hook fires for it. Producer -> consumer: `watchReveal`
+  re-polls `clientViewsFormat` every tick and the sidebar field sits in the
+  `clientGeoms` value, so the changed width moves the map and marks `geomSignal`;
+  `watchLocalClient`'s `clients` trigger then calls `area()` (`readClients`, the
+  live format) and asserts the new `ConvergeCmd`/client size. Latency is one poll
+  tick, not the fallback interval. `initialMirrorArea` reads the live format at
+  open, so it needs nothing either. Pinned by `TestWatchRevealMarksSidebarWidthChange`
+  and `TestClientAreaFollowsASidebarWidthChange`.
 - **Size-decision trace: `--size-debug` / `OG_BRIDGE_SIZE_DEBUG`** (off by
   default; on for any value but empty or `0`; #1266). `runMirror` arms a
   package `atomic.Bool` from `Config.SizeDebug`, so every site costs one atomic

@@ -30,6 +30,7 @@ setup() {
 }
 
 teardown() {
+	[ -n "${HOLD_PID:-}" ] && kill "$HOLD_PID" 2>/dev/null
 	t kill-server 2>/dev/null || true
 }
 
@@ -43,8 +44,8 @@ t() {
 		sleep 0.1
 	done
 	[ "$(t show -gv @og_side_status)" = left ]
-	[ "$(t show -gv side-status-width)" = 36 ]
-	[ "$(t show -gv side-status-style)" = 'bg=#{@thm_bg}' ]
+	[ "$(t show -gv side-status-width)" = 35 ]
+	[ "$(t show -gv side-status-style)" = 'fg=#{@thm_mauve},bg=#{@thm_bg}' ]
 	[[ $(t show -gv side-status-format) == *'#{W:'*'@window_label_id'* ]]
 
 	reflow=$(t show -gv @reflow_bin)
@@ -52,4 +53,196 @@ t() {
 	[ -z "$(t show -v -t s side-status)" ]
 	t run-shell "$reflow s 100 --force"
 	[ "$(t show -v -t s side-status)" = left ]
+}
+
+# attach <cols> <rows> -- a pty client of that size on session s, so the binds
+# see a real client_width and tmux reserves the sidebar columns. A client's
+# stdin must stay open: EOF makes `script` type ^D into the pane.
+attach() {
+	script --version 2>/dev/null | grep -q util-linux || skip "no GNU-style script(1) for a pty"
+	mkfifo "$BATS_TEST_TMPDIR/hold"
+	sleep 120 >"$BATS_TEST_TMPDIR/hold" &
+	HOLD_PID=$!
+	script -qfc "stty cols $1 rows $2; exec $TMUX_BIN -L $SOCKET attach -t s" /dev/null \
+		<"$BATS_TEST_TMPDIR/hold" >/dev/null 2>&1 &
+	for _ in {1..50}; do
+		CLIENT=$(t list-clients -F '#{client_name}' 2>/dev/null | head -n1)
+		[ -n "$CLIENT" ] && [ -n "$(t show -gv @reflow_bin 2>/dev/null)" ] && break
+		sleep 0.1
+	done
+	[ -n "$CLIENT" ]
+	settle
+}
+
+# settle -- let the attach-time reflow and size negotiation finish.
+settle() {
+	local prev cur
+	prev=
+	for _ in {1..30}; do
+		cur=$(t display-message -p -t s: '#{client_width}x#{window_width}|#{side-status}|#{side-status-width}')
+		[ "$cur" = "$prev" ] && return 0
+		prev=$cur
+		sleep 0.2
+	done
+}
+
+# press <key> -- feed one key to the client through its key tables, as typed.
+press() {
+	t send-keys -K -c "$CLIENT" "$1"
+	sleep 0.4
+}
+
+# prefixed <key> -- the prefix key, then <key>. A client's first prefix press
+# is dropped, so the prefix is resent until the client sits in the prefix table.
+prefixed() {
+	for _ in {1..5}; do
+		t send-keys -K -c "$CLIENT" '`'
+		sleep 0.2
+		[ "$(t list-clients -F '#{client_key_table}')" = prefix ] && break
+	done
+	press "$1"
+}
+
+# base -- the shipped default, the session inherits until a key resizes it.
+base() { t show-options -gv side-status-width; }
+width() { t display-message -p -t s: '#{side-status-width}'; }
+wnum() { t display-message -p -t s: '#{window_index}'; }
+# win_w -- the window's columns, which shrink by the sidebar width.
+win_w() { t display-message -p -t s: '#{window_width}'; }
+
+@test "M-J / M-K step to the next / previous window (wrapping) while the sidebar is shown" {
+	t new-window -d -t s
+	t new-window -d -t s
+	attach 120 40
+	t select-window -t s:1
+	# A grid row jump of 2 would land elsewhere: the sidebar ignores @window_per.
+	t set-option -t s @window_per 2
+	press M-J
+	[ "$(wnum)" = 2 ]
+	press M-J
+	[ "$(wnum)" = 3 ]
+	press M-J
+	[ "$(wnum)" = 1 ]
+	press M-K
+	[ "$(wnum)" = 3 ]
+	press M-K
+	[ "$(wnum)" = 2 ]
+}
+
+@test "M-J / M-K keep the grid row movement when no sidebar is drawn" {
+	t new-window -d -t s
+	t new-window -d -t s
+	t new-window -d -t s
+	# A client exactly as wide as the sidebar: tmux draws no sidebar for it.
+	attach "$(base)" 40
+	t select-window -t s:1
+	[ "$(t display-message -p -t s: '#{e|>:#{client_width},#{side-status-width}}')" = 0 ]
+	# Each press re-stamps the per-row count: a reflow after a window change rewrites it.
+	t set-option -t s @window_per 2
+	press M-J
+	[ "$(wnum)" = 3 ]
+	t set-option -t s @window_per 2
+	press M-K
+	[ "$(wnum)" = 1 ]
+}
+
+@test "prefix + M-Left / M-Right on the left sidebar's edge pane narrow / widen it by 5" {
+	attach 120 40
+	b=$(base)
+	[ "$(width)" = "$b" ]
+	[ "$(win_w)" = $((120 - b)) ]
+	prefixed M-Left
+	[ "$(width)" = $((b - 5)) ]
+	[ "$(win_w)" = $((120 - b + 5)) ]
+	prefixed M-Right
+	prefixed M-Right
+	[ "$(width)" = $((b + 5)) ]
+	[ "$(win_w)" = $((115 - b)) ]
+}
+
+@test "the sidebar width clamps at 10, at 200 and below the client width" {
+	attach 250 40
+	t set-option -t s side-status-width 12
+	prefixed M-Left
+	[ "$(width)" = 10 ]
+	prefixed M-Left
+	[ "$(width)" = 10 ]
+	t set-option -t s side-status-width 198
+	prefixed M-Right
+	[ "$(width)" = 200 ]
+	prefixed M-Right
+	[ "$(width)" = 200 ]
+}
+
+@test "the sidebar width stops one column short of the client width" {
+	cols=$(($(base) + 3))
+	attach "$cols" 20
+	prefixed M-Right
+	[ "$(width)" = $((cols - 1)) ]
+	prefixed M-Right
+	[ "$(width)" = $((cols - 1)) ]
+	[ "$(win_w)" = 1 ]
+}
+
+@test "a right sidebar mirrors the keys: its edge pane's M-Right narrows, M-Left widens" {
+	t split-window -d -h -t s:1
+	attach 120 40
+	# Reflow re-derives the session's side-status from the global marker.
+	t set-option -g @og_side_status right
+	t set-option -t s side-status right
+	settle
+	t select-pane -t "$(t list-panes -t s:1 -F '#{pane_id} #{pane_left}' | sort -k2 -n | tail -n1 | cut -d' ' -f1)"
+	b=$(base)
+	prefixed M-Right
+	[ "$(width)" = $((b - 5)) ]
+	prefixed M-Left
+	prefixed M-Left
+	[ "$(width)" = $((b + 5)) ]
+}
+
+@test "a pane off the sidebar's edge resizes as the stock bind does" {
+	t split-window -d -h -t s:1
+	attach 120 40
+	right=$(t list-panes -t s:1 -F '#{pane_id} #{pane_left}' | sort -k2 -n | tail -n1 | cut -d' ' -f1)
+	t select-pane -t "$right"
+	before=$(t display-message -p -t "$right" '#{pane_width}')
+	prefixed M-Left
+	[ "$(width)" = "$(base)" ]
+	[ "$(t display-message -p -t "$right" '#{pane_width}')" = $((before + 5)) ]
+	# The left sidebar's far edge is not the right pane's: M-Right is a plain resize too.
+	prefixed M-Right
+	[ "$(width)" = "$(base)" ]
+}
+
+@test "a floating pane at the sidebar's edge is not resized as the sidebar" {
+	attach 120 40
+	float=$(t new-pane -d -P -F '#{pane_id}' -t s:1 -x 50% -y 50% -X 0 -Y 0 'sleep 600') ||
+		skip "this tmux cannot create a floating pane"
+	t select-pane -t "$float"
+	prefixed M-Left
+	prefixed M-Right
+	[ "$(width)" = "$(base)" ]
+}
+
+@test "a bridge pane at the sidebar's edge is not resized as the sidebar" {
+	attach 120 40
+	pane=$(t display-message -p -t s:1 '#{pane_id}')
+	t set-option -w -t s:1 @bridge_win 1
+	t set-option -p -t "$pane" @bridge_pane %9
+	prefixed M-Left
+	prefixed M-Right
+	[ "$(width)" = "$(base)" ]
+}
+
+@test "a reflow and a config reload keep the keyboard-adjusted width" {
+	attach 120 40
+	b=$(base)
+	prefixed M-Left
+	[ "$(width)" = $((b - 5)) ]
+	reflow=$(t show -gv @reflow_bin)
+	t run-shell "$reflow s 120 --force"
+	[ "$(width)" = $((b - 5)) ]
+	t source-file "$(t display-message -p '#{config_files}' | cut -d, -f1)"
+	[ "$(base)" = "$b" ]
+	[ "$(width)" = $((b - 5)) ]
 }

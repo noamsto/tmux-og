@@ -165,8 +165,8 @@ bind -N 'Copy pane path to clipboard' Y run-shell 'tmux display-message -p #{qs:
 # stock command verbatim, so ordinary resizes still fork nothing.
 bind -N 'Resize pane up' -r -T prefix M-Up    if-shell -F '{{.BridgeGate}}' { run-shell "{{.BridgeCtl}} resize #{q:@bridge_pane} U 5" } { if-shell -F '#{pane_floating_flag}' { run-shell -b "{{index .Paths.Scripts "tmux-float-nudge"}} #{q:pane_id} U 5" } { resize-pane -U 5 } }
 bind -N 'Resize pane down' -r -T prefix M-Down  if-shell -F '{{.BridgeGate}}' { run-shell "{{.BridgeCtl}} resize #{q:@bridge_pane} D 5" } { if-shell -F '#{pane_floating_flag}' { run-shell -b "{{index .Paths.Scripts "tmux-float-nudge"}} #{q:pane_id} D 5" } { resize-pane -D 5 } }
-bind -N 'Resize pane left' -r -T prefix M-Left  if-shell -F '{{.BridgeGate}}' { run-shell "{{.BridgeCtl}} resize #{q:@bridge_pane} L 5" } { if-shell -F '#{pane_floating_flag}' { run-shell -b "{{index .Paths.Scripts "tmux-float-nudge"}} #{q:pane_id} L 5" } { resize-pane -L 5 } }
-bind -N 'Resize pane right' -r -T prefix M-Right if-shell -F '{{.BridgeGate}}' { run-shell "{{.BridgeCtl}} resize #{q:@bridge_pane} R 5" } { if-shell -F '#{pane_floating_flag}' { run-shell -b "{{index .Paths.Scripts "tmux-float-nudge"}} #{q:pane_id} R 5" } { resize-pane -R 5 } }
+bind -N 'Resize pane left (or the sidebar, from its edge pane)' -r -T prefix M-Left  if-shell -F '{{.BridgeGate}}' { run-shell "{{.BridgeCtl}} resize #{q:@bridge_pane} L 5" } { if-shell -F '#{pane_floating_flag}' { run-shell -b "{{index .Paths.Scripts "tmux-float-nudge"}} #{q:pane_id} L 5" } { if-shell -F '#{&&:#{&&:#{||:#{==:#{side-status},left},#{==:#{side-status},right}},#{e|>:#{client_width},#{side-status-width}}},#{||:#{&&:#{==:#{side-status},left},#{==:#{pane_left},0}},#{&&:#{==:#{side-status},right},#{==:#{e|+:#{pane_right},1},#{window_width}}}}}' { run-shell "{{index .Paths.Scripts "tmux-sidebar-resize"}} #{q:pane_id} L 5 #{q:client_width} #{q:session_id}" } { resize-pane -L 5 } } }
+bind -N 'Resize pane right (or the sidebar, from its edge pane)' -r -T prefix M-Right if-shell -F '{{.BridgeGate}}' { run-shell "{{.BridgeCtl}} resize #{q:@bridge_pane} R 5" } { if-shell -F '#{pane_floating_flag}' { run-shell -b "{{index .Paths.Scripts "tmux-float-nudge"}} #{q:pane_id} R 5" } { if-shell -F '#{&&:#{&&:#{||:#{==:#{side-status},left},#{==:#{side-status},right}},#{e|>:#{client_width},#{side-status-width}}},#{||:#{&&:#{==:#{side-status},left},#{==:#{pane_left},0}},#{&&:#{==:#{side-status},right},#{==:#{e|+:#{pane_right},1},#{window_width}}}}}' { run-shell "{{index .Paths.Scripts "tmux-sidebar-resize"}} #{q:pane_id} R 5 #{q:client_width} #{q:session_id}" } { resize-pane -R 5 } } }
 
 # === Remote bridge: keys this config did NOT previously bind ===
 # Gating them means the config now owns them, so each else-branch reproduces
@@ -222,12 +222,13 @@ bind-key -N 'Spread panes out' E if-shell -F '{{.BridgeGate}}' { run-shell "{{.B
 bind-key -N 'Rotate panes up' C-o if-shell -F '{{.BridgeGate}}' { run-shell "{{.BridgeCtl}} rotate #{q:@bridge_pane}" } { rotate-window }
 bind-key -N 'Rotate panes down' M-o if-shell -F '{{.BridgeGate}}' { run-shell "{{.BridgeCtl}} rotate #{q:@bridge_pane} D" } { rotate-window -D }
 
-# Alt-shift window navigation: H/L step within a row, J/K move row-to-row in
-# the reflowed multi-line window grid (no-op when there is no row that way).
+# Alt-shift window navigation: H/L step within a row, J/K move a row in
+# the reflowed multi-line window grid (no-op when there is no row that way);
+# with the sidebar window list drawn they step to the next/previous window.
 bind -N 'Previous window' -n M-H previous-window
 bind -N 'Next window' -n M-L next-window
-bind -N 'Move down a row in the window grid' -n M-J run-shell '{{index .Paths.Scripts "tmux-window-nav"}} down #{qs:session_name} #{q:window_index} #{q:@window_per}'
-bind -N 'Move up a row in the window grid' -n M-K run-shell '{{index .Paths.Scripts "tmux-window-nav"}} up #{qs:session_name} #{q:window_index} #{q:@window_per}'
+bind -N 'Move down a row in the window grid (next/previous window with the sidebar)' -n M-J if-shell -F '#{&&:#{||:#{==:#{side-status},left},#{==:#{side-status},right}},#{e|>:#{client_width},#{side-status-width}}}' { next-window } { run-shell '{{index .Paths.Scripts "tmux-window-nav"}} down #{qs:session_name} #{q:window_index} #{q:@window_per}' }
+bind -N 'Move up a row in the window grid (next/previous window with the sidebar)' -n M-K if-shell -F '#{&&:#{||:#{==:#{side-status},left},#{==:#{side-status},right}},#{e|>:#{client_width},#{side-status-width}}}' { previous-window } { run-shell '{{index .Paths.Scripts "tmux-window-nav"}} up #{qs:session_name} #{q:window_index} #{q:@window_per}' }
 
 # Session/window pickers (wrappers pre-compute agent status), plus the
 # tiled wall (W) — the same window list rendered as live preview tiles.
@@ -263,7 +264,7 @@ bind -N 'Show welcome splash' C-Space display-popup -E -B -w 100% -h 100% '{{ind
 
 {{if .Config.Notifications.Enable}}# prefix + n: notification history. This deliberately shadows tmux's
 # built-in next-window — the config already provides M-L / M-H (no prefix)
-# for next/previous window and M-J / M-K for row-to-row movement, so
+# for next/previous window and M-J / M-K for movement between rows or windows, so
 # next-window on the prefix table is dead weight. With notifications off,
 # n reverts to next-window.
 bind-key -N 'Show notification history' n display-popup -E -w 80% -h 60% '{{index .Paths.Scripts "og-notify-center"}}'

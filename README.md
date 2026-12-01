@@ -144,7 +144,8 @@ back when there is room.
 
 <kbd>M-H</kbd>/<kbd>M-L</kbd> step through windows in order, and
 <kbd>M-J</kbd>/<kbd>M-K</kbd> move down/up a row — in a three-column layout,
-1 → 4 → 7 walks the first column.
+1 → 4 → 7 walks the first column. With the sidebar window list drawn they step
+to the next/previous window instead.
 
 ## Dwindle auto-tiling
 
@@ -160,8 +161,8 @@ restores keep their saved sizes.
 ## Window list side bar
 
 On a tmux with `side-status` (the pinned next-3.9 has it) the window list is a
-sidebar, one row per window: codename, repo, host, issue id, title, state icon,
-age and PR chip. Clicking a row selects the window. The top bar keeps the
+sidebar, two rows per window: line 1 has codename, repo, host, issue id, state
+icon, age and PR chip; line 2 has the title. Clicking a row selects the window. The top bar keeps the
 session/host/repo/branch/model line. <kbd>prefix</kbd> <kbd>Z</kbd> hides and
 shows the sidebar.
 
@@ -169,7 +170,7 @@ shows the sidebar.
 programs.tmux-og.windowList = {
   placement = "side"; # or "top": keep the window list in the top bar
   side = "left";      # or "right"
-  width = 36;         # columns, 10-200
+  width = 35;         # columns, 10-200
 };
 ```
 
@@ -200,7 +201,7 @@ Press <kbd>prefix</kbd> then <kbd>C-Space</kbd> for the in-terminal cheatsheet.
 | <kbd>N</kbd> | New session (prompts for name) |
 | <kbd>x</kbd> | Kill pane — instant on an idle shell, confirm otherwise |
 | <kbd>&</kbd> | Kill window (confirm) |
-| <kbd>M-Up/Down/Left/Right</kbd> | Resize pane (repeatable) |
+| <kbd>M-Up/Down/Left/Right</kbd> | Resize pane (repeatable); <kbd>M-Left</kbd>/<kbd>M-Right</kbd> from the pane touching the sidebar window list resize the sidebar by 5 columns |
 | <kbd>s</kbd> | Session picker |
 | <kbd>w</kbd> | Window picker |
 | <kbd>W</kbd> | Window wall — tiled live-preview grid of the same window list |
@@ -235,7 +236,7 @@ Press <kbd>prefix</kbd> then <kbd>C-Space</kbd> for the in-terminal cheatsheet.
 |-----|--------|
 | <kbd>Ctrl-h/j/k/l</kbd> | Navigate panes, falling through to vim splits (zoom-aware) |
 | <kbd>M-H</kbd> / <kbd>M-L</kbd> | Previous / next window |
-| <kbd>M-J</kbd> / <kbd>M-K</kbd> | Move down / up a row in the reflowed window grid |
+| <kbd>M-J</kbd> / <kbd>M-K</kbd> | Move down / up a row in the reflowed window grid (next / previous window while the sidebar list is drawn) |
 | <kbd>M-l</kbd> | Clear screen |
 | <kbd>S-Enter</kbd> | Newline in Claude Code / Amp / OpenCode |
 
