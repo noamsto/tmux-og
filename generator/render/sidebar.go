@@ -7,6 +7,16 @@ import (
 	"github.com/noamsto/tmux-og/generator/config"
 )
 
+// sideStatusPad is one fixed blank row above the list, so the first window does
+// not butt against the status line.
+const sideStatusPad = "#[nl]"
+
+// sideStatusStyle colours the separator tmux draws on the sidebar's inner edge
+// (an ACS line in this style's foreground; tmux has no weight or per-pane
+// colour for it, so it takes the pane border's mauve). Every row sets its own
+// foreground, so this default reaches only that line.
+const sideStatusStyle = "fg=#{@thm_mauve},bg=#{@thm_bg}"
+
 // sideStatusHeader is tmux's own default opening of side-status-format: it
 // declares the scroll markers after the first list=on, as the folded bar does.
 const sideStatusHeader = "#[list=on]#[list=left-marker]#[acs]-#[noacs]#[nl]#[list=right-marker]#[acs].#[noacs]#[nl]"
@@ -74,47 +84,61 @@ func newSideRowPieces(base string) sideRowPieces {
 	}
 }
 
-// sideRow is one window's row. The title is the elastic part: its budget is the
-// sidebar width, less one cell of margin and one for the ellipsis (#{=/N/…:}
-// appends the marker after N cells, measured), less the measured width of every
-// other segment. A budget under 2 hides the title: a 0 limit means "no clip", a
-// negative one keeps the tail, and 1 cell is only the ellipsis. When the other
-// segments alone overflow the margin, the repo tag goes too, so the right end
-// (age, PR chip) is never what tmux cuts. Only the always-kept segments (index,
-// codename, host, issue id, icon, age, chip) can still overflow, on a sidebar
-// narrower than they are.
+// sideRow is one window's two-line entry. Line 1 is the identity and status
+// (index, codename, repo, host, issue id, icon, zoom, age, PR chip); line 2 is
+// the title, indented under it. Each line carries its own range so a click on
+// either selects the window; list=focus opens line 1 and list=on closes line 2,
+// so the current window's whole entry stays in view.
+//
+// The title is the elastic part: its budget is the sidebar width less the
+// indent and one cell of margin and one for the ellipsis (#{=/N/…:} appends the
+// marker after N cells, measured). A budget under 2 hides it: a 0 limit means
+// "no clip", a negative one keeps the tail, and 1 cell is only the ellipsis.
+// Line 1 drops the repo tag when its segments alone overflow the margin, so the
+// right end (age, PR chip) is never what tmux cuts. Only the always-kept
+// segments (index, codename, host, issue id, icon, age, chip) can still
+// overflow, on a sidebar narrower than they are.
 func sideRow(current bool) string {
 	open := "#[range=window|#{window_index}]#[nobold]"
+	open2 := open
 	base, end, idStyle := sideStyleOther, "#[norange]", "#[bold]"
+	end2 := end
 	tail := "#[nobold]"
 	if current {
 		open = "#[range=window|#{window_index} list=focus]"
-		base, end, idStyle, tail = sideStyleCurrent, "#[norange list=on]", "#[bold]", ""
+		open2 = "#[range=window|#{window_index}]"
+		base, end, idStyle, tail = sideStyleCurrent, "#[norange]", "#[bold]", ""
+		end2 = "#[norange list=on]"
 	}
 	p := newSideRowPieces(base)
 
 	id := "#{@window_label_id}"
 	age := "#{?#{@window_claude_ago}, #[fg=#{@og_c_dim}]#{@window_claude_ago}" + base + ",}"
-	suffix := " #{@window_icon_display}" + sideZoom + age + p.chip
-	suffixPlain := " #{@window_icon_display}" + sideZoom +
+	// The cell between the issue id and the icon exists only with an id.
+	idGap := "#{?" + id + ", ,}"
+	suffix := idGap + "#{@window_icon_display}" + sideZoom + age + p.chip
+	suffixPlain := idGap + "#{@window_icon_display}" + sideZoom +
 		"#{?#{@window_claude_ago}, #{@window_claude_ago},}" + p.chipPlain
 
 	used := "#{e|+:#{w:#{window_index}: " + p.codenamePlain + p.repoPlain + p.hostPlain + id + "}," +
 		"#{w:" + suffixPlain + "}}"
-	avail := "#{e|-:#{e|-:#{side-status-width},2}," + used + "}"
-	title := "#{?#{e|<:" + avail + ",2},,#{=/" + avail + "/…:#{@window_label_rest_long}}}"
-	// Without a title the row needs no ellipsis cell, so it overflows only past
-	// width-1: avail (width-2-used) below -1.
-	repo := "#{?#{e|<:" + avail + ",-1},," + p.repo + "}"
+	repo := "#{?#{e|>:" + used + ",#{e|-:#{side-status-width},1}},," + p.repo + "}"
 
-	return open + base + "#{window_index}: " + p.codename + repo + p.host +
-		idStyle + id + tail + title + suffix + end + "#[nl]"
+	// The title's leading space (reflow's rest after an issue id) is trimmed so
+	// the indent alone positions it.
+	budget := "#{e|-:#{side-status-width},6}"
+	title := "#{?#{e|<:" + budget + ",2},,#{=/" + budget + "/…:#{s/^ //:#{@window_label_rest_long}}}}"
+
+	line1 := open + base + "#{window_index}: " + p.codename + repo + p.host +
+		idStyle + id + tail + suffix + end + "#[nl]"
+	line2 := open2 + base + "    " + title + end2 + "#[nl]"
+	return line1 + line2
 }
 
-// sideStatusRow is the side-status-format[0] value: tmux's list header, then one
-// row per window, the current one carrying list=focus.
+// sideStatusRow is the side-status-format[0] value: a blank pad row, tmux's list
+// header, then one entry per window, the current one carrying list=focus.
 func sideStatusRow(*config.Config) string {
-	return sideStatusHeader + "#{W:" + sideRow(false) + "," + sideRow(true) + "}"
+	return sideStatusPad + sideStatusHeader + "#{W:" + sideRow(false) + "," + sideRow(true) + "}"
 }
 
 // SideStatusBlock is the %if-gated side-status block, no trailing newline. The
@@ -131,7 +155,7 @@ func SideStatusBlock(cfg *config.Config) string {
 		lines = append(lines,
 			"set -g @og_side_status "+wl.Side,
 			fmt.Sprintf("set -g side-status-width %d", wl.Width),
-			`set -g side-status-style "bg=#{@thm_bg}"`,
+			`set -g side-status-style "`+sideStatusStyle+`"`,
 			`set -g side-status-format "`+quoteConfigString(sideStatusRow(cfg))+`"`)
 	}
 	return strings.Join(append(lines, "%endif"), "\n")

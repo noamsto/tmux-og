@@ -98,7 +98,7 @@ type Dwindle struct {
 }
 
 const (
-	windowListWidthDefault = 36
+	windowListWidthDefault = 34
 	windowListWidthMin     = 10
 	windowListWidthMax     = 200
 )

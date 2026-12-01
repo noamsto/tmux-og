@@ -2095,6 +2095,16 @@
               touch $out
             '';
 
+            # "The sidebar is drawn" is one predicate in two Go modules: the
+            # generator's key binds and picker/clientarea.SidebarWidthFormat.
+            # Pin both sources to the same literal.
+            sidebar-shown-gate-parity = pkgs.runCommand "sidebar-shown-gate-parity" {} ''
+              gate='#{&&:#{||:#{==:#{side-status},left},#{==:#{side-status},right}},#{e|>:#{client_width},#{side-status-width}}}'
+              grep -qF "sidebarShownGate = \"$gate\"" ${./generator/render/keys.go}
+              grep -qF "SidebarWidthFormat = \"#{?$gate,#{side-status-width},0}\"" ${./picker/clientarea/clientarea.go}
+              touch $out
+            '';
+
             # Build-time guard for the #603 tick floor's wiring in
             # config/tmux.conf.nix: five `-B` session monitors driving the
             # former status-format[0] poller jobs. Modelled on
@@ -3204,7 +3214,7 @@
             # reflow applies side-status to the session.
             sidebar-live-tests =
               pkgs.runCommand "sidebar-live-tests" {
-                nativeBuildInputs = [pkgs.bash pkgs.bats pkgs.coreutils pkgs.gnugrep (mkTmux pkgs)];
+                nativeBuildInputs = [pkgs.bash pkgs.bats pkgs.coreutils pkgs.gnugrep pkgs.util-linux (mkTmux pkgs)];
                 TMUX_BIN = "${tmuxConfig.tmux-wrapped}/bin/tmux";
                 LANG = "C.UTF-8";
                 LC_ALL = "C.UTF-8";

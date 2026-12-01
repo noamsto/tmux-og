@@ -898,6 +898,28 @@ func TestReadClientsSubtractsTheSidebarWidth(t *testing.T) {
 	}
 }
 
+// The mirror's remote size is derived from the live side-status width on every
+// read, so a width the user changes from the keyboard needs no daemon-side
+// state: the next read after the geometry signal sees the new visible area.
+func TestClientAreaFollowsASidebarWidthChange(t *testing.T) {
+	tmux := fakeTmuxScript(t, "case \"$1\" in\nlist-clients) echo \"200 60 off 100 $(cat \"$0.width\")\" ;;\nesac\n")
+	for _, tc := range []struct {
+		width string
+		w     int
+	}{
+		{"36", 164},
+		{"31", 169},
+		{"41", 159},
+	} {
+		if err := os.WriteFile(tmux+".width", []byte(tc.width), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if w, _ := clientArea([]string{tmux}, "mirror"); w != tc.w {
+			t.Errorf("clientArea with side-status-width %s = %d, want %d", tc.width, w, tc.w)
+		}
+	}
+}
+
 func TestReadClientsFormatCarriesSidebarWidthLast(t *testing.T) {
 	tmux := fakeTmuxScript(t, "printf '%s\\n' \"$*\" > \"$0.argv\"\n")
 	readClients([]string{tmux}, "")

@@ -416,6 +416,35 @@ func TestWatchRevealMarksGeometryChanges(t *testing.T) {
 	}
 }
 
+// A keyboard sidebar resize changes only the side-status width field of an
+// otherwise identical client row; the poll must still mark, or the mirror keeps
+// the remote at the old visible width until the 30s fallback.
+func TestWatchRevealMarksSidebarWidthChange(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		cur  string
+		mark bool
+	}{
+		{"same width does not mark", "80|24|attached|36", false},
+		{"narrower sidebar marks", "80|24|attached|31", true},
+		{"wider sidebar marks", "80|24|attached|41", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newRevealHarness(t)
+			defer h.close()
+			h.start()
+			h.poll("0|tty0|1|@7|focused|42|80|24|attached|36\n")
+			if !h.geom.take() {
+				t.Fatal("the first successful poll did not mark")
+			}
+			h.poll("0|tty0|1|@7|focused|42|" + tc.cur + "\n")
+			if got := h.geom.take(); got != tc.mark {
+				t.Fatalf("mark after the second poll = %v, want %v", got, tc.mark)
+			}
+		})
+	}
+}
+
 func TestWatchRevealMarksAttachAndDetach(t *testing.T) {
 	rowA := "0|tty0|1|@7|focused|42|80|24|attached\n"
 	rowB := "0|tty1|2|@8|focused|43|80|24|attached\n"

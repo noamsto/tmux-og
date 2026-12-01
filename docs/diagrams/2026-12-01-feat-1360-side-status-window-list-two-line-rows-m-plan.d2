@@ -1,0 +1,15 @@
+direction: down
+fmt: "sidebar.go sideRow (changed)\nline 1: identity + status\nline 2: indented title, budget width-6"
+frame: "pad row + mauve side-status-style (new)"
+width: "windowList.width = 34 (changed)"
+gate: "SidebarShownGate (new, keys.go)\nside-status shown AND client_width > width"
+keys: "M-J / M-K (changed)\ngate → next/previous-window\nelse tmux-window-nav verbatim"
+resize: "M-Left / M-Right (changed)\nfloat/bridge first; gate + edge pane\n→ tmux-sidebar-resize (new)"
+script: "tmux-sidebar-resize.sh (new)\nstep 5, clamp 10..200 and client_width-1\nset-option -t the session id side-status-width"
+mirror: "bridge daemon (unchanged)\nreads SidebarWidthFormat each tick → remote follows"
+fmt -> width
+fmt -> frame
+gate -> keys
+gate -> resize
+resize -> script
+script -> mirror: session width

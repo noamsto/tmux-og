@@ -18,6 +18,12 @@ const bridgeGate = "#{&&:#{@bridge_win},#{@bridge_pane}}"
 // of a shared session is the user's own session, so its menu stays stock.
 const bridgeGateNotPlaced = "#{&&:" + bridgeGate + ",#{!:#{@bridge_placed}}}"
 
+// sidebarShownGate is true when tmux draws the side-status columns for the
+// client. It is the condition of picker/clientarea.SidebarWidthFormat, kept
+// byte-identical by the sidebar-shown-gate-parity flake check (the modules are
+// separate go.mod roots).
+const sidebarShownGate = "#{&&:#{||:#{==:#{side-status},left},#{==:#{side-status},right}},#{e|>:#{client_width},#{side-status-width}}}"
+
 // bridgeCtl is the ctl invocation every gated bind's remote branch runs.
 // @bridge_sock is always in --sock= form, never word-initial.
 func bridgeCtl(p *paths.Paths) string {
