@@ -40,8 +40,9 @@ esac
 # Write the shared value globally, then drop the session-scoped override on every
 # session. A stale override (e.g. written by an older build) would outrank the
 # global, so the press always heals it, not only when the width changes. One
-# tmux invocation, so press latency does not grow with the session count on this
-# synchronous run-shell path. `set-option -u` on an unset option is a clean no-op.
+# write invocation (no per-session tmux fork), so press latency does not grow
+# with the session count on this synchronous run-shell path. `set-option -u` on
+# an unset option is a clean no-op.
 args=(set-option -g side-status-width "$new")
 while IFS= read -r sid; do
 	args+=(\; set-option -u -t "$sid" side-status-width)
