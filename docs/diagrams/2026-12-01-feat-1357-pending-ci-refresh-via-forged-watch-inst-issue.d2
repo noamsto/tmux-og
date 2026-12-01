@@ -1,0 +1,39 @@
+# Issue #1357 — pending-CI refresh is clock-driven, not event-driven
+# Current mechanism and where it breaks. Red = cost/latency fault.
+
+direction: right
+
+tick: "@og-pr-tick (5s)" {
+  shape: oval
+}
+
+gate: "runTickGate\n(main.go)"
+
+marker: "checks-pending<srv> marker\n(pass.go pendingMarker)" {
+  shape: cylinder
+}
+
+clocks: "pendingClocks\n30s / 60s / 30min cap\n(cache.go)"
+
+pendingpass: "runFullPass(pendingOnly=true)"
+
+forgedread: "forged pr list\n--json statusCheckRollup\n(GraphQL, shared bucket)"
+
+apply: "applyCache\n@pr_check_state / progress"
+
+status: "status bar + @pr_glyph\n(tmux option readers)"
+
+tick -> gate
+gate -> marker: hasPendingMarker
+marker -> clocks: "pending PR present"
+clocks -> pendingpass: "detach --tick-run-pending\nevery 30s then 60s"
+pendingpass -> forgedread: "repo checks batch"
+forgedread -> apply
+apply -> status
+
+fault: "badge flips only when the clock fires;\n~40 GraphQL reads over a 30-min episode" {
+  shape: text
+  style.fill: "#5c1f1f"
+  style.font-color: "#ffffff"
+}
+clocks -> fault: { style.stroke-dash: 3 }

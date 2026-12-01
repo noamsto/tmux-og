@@ -26,6 +26,7 @@ func TestParseArgsModes(t *testing.T) {
 		{"tick", []string{"--tick"}, "tick"},
 		{"tickrun", []string{"--tick-run"}, "tickrun"},
 		{"tickrunpending", []string{"--tick-run-pending"}, "tickrunpending"},
+		{"watchpending", []string{"--watch-pending"}, "watchpending"},
 		{"later wins", []string{"--tick", "--tick-run"}, "tickrun"},
 		{"later wins reversed", []string{"--tick-run", "--tick"}, "tick"},
 		{"mock after tickrun", []string{"--tick-run", "--mock-pr-number", "7"}, "mock"},

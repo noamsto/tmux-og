@@ -19,12 +19,14 @@ const (
 const prFields = "number,title,url,state,mergeable,isDraft,reviewDecision,autoMergeRequest,headRefOid,createdAt"
 
 type enricher struct {
-	r        runner
-	o        opts
-	cacheDir string
-	srv      string
-	now      func() time.Time
-	sentinel string
+	r            runner
+	o            opts
+	cacheDir     string
+	srv          string
+	now          func() time.Time
+	sentinel     string
+	watchRecheck time.Duration
+	watchBackoff time.Duration
 }
 
 // fetchPRCached returns the identity cache path, refreshing it via the PR reader when the

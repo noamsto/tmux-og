@@ -1,0 +1,52 @@
+# Plan #1357 — event-driven pending-CI refresh via forged watch
+# Same scope as issue.d2 with the change applied. Green = new/changed.
+
+direction: right
+
+tick: "@og-pr-tick (5s)" {
+  shape: oval
+}
+
+gate: "runTickGate\nforged on PATH?"
+
+pendingpass: "runFullPass\n(due=false when forged)" {
+  style.stroke: "#2e7d32"
+}
+
+watchmode: "--watch-pending\n(new mode)" {
+  style.stroke: "#2e7d32"
+  style.stroke-width: 3
+}
+
+supervise: "watcher supervisor\npendingGroups + sweepMarkers\nre-key on PR-set change" {
+  style.stroke: "#2e7d32"
+}
+
+watchrepo: "watchRepo\nforged watch --event ..." {
+  style.stroke: "#2e7d32"
+}
+
+forged: "forged daemon\nwatch stream"
+
+refresh: "refreshPendingRepo\n--max-age 0 read" {
+  style.stroke: "#2e7d32"
+}
+
+apply: "enrichRepoGroup\napplyCache -> @pr_check_state"
+
+clock: "pendingClocks 30s/60s\n(no-forged fallback)" {
+  style.stroke: "#b26a00"
+  style.stroke-dash: 4
+}
+
+tick -> gate
+gate -> watchmode: "pending marker + forged"
+gate -> clock: "no forged"
+clock -> pendingpass: "timed --tick-run-pending"
+watchmode -> supervise
+supervise -> watchrepo
+forged -> watchrepo: "checks.completed / state.changed / head.changed"
+watchrepo -> refresh: "onStart + per event (watch-then-read)"
+refresh -> apply: "flip badge on the event"
+supervise -> pendingpass: "full pass no longer pending-polls"
+pendingpass -> apply

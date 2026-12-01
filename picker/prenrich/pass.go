@@ -183,6 +183,11 @@ func (e *enricher) runFullPass(pendingOnly bool) {
 				due = now.Unix()-fileMtime(m) >= interval-pendingDueSlack
 			}
 		}
+		if _, forged := e.forgedCLI(); forged {
+			// With forged installed the event watcher owns the pending refresh;
+			// the 30s/60s clock must never dispatch a checks read.
+			due = false
+		}
 		if pendingOnly && !due {
 			continue
 		}
@@ -193,7 +198,7 @@ func (e *enricher) runFullPass(pendingOnly bool) {
 		}
 		g := groups[key]
 		wg.Go(func() {
-			e.enrichRepoGroup(g.dir, key, g.branches, g.windows, refreshChecks || due, !pendingOnly)
+			e.enrichRepoGroup(g.dir, key, g.branches, g.windows, refreshChecks || due, !pendingOnly, false)
 		})
 	}
 	if !pendingOnly {
@@ -208,6 +213,61 @@ func (e *enricher) runFullPass(pendingOnly bool) {
 	if pendingOnly && !fast {
 		touchAt(filepath.Join(e.cacheDir, ".last-pending-tick"+e.srv), now.Add(time.Duration(e.o.checkRefreshSeconds)*time.Second))
 	}
+}
+
+// pendingGroups is the live pending set for the watcher, derived from the
+// window listing: non-mirror rows with a real @pr_number whose @pr_check_state
+// is pending, grouped by git common dir so one repo is one watch. Orphan
+// markers (a closed window) are not represented here and are swept by the
+// caller.
+func (e *enricher) pendingGroups() []pendingGroup {
+	out, _ := e.r.output("", "tmux", "list-windows", "-a", "-F", listWindowsFormat)
+	type acc struct {
+		dir      string
+		branches []string
+		seenBr   map[string]bool
+		prs      []string
+		windows  []groupWindow
+	}
+	groups := map[string]*acc{}
+	var order []string
+	for _, w := range parseWindowRows(out) {
+		if w.branch == "" || w.bridgeWin == "1" || w.prCheck != "pending" || w.prNumber == "" || w.prNumber == "none" {
+			continue
+		}
+		d := w.worktree
+		if d == "" {
+			d = w.gitRoot
+		}
+		key := e.gitCommonDir(d)
+		if key == "" && w.gitRoot != "" && w.gitRoot != d {
+			d = w.gitRoot
+			key = e.gitCommonDir(d)
+		}
+		if key == "" {
+			continue
+		}
+		a := groups[key]
+		if a == nil {
+			a = &acc{dir: d, seenBr: map[string]bool{}}
+			groups[key] = a
+			order = append(order, key)
+		}
+		if !a.seenBr[w.branch] {
+			a.seenBr[w.branch] = true
+			a.branches = append(a.branches, w.branch)
+		}
+		a.prs = append(a.prs, w.prNumber)
+		a.windows = append(a.windows, groupWindow{w.target, w.branch})
+	}
+	res := make([]pendingGroup, 0, len(order))
+	for _, key := range order {
+		a := groups[key]
+		prs := slices.Clone(a.prs)
+		slices.Sort(prs)
+		res = append(res, pendingGroup{dir: a.dir, repoID: key, branches: a.branches, prs: slices.Compact(prs), windows: a.windows})
+	}
+	return res
 }
 
 // sweepMarkers removes this server's pending markers that no live repo owns.
@@ -244,13 +304,17 @@ func markerFirstSeen(b []byte) int64 {
 // enrichRepoGroup is one repo's slice of the full pass. A successful identity
 // batch is authoritative for open PRs: a head missing from it has none, so only
 // a terminal lookup is left. refreshIdentity false is a checks-only pass.
-func (e *enricher) enrichRepoGroup(dir, repoID string, branches []string, windows []groupWindow, refreshChecks, refreshIdentity bool) {
+func (e *enricher) enrichRepoGroup(dir, repoID string, branches []string, windows []groupWindow, refreshChecks, refreshIdentity, fresh bool) {
 	cachePath := func(br string) string { return filepath.Join(e.cacheDir, sha1Key(repoID+"|"+br)+".json") }
 	if refreshIdentity {
 		var openPR map[string][]byte
 		batchOK := false
 		if bin, found := e.prCLI(); found {
-			out, err := e.r.output(dir, bin, "pr", "list", "--state", "open", "--limit", "100", "--json", identityBatchField)
+			args := []string{"pr", "list", "--state", "open", "--limit", "100", "--json", identityBatchField}
+			if fresh && bin == "forged" {
+				args = append(args, "--max-age", "0")
+			}
+			out, err := e.r.output(dir, bin, args...)
 			if err == nil && out != "" {
 				batchOK = true
 				openPR = indexSameRepo([]byte(out), func(pr map[string]json.RawMessage) any {
@@ -277,7 +341,7 @@ func (e *enricher) enrichRepoGroup(dir, repoID string, branches []string, window
 		refreshChecks = slices.ContainsFunc(branches, func(br string) bool { return headStale(cachePath(br)) })
 	}
 	if refreshChecks {
-		e.refreshRepoChecks(dir, repoID, branches)
+		e.refreshRepoChecks(dir, repoID, branches, fresh)
 	}
 
 	var pending []string
@@ -326,12 +390,17 @@ func indexSameRepo(raw []byte, conv func(map[string]json.RawMessage) any) map[st
 
 // refreshRepoChecks refreshes a repo's open-PR rollups. Identity has its own,
 // faster cache, so routine refreshes never combine the two GraphQL selections.
-func (e *enricher) refreshRepoChecks(dir, repoID string, branches []string) {
+// fresh bypasses forged's own daemon cache with --max-age 0; gh has no such flag.
+func (e *enricher) refreshRepoChecks(dir, repoID string, branches []string, fresh bool) {
 	bin, found := e.prCLI()
 	if !found {
 		return
 	}
-	out, err := e.r.output(dir, bin, "pr", "list", "--state", "open", "--limit", "100", "--json", checksBatchFields)
+	args := []string{"pr", "list", "--state", "open", "--limit", "100", "--json", checksBatchFields}
+	if fresh && bin == "forged" {
+		args = append(args, "--max-age", "0")
+	}
+	out, err := e.r.output(dir, bin, args...)
 	if err != nil || out == "" {
 		return
 	}

@@ -3,7 +3,7 @@
 # tmux-pr-enrich-go). It bakes the build-time config into flags and keeps the
 # `tmux-pr-enrich` name callers invoke.
 # Modes:
-#   --tick | --tick-run | --tick-run-pending
+#   --tick | --tick-run | --tick-run-pending | --watch-pending
 #   --target T --branch B [--dir D] [--force]
 #   --target T --url U
 #   --mock-* ...

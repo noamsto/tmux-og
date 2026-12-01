@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"strings"
 	"sync"
 )
@@ -28,6 +29,7 @@ type fakeRunner struct {
 	rules    []rule
 	runErr   error
 	binaries map[string]bool
+	watchFn  func(ctx context.Context, dir, name string, args []string, onStart func(), onLine func(string) bool) error
 }
 
 func newFakeRunner(binaries ...string) *fakeRunner {
@@ -82,6 +84,18 @@ func (f *fakeRunner) lookPath(name string) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.binaries[name]
+}
+
+// watch records the call, then delegates to watchFn when one is scripted.
+func (f *fakeRunner) watch(ctx context.Context, dir, name string, args []string, onStart func(), onLine func(string) bool) error {
+	f.mu.Lock()
+	f.record("watch", dir, name, args)
+	fn := f.watchFn
+	f.mu.Unlock()
+	if fn != nil {
+		return fn(ctx, dir, name, args, onStart, onLine)
+	}
+	return nil
 }
 
 func (f *fakeRunner) snapshot() []call {

@@ -609,6 +609,58 @@ func TestPass_PendingOnlyPushesTickAheadWhenAllMarkersExpired(t *testing.T) {
 	}
 }
 
+// --- forged owns the pending clock ---
+
+// TestPass_ForgedSuppressesPendingClock pins the contract that a full pass over
+// a due pending marker stays quiet while forged is installed (the watcher owns
+// the refresh), and that the no-forged clock path still dispatches the checks
+// batch. Both setups share the marker/tick state: fresh .last-check-tick, an
+// old-enough marker to be due under pendingClocks.
+func TestPass_ForgedSuppressesPendingClock(t *testing.T) {
+	setup := func(t *testing.T, binaries ...string) *passEnv {
+		t.Helper()
+		p := &passEnv{t: t}
+		p.f = newFakeRunner(binaries...)
+		p.e = testEnricher(t, p.f, opts{icons: testIcons, checkRefreshSeconds: 300})
+		p.windows(row("$1:@1", "/a", "", "feat/x", ""))
+		p.repo("/a", "/a/.git")
+		p.gh(identBatchArgs, "["+prObj("feat/x")+"]", nil)
+		p.gh(checksBatchArgs, "["+checksObj("feat/x", "aaaa", pendingRollup)+"]", nil)
+		p.forged(identBatchArgs, "["+prObj("feat/x")+"]", nil)
+		p.forged(checksBatchArgs, "["+checksObj("feat/x", "aaaa", pendingRollup)+"]", nil)
+		p.setTick(".last-check-tick", testNowUnix)
+		p.writeMarker("/a/.git", testNowUnix-100, "fp", testNowUnix-100)
+		return p
+	}
+	// checksBatches counts checks-batch calls on either PR reader, so a forged
+	// dispatch cannot hide behind the gh counter.
+	checksBatches := func(p *passEnv) []call {
+		var out []call
+		for _, c := range p.f.snapshot() {
+			if strings.HasPrefix(strings.Join(c.args, " "), checksBatchArgs) {
+				out = append(out, c)
+			}
+		}
+		return out
+	}
+
+	t.Run("forged suppresses the pending clock", func(t *testing.T) {
+		p := setup(t, "forged", "gh")
+		p.e.runFullPass(false)
+		if calls := checksBatches(p); len(calls) != 0 {
+			t.Errorf("checks batches with forged on PATH = %v, want none", calls)
+		}
+	})
+
+	t.Run("no forged keeps the clock", func(t *testing.T) {
+		p := setup(t, "gh")
+		p.e.runFullPass(false)
+		if calls := checksBatches(p); len(calls) != 1 {
+			t.Errorf("checks batches without forged = %v, want 1", calls)
+		}
+	})
+}
+
 // --- glyph sync ---
 
 func TestGlyphSync_WritesStaleGlyphAfterReread(t *testing.T) {
@@ -757,8 +809,8 @@ func TestPass_GlyphSyncCoversWindowsPastCap(t *testing.T) {
 func TestPRReaders_UseForgedWhenPresent(t *testing.T) {
 	f := newFakeRunner("forged", "gh")
 	e := testEnricher(t, f, opts{})
-	e.enrichRepoGroup("/repo", "r", []string{"feat"}, nil, false, true)
-	e.refreshRepoChecks("/repo", "r", []string{"feat"})
+	e.enrichRepoGroup("/repo", "r", []string{"feat"}, nil, false, true, false)
+	e.refreshRepoChecks("/repo", "r", []string{"feat"}, false)
 	e.refreshURLPR("https://github.com/a/b/pull/7", nil)
 	if n := len(f.byName("gh")); n != 0 {
 		t.Fatalf("gh calls = %d, want 0", n)
