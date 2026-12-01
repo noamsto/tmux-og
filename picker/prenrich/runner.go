@@ -118,8 +118,7 @@ func (execRunner) watch(ctx context.Context, dir, name string, args []string, on
 	if err := scanner.Err(); err != nil {
 		// An over-cap stdout line (or a pipe error) ends the scan as if EOF while
 		// the child may still run; kill it, close both readers so the stderr
-		// drain unblocks, reap it, and report so the caller reconnects instead of
-		// parking on Wait (and leaking the child, its fds and the ctx watcher).
+		// drain unblocks, and reap it before reporting the failure to reconnect.
 		_ = cmd.Process.Kill()
 		_ = stdout.Close()
 		_ = stderr.Close()

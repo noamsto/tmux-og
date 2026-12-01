@@ -61,10 +61,9 @@ func (e *enricher) pidPath() string {
 	return filepath.Join(e.cacheDir, ".pending-watch.pid"+e.srv)
 }
 
-// watchKeyOf is the handle key: a repo plus the whole group identity it
-// captured (dir, sorted PRs, sorted branches and sorted window targets), so a
-// window opened on an already-pending branch mid-episode re-keys the handle
-// (cancel old, start a new incarnation) rather than being silently uncovered.
+// watchKeyOf is the handle key: the whole group identity (dir, sorted PRs,
+// sorted branches and sorted window targets). Any change re-keys the handle, so
+// the supervisor cancels the old incarnation and starts a new one.
 func watchKeyOf(g pendingGroup) watchKey {
 	prs := slices.Clone(g.prs)
 	slices.Sort(prs)
@@ -218,10 +217,8 @@ func (e *enricher) watchRepo(ctx context.Context, g pendingGroup) {
 				since = 0
 			}
 			if ev.Type != "resync" && ev.Number != 0 && !slices.Contains(g.prs, strconv.Itoa(ev.Number)) {
-				// An event for a PR outside this group's pending set: no read, keep
-				// watching while the marker survives. If it is gone the group has
-				// settled, so mark terminal and stop rather than reconnect for a
-				// pointless forced read.
+				// An event for a PR outside this group's pending set: no read. The
+				// group is terminal once its marker is gone, else keep watching.
 				if !e.stillPending(g) {
 					terminal = true
 					return false
@@ -312,8 +309,7 @@ func (e *enricher) ensurePendingWatcher(self string) {
 }
 
 // removeOwnPidfile removes the watcher pidfile only while it still records this
-// process. A successor watcher may have overwritten it (its own start), and an
-// unconditional remove would delete the successor's pidfile and let two
+// process; a successor may have overwritten it, and removing that would let two
 // watchers churn against each other.
 func removeOwnPidfile(p string) {
 	if got, ok := readPidfile(p); ok && got == os.Getpid() {
