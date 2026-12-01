@@ -444,6 +444,32 @@ func TestProxyOverBudgetFramesReplayStoreOnly(t *testing.T) {
 	}
 }
 
+// Admitting a store trims frames off the oldest ids to hold the budget
+// invariant (len(order)+framesRetained <= retainCap), keeping both stores;
+// the trimmed id is not refused, so it may admit a frame again.
+func TestProxyStoreAdmissionTrimsFramesToBudget(t *testing.T) {
+	p := New(&fakeLocalizer{local: "/local/a.bin"}, nil)
+	p.retainCap = 3
+	store7 := p.Filter([]byte(storeSeq("7", "/tmp/a.png")))
+	p.Filter([]byte(frameSeq("7", "Zm9v")))
+	p.Filter([]byte(frameSeq("7", "YmFy")))
+	store8 := p.Filter([]byte(storeSeq("8", "/tmp/b.png")))
+
+	want := append(append([]byte(nil), store7...), store8...)
+	if got := p.Replay(); !bytes.Equal(got, want) {
+		t.Fatalf("Replay() = %q, want both stores and no frames %q", got, want)
+	}
+	if strings.Contains(string(p.Replay()), "a=f") {
+		t.Fatalf("trimmed frames still replayed: %q", p.Replay())
+	}
+
+	frame := p.Filter([]byte(frameSeq("7", "YmF6")))
+	want = append(append(append([]byte(nil), store7...), frame...), store8...)
+	if got := p.Replay(); !bytes.Equal(got, want) {
+		t.Fatalf("Replay() = %q, want store7 + re-admitted frame + store8 %q", got, want)
+	}
+}
+
 // relaySrc builds a RelaySource seeded from termfeatures, sparing every
 // caller that only wants a fixed capability from writing NewRelaySource(
 // NewRelayFromClient(...)) out in full.

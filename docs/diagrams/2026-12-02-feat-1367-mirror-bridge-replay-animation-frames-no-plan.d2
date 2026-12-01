@@ -2,7 +2,7 @@ direction: down
 
 remote: "Remote pane: aeye a=T root, a=f frames (t=f,o=z), a=a control"
 filter: "Proxy.Filter (graphics/proxy.go)"
-store: "isStore -> retainStore (unchanged)"
+store: "isStore -> retainStore (drops frames on replace; trims on admit) [EXTENDED]"
 newframe: "isFrame -> retainFrame  [NEW]"
 newanim: "isAnimControl -> retainAnim  [NEW]"
 budget: "budget: len(order)+framesRetained <= retainCap  [NEW]"

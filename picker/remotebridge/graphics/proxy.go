@@ -601,6 +601,9 @@ func (p *Proxy) relocaliseVanished() (skip map[string]bool, framesSkip map[strin
 			}
 			oc, ok := outcomes[fr.remote]
 			if !ok || oc.err != nil {
+				if ok {
+					p.logf("graphics: replay frame i=%s skipped: %v", id, oc.err)
+				}
 				framesSkip[id] = true
 				break
 			}
