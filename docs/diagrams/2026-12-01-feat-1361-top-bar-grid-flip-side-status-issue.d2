@@ -1,0 +1,23 @@
+direction: down
+marker: global marker {
+  label: "@og_side_status\nleft|right|off\n(config load only)"
+}
+reflow: scripts/tmux-reflow-windows.sh {
+  label: "SIDEBAR = marker left|right\nignores session side-status\nignores client width"
+}
+write: writes {
+  label: "sidebar: status on\nunset status-format\nset side-status"
+  grid: "grid: status N\nset status-format[1..4]\nleaves side-status alone"
+}
+cache: @reflow_key {
+  label: "N:W:H[:marker]\nno mode bit"
+}
+bug: grid over the sidebar {
+  label: "marker missing while\nside-status left → grid\ncache hit pins it"
+  style.stroke-dash: 3
+}
+marker -> reflow: read at fast path
+reflow -> write
+reflow -> cache
+write.grid -> bug
+cache -> bug: key matches, no recompute

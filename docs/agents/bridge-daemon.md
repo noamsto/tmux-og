@@ -769,7 +769,9 @@ and the racing close usually lands first); they extract the real hook from `TMUX
   live format) and asserts the new `ConvergeCmd`/client size. Latency is one poll
   tick, not the fallback interval. `initialMirrorArea` reads the live format at
   open, so it needs nothing either. Pinned by `TestWatchRevealMarksSidebarWidthChange`
-  and `TestClientAreaFollowsASidebarWidthChange`.
+  and `TestClientAreaFollowsASidebarWidthChange`. Reflow's own mode gate (#1361)
+  also uses the `client_width > side-status-width` rule, so the top bar and the
+  mirror sizing agree.
 - **Size-decision trace: `--size-debug` / `OG_BRIDGE_SIZE_DEBUG`** (off by
   default; on for any value but empty or `0`; #1266). `runMirror` arms a
   package `atomic.Bool` from `Config.SizeDebug`, so every site costs one atomic

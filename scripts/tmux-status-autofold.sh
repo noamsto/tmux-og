@@ -19,8 +19,8 @@ REFLOW=${OG_AUTOFOLD_REFLOW:-@reflow@}
 
 [[ -n $session_id && -n $window_id ]] || exit 0
 
-IFS='|' read -r win_width win_height folded autofolded reflow_lines bridge_win side_status session_name < <(
-	tmux display-message -p -t "$window_id" '#{window_width}|#{window_height}|#{@og_status_folded}|#{@og_status_autofolded}|#{@reflow_lines}|#{@bridge_win}|#{@og_side_status}|#{session_name}'
+IFS='|' read -r win_width win_height folded autofolded reflow_lines bridge_win side_status live_side side_w session_name < <(
+	tmux display-message -p -t "$window_id" '#{window_width}|#{window_height}|#{@og_status_folded}|#{@og_status_autofolded}|#{@reflow_lines}|#{@bridge_win}|#{@og_side_status}|#{side-status}|#{side-status-width}|#{session_name}'
 )
 [[ -n $session_name ]] || exit 0
 # Scratch sessions run their own hints bar (see tmux-reflow-windows).
@@ -31,11 +31,16 @@ esac
 
 # Sidebar mode: a fold frees width, not height, so there is nothing to win back,
 # and judging coverage against a width that flips with the fold would loop like the
-# height case below. Only release a manual marker (nothing else undoes it here);
-# tmux-reflow-windows clears an auto-owned fold itself.
-if [[ $side_status == left || $side_status == right ]]; then
-	[[ $autofolded == 0 ]] && tmux set-option -t "$session_id" -u @og_status_autofolded
-	exit 0
+# height case below. The sidebar is drawn only while the client is wider than
+# side-status-width (the same gate tmux-reflow-windows uses), so a marker-left
+# session whose client is too narrow to draw it is in grid mode and still folds.
+# Only release a manual marker (nothing else undoes it here); tmux-reflow-windows
+# clears an auto-owned fold itself.
+if [[ $side_status == left || $side_status == right || $live_side == left || $live_side == right ]]; then
+	if [[ -z $side_w || -z $width || $width -gt $side_w ]]; then
+		[[ $autofolded == 0 ]] && tmux set-option -t "$session_id" -u @og_status_autofolded
+		exit 0
+	fi
 fi
 
 # The bar's line count changes the window height, so a folded bar gains
