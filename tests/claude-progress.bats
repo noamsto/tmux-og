@@ -90,6 +90,10 @@ pane_fmt() {
 	for pair in processing:working compacting:working idle:idle done:done \
 		waiting:blocked denied:blocked error:error; do
 		st=${pair%%:*} want=${pair##*:}
+		# Reset first: a row whose want equals the previous row's value would
+		# otherwise pass on the stale state before tmux parses the new emit.
+		claude_progress_emit "$PANE" clear
+		pane_fmt '#{pane_program_state}' ''
 		claude_progress_emit "$PANE" "$st"
 		pane_fmt '#{pane_program_state}' "$want"
 		pane_fmt '#{pane_program_name}' agent
@@ -106,22 +110,10 @@ pane_fmt() {
 
 @test "emit: OSC 9;4 still follows processing and clears on other states" {
 	scratch_start
-	local busy
 	claude_progress_emit "$PANE" processing
-	for _ in $(seq 1 50); do
-		busy=$(tmux display-message -p -t "$PANE" '#{pane_pb_state}')
-		[ -n "$busy" ] && [ "$busy" != 0 ] && break
-		sleep 0.1
-	done
-	[ -n "$busy" ] && [ "$busy" != 0 ]
+	pane_fmt '#{pane_pb_state}' indeterminate
 	claude_progress_emit "$PANE" 'done'
-	local after=$busy
-	for _ in $(seq 1 50); do
-		after=$(tmux display-message -p -t "$PANE" '#{pane_pb_state}')
-		[ "$after" != "$busy" ] && break
-		sleep 0.1
-	done
-	[ "$after" != "$busy" ]
+	pane_fmt '#{pane_pb_state}' hidden
 }
 
 @test "emit: silent success when tmux is unavailable" {
