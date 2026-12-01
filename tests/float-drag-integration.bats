@@ -355,7 +355,8 @@ wait_tiled_agree() {
 
 # The cases below put a float on a row where resize-pane -y adds a row under
 # pane-border-status top (pane_top 1) or bottom (bottom edge one above the
-# window's last row). Each asserts the height, not just agreement: the bump
+# window's last row) on a tmux without pane-border-type; newer servers exempt
+# floats from the bump. Each asserts the height, not just agreement: the bump
 # can land on both servers alike.
 
 # rel prints the local float's "pane_top pane_height".

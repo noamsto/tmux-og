@@ -78,15 +78,23 @@ func floatCreateArgv(localWin string, c controlmode.PaneCell, winW, winH int) []
 // floatResizeTrigger is true exactly when resize-pane -y adds a row to the
 // height it is given: cmd-resize-pane.c bumps it under pane-border-status top
 // when the pane's yoff is 1, and under bottom when its bottom edge sits one
-// above the window's last row. Floats are not exempt, and top-floating and
-// bottom-floating count as off. new-pane -y has no such bump.
-const floatResizeTrigger = "#{||:#{&&:#{==:#{pane-border-status},top},#{==:#{pane_top},1}},#{&&:#{==:#{pane-border-status},bottom},#{==:#{e|+:#{pane_top},#{pane_height}},#{e|-:#{window_height},1}}}}"
+// above the window's last row. new-pane -y has no such bump.
+//
+// Servers that have pane-border-type exempt floats from the bump (upstream
+// 541bc85e, merged by 440ed9b7), so the trigger is false there and only servers
+// without the option compensate. #{version} cannot tell the revs apart (both
+// are next-3.9). The option landed in 13f9aa0 a day before 541bc85e, so a build
+// from 2026-11-16..17 has it yet still bumps floats and ends up a row tall.
+// Drop the compensation once every tmux driven is at or after 440ed9b7.
+const floatResizeTrigger = "#{&&:#{==:#{pane-border-type},},#{||:#{&&:#{==:#{pane-border-status},top},#{==:#{pane_top},1}},#{&&:#{==:#{pane-border-status},bottom},#{==:#{e|+:#{pane_top},#{pane_height}},#{e|-:#{window_height},1}}}}}"
 
 // floatResizeCmd returns the tmux command that sizes pane's outer box to
 // exactly w x h, asking for one row less where resize-pane would add one.
 // resize-pane does not format-expand -y, so the compensation is an if-shell
 // branch; it reads the pane's position when it runs, so it stays exact
-// whether it runs before or after a move.
+// whether it runs before or after a move. The branch is evaluated by the server
+// running the command: the remote one for floatGeomCommand, the local one for
+// floatResizeArgv.
 func floatResizeCmd(pane string, w, h int) string {
 	return fmt.Sprintf("if-shell -t %s -F %s %s %s", pane, tmuxQuote(floatResizeTrigger),
 		tmuxQuote(fmt.Sprintf("resize-pane -t %s -x %d -y %d", pane, w, h-1)),

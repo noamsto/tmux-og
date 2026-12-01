@@ -119,8 +119,9 @@ func TestFloatCreateArgv(t *testing.T) {
 }
 
 // wantResizeTrigger is floatResizeTrigger pinned literally: resize-pane -y's
-// pane-border-status bump condition (cmd-resize-pane.c) read off the pane.
-const wantResizeTrigger = "#{||:#{&&:#{==:#{pane-border-status},top},#{==:#{pane_top},1}},#{&&:#{==:#{pane-border-status},bottom},#{==:#{e|+:#{pane_top},#{pane_height}},#{e|-:#{window_height},1}}}}"
+// pane-border-status bump condition (cmd-resize-pane.c) read off the pane,
+// gated on the server lacking pane-border-type (newer servers exempt floats).
+const wantResizeTrigger = "#{&&:#{==:#{pane-border-type},},#{||:#{&&:#{==:#{pane-border-status},top},#{==:#{pane_top},1}},#{&&:#{==:#{pane-border-status},bottom},#{==:#{e|+:#{pane_top},#{pane_height}},#{e|-:#{window_height},1}}}}}"
 
 func TestFloatResizeArgv(t *testing.T) {
 	c := controlmode.PaneCell{ID: "%2", W: 58, H: 18, X: 11, Y: 6}
@@ -143,9 +144,13 @@ func TestFloatMoveArgv(t *testing.T) {
 
 // TestFloatResizeExactUnderPaneBorderStatusLiveTmux drives the float resize
 // commands against a real server on every row where resize-pane -y's
-// pane-border-status bump fires, and on one where it does not: both the
-// float-geom verb's remote command and the reconcile's resize+move argv must
-// land on exactly the requested box, whichever row the float starts from.
+// pane-border-status bump fires (servers without pane-border-type; newer ones
+// exempt floats and the gate skips the compensation), and on one where it does
+// not: both the float-geom verb's remote command and the reconcile's
+// resize+move argv must land on exactly the requested box, whichever row the
+// float starts from. CI runs only the pinned tmux, which skips the
+// compensation; the older-server branch is checked by hand with a tmux from
+// before upstream 440ed9b7 first on PATH.
 func TestFloatResizeExactUnderPaneBorderStatusLiveTmux(t *testing.T) {
 	if _, err := exec.LookPath("tmux"); err != nil {
 		if os.Getenv("OG_REQUIRE_TMUX") != "" {
