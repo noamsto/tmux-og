@@ -332,21 +332,32 @@ claude_prune_stale_state() {
 }
 
 # claude_progress_emit PANE_ID STATE
-# Writes ConEmu/kitty OSC 9;4 to the pane's tty. processing/compacting set
-# indeterminate progress (no fake percent); anything else, including clear,
-# unsets it. One-shot: tmux resends the stored sequence when the client later
-# focuses the pane. Never aborts the caller — missing tmux, empty tty, and a
-# failed write (dead pane, Permission denied) are all success.
+# Writes two sequences to the pane's tty in one write. ConEmu/kitty OSC 9;4:
+# processing/compacting set indeterminate progress (no fake percent); anything
+# else, including clear, unsets it. tmux OSC 7501 program status (#1348):
+# processing/compacting -> working, waiting/denied -> blocked, idle/done/error
+# as-is, with app=agent; clear unsets it. tmux itself clears it on OSC 133;A
+# and RIS, and an older tmux ignores the unknown OSC. Nothing reads it yet
+# (agent-state.md). One-shot: tmux resends the stored sequence when the client
+# later focuses the pane. Never aborts the caller — missing tmux, empty tty,
+# and a failed write (dead pane, Permission denied) are all success.
 claude_progress_emit() {
-	local pane=$1 state=$2 tty seq
+	local pane=$1 state=$2 tty seq prog
 	command -v tmux >/dev/null || return 0
 	[[ $pane == %* ]] || pane="%${pane}"
 	tty=$(tmux display-message -p -t "$pane" '#{pane_tty}' 2>/dev/null) || return 0
 	[[ -n $tty ]] || return 0
 	case "$state" in
-	processing | compacting) seq=$'\033]9;4;3;0\033\\' ;;
-	*) seq=$'\033]9;4;0;0\033\\' ;;
+	processing | compacting) seq=$'\033]9;4;3;0\033\\' prog=working ;;
+	waiting | denied) seq=$'\033]9;4;0;0\033\\' prog=blocked ;;
+	idle | done | error) seq=$'\033]9;4;0;0\033\\' prog=$state ;;
+	*) seq=$'\033]9;4;0;0\033\\' prog=clear ;;
 	esac
+	if [[ $prog == clear ]]; then
+		seq+=$'\033]7501;state=clear\033\\'
+	else
+		seq+=$'\033]7501;state='"$prog"$':app=agent\033\\'
+	fi
 	{ printf '%s' "$seq" >"$tty"; } 2>/dev/null || true
 	return 0
 }

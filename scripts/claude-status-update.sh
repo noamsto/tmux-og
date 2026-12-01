@@ -691,10 +691,7 @@ EOF
 # free-form task. See bridge_stamp.
 bridge_stamp @claude_status "$state $ts ${unseen_line:+1}"
 
-case "$state" in
-processing | compacting) claude_progress_emit "$pane_id" "$state" ;;
-*) claude_progress_emit "$pane_id" clear ;;
-esac
+claude_progress_emit "$pane_id" "$state"
 
 # Notify on a real transition into an attention state, and only there. The gate
 # is `prior != new`, not `new ∈ {waiting,error,denied}`, so the repeated
