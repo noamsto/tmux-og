@@ -126,6 +126,53 @@ func TestParseArgsAccepted(t *testing.T) {
 	}
 }
 
+func TestParseArgsInternalPairs(t *testing.T) {
+	accepted := []struct {
+		name string
+		args []string
+		want Opts
+	}{
+		{"project", []string{"h", "leaf", "--into", "hub", "--project", "github.com/o/r"}, Opts{Host: "h", Sess: "leaf", Placed: true, IntoName: "hub", Project: "github.com/o/r"}},
+		{"expect-root", []string{"h", "s", "--into", "L", "--window", "@3", "--expect-root", "/srv/w"}, Opts{Host: "h", Sess: "s", Placed: true, IntoName: "L", Selector: "@3", ExpectRoot: "/srv/w"}},
+	}
+	for _, c := range accepted {
+		t.Run(c.name, func(t *testing.T) {
+			got, err := ParseArgs(c.args, Env{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(got, c.want) {
+				t.Fatalf("got %+v, want %+v", got, c.want)
+			}
+		})
+	}
+
+	refused := []struct {
+		name string
+		args []string
+		msg  string
+	}{
+		{"project with window", []string{"h", "s", "--into", "L", "--window", "@3", "--project", "K"}, "--project takes no --window"},
+		{"project without into", []string{"h", "s", "w", "x", "--project", "K"}, "--project needs --into"},
+		{"project bad key", []string{"h", "s", "--into", "L", "--project", "a b"}, "--project needs a project key, got: " + bashQuote("a b")},
+		{"project empty key", []string{"h", "s", "--into", "L", "--project", ""}, "--project needs a project key, got: ''"},
+		{"project key too long", []string{"h", "s", "--into", "L", "--project", strings.Repeat("a", 256)}, "--project needs a project key, got: " + strings.Repeat("a", 256)},
+		{"root with option selector", []string{"h", "s", "--into", "L", "--window", "@a=b", "--expect-root", "/r"}, "--expect-root needs --window @<id>"},
+		{"root without selector", []string{"h", "s", "--into", "L", "--expect-root", "/r"}, "--expect-root needs --window @<id>"},
+		{"root without into", []string{"h", "s", "w", "x", "--expect-root", "/r"}, "--expect-root needs --window @<id>"},
+		{"root relative", []string{"h", "s", "--into", "L", "--window", "@3", "--expect-root", "r/x"}, "--expect-root needs an absolute path, got: r/x"},
+		{"root unsafe", []string{"h", "s", "--into", "L", "--window", "@3", "--expect-root", "/a b"}, "--expect-root needs an absolute path, got: " + bashQuote("/a b")},
+		{"root too long", []string{"h", "s", "--into", "L", "--window", "@3", "--expect-root", "/" + strings.Repeat("a", 255)}, "--expect-root needs an absolute path, got: /" + strings.Repeat("a", 255)},
+		{"second pair left in place", []string{"h", "s", "--into", "L", "--project", "K", "--expect-root", "/r"}, usageLine},
+	}
+	for _, c := range refused {
+		t.Run(c.name, func(t *testing.T) {
+			_, err := ParseArgs(c.args, Env{})
+			wantUsage(t, err, c.msg)
+		})
+	}
+}
+
 func TestParseArgsSelectorLimits(t *testing.T) {
 	name64 := "a" + strings.Repeat("b", 63)
 	val255 := strings.Repeat("v", 255)

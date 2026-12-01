@@ -429,6 +429,7 @@ func (l *launcher) probeAndPrepare(o Opts, probeTimeout int) (sess, win string, 
 		l.exit(status)
 	}
 	pr = parseProbe(out)
+	l.check(leafGuard(o, pr))
 	sess, win = o.Sess, o.Win
 	// A placed open keeps the caller's name, which its socket key was built
 	// from.

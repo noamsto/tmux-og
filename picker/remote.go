@@ -39,8 +39,11 @@ const remoteIdentityPreamble = `cat /etc/machine-id 2>/dev/null || sysctl -n ker
 // that window is the session's current one, so the outer test keeps a
 // shared session whose placed window is current from reading as a
 // dedicated mirror, and one whose placed window is not current lists on
-// the else branch. The name stays last so it may hold `|`.
-const remoteSessionRowsFormat = "#{?#{@bridge_placed},S|#{session_id}|#{session_created}|#{session_name},#{?#{@bridge_host},M|,S|#{session_id}|#{session_created}|#{session_name}}}"
+// the else branch. A project leaf (@og_project_leaf) or hub (@og_project)
+// also emits `M|`: like a host's own mirrors they are hidden from the picker,
+// though only the launcher guard refuses a direct open. The name stays last so
+// it may hold `|`.
+const remoteSessionRowsFormat = "#{?#{@og_project_leaf},M|,#{?#{@og_project},M|,#{?#{@bridge_placed},S|#{session_id}|#{session_created}|#{session_name},#{?#{@bridge_host},M|,S|#{session_id}|#{session_created}|#{session_name}}}}}"
 
 // remoteListSessionsBody lists the remote's tmux sessions. Stdout of the full
 // command begins with the identity preamble (machine-id line, username line),

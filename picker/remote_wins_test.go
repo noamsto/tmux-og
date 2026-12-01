@@ -709,3 +709,47 @@ func TestBridgedSessionYieldsNoWindowRows(t *testing.T) {
 		t.Fatalf("windows = %+v state=%v, want only web's window", got, state)
 	}
 }
+
+// Windows of a project leaf (@og_project_leaf) or hub (@og_project) session
+// are hidden from the window picker; a plain session's window still lists.
+func TestRemoteWindowRowsHideProjectSessions(t *testing.T) {
+	if _, err := exec.LookPath("tmux"); err != nil {
+		t.Skip("tmux is not available")
+	}
+	dir, err := os.MkdirTemp("/tmp", "og-p1b-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	t.Setenv("TMUX_TMPDIR", dir)
+	t.Setenv("TMUX", "")
+	tm := func(args ...string) {
+		t.Helper()
+		if out, err := exec.Command("tmux", args...).CombinedOutput(); err != nil { //nolint:gosec // G204: fixed binary, test-controlled argv
+			t.Fatalf("tmux %v: %v\n%s", args, err, out)
+		}
+	}
+	tm("-f", "/dev/null", "new-session", "-d", "-s", "plain", "-n", "plainwin")
+	t.Cleanup(func() { _ = exec.Command("tmux", "kill-server").Run() })
+	tm("new-session", "-d", "-s", "leaf", "-n", "leafwin")
+	tm("set-option", "-t", "leaf", "@og_project_leaf", "github.com/o/r")
+	tm("new-session", "-d", "-s", "hub", "-n", "hubwin")
+	tm("set-option", "-t", "hub", "@og_project", "github.com/o/r")
+
+	sessionsOut, err := exec.Command("tmux", "list-sessions", "-F", remoteSessionRowsFormat).CombinedOutput() //nolint:gosec // G204: fixed binary, test-controlled argv
+	if err != nil {
+		t.Fatalf("tmux list-sessions: %v\n%s", err, sessionsOut)
+	}
+	windowsOut, err := exec.Command("tmux", "list-windows", "-a", "-F", remoteWindowRowsFormat).CombinedOutput() //nolint:gosec // G204: fixed binary, test-controlled argv
+	if err != nil {
+		t.Fatalf("tmux list-windows: %v\n%s", err, windowsOut)
+	}
+	res := parseRemoteWindowsOutput("machine\nuser\n" + string(sessionsOut) + string(windowsOut))
+
+	if len(res.Windows) != 1 || res.Windows[0].Name != "plainwin" || res.Windows[0].Session != "plain" {
+		t.Fatalf("Windows = %+v, want exactly the plain session's window", res.Windows)
+	}
+	if !res.ServerAlive {
+		t.Error("ServerAlive must be set: well-formed S, W and M rows parsed")
+	}
+}

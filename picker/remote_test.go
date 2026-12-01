@@ -1537,3 +1537,45 @@ func TestHostColorFuncThemes(t *testing.T) {
 		}
 	}
 }
+
+// A project leaf (@og_project_leaf) or hub (@og_project) session is hidden
+// from the picker like a host's own mirror; a plain session still lists.
+func TestRemoteSessionRowsHideProjectSessions(t *testing.T) {
+	if _, err := exec.LookPath("tmux"); err != nil {
+		t.Skip("tmux is not available")
+	}
+	dir, err := os.MkdirTemp("/tmp", "og-p1b-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	t.Setenv("TMUX_TMPDIR", dir)
+	t.Setenv("TMUX", "")
+	tm := func(args ...string) {
+		t.Helper()
+		if out, err := exec.Command("tmux", args...).CombinedOutput(); err != nil { //nolint:gosec // G204: fixed binary, test-controlled argv
+			t.Fatalf("tmux %v: %v\n%s", args, err, out)
+		}
+	}
+	tm("-f", "/dev/null", "new-session", "-d", "-s", "plain")
+	t.Cleanup(func() { _ = exec.Command("tmux", "kill-server").Run() })
+	tm("new-session", "-d", "-s", "leaf")
+	tm("set-option", "-t", "leaf", "@og_project_leaf", "github.com/o/r")
+	tm("new-session", "-d", "-s", "hub")
+	tm("set-option", "-t", "hub", "@og_project", "github.com/o/r")
+
+	out, err := exec.Command("tmux", "list-sessions", "-F", remoteSessionRowsFormat).CombinedOutput() //nolint:gosec // G204: fixed binary, test-controlled argv
+	if err != nil {
+		t.Fatalf("tmux list-sessions: %v\n%s", err, out)
+	}
+	res := parseRemoteProbeOutput("machine\nuser\n" + string(out))
+	if len(res.Sessions) != 1 || res.Sessions[0] != "plain" {
+		t.Fatalf("Sessions = %q, want exactly [plain]", res.Sessions)
+	}
+	if !res.ServerAlive {
+		t.Error("ServerAlive must be set: well-formed S and M rows parsed")
+	}
+	if !isTmuxID(res.SessionIDs["plain"], '$') || !isDigits(res.SessionCreated["plain"]) {
+		t.Errorf("plain row lost its id/created fields: %+v %+v", res.SessionIDs, res.SessionCreated)
+	}
+}

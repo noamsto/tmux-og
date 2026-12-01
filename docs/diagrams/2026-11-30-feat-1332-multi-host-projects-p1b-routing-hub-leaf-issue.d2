@@ -1,0 +1,25 @@
+direction: right
+
+title: "P1b before: no routing, no guard" {near: top-center; shape: text; style.font-size: 24}
+
+cli: "og project (picker/project/cmd/project/main.go)\nonly `status`" {shape: rectangle}
+status: "project.Status + probeAll\n(snapshots: worktrees, native windows)"
+launcher: "og-remote-open (picker/remoteopen/launcher.go)"
+probe: "buildProbeScript\n(one ssh round trip)"
+daemon: "placed daemon --into \$N"
+remote: "remote host tmux" {
+  leaf: "leaf og-<repo>-<hash>\n@og_project_leaf (nothing creates it yet)" {style.stroke-dash: 3}
+  hubH: "host's own hub\n@og_project (holds mirrors)"
+}
+local: "local tmux" {
+  hub: "hub <slug> @og_project\n(nothing creates it yet)" {style.stroke-dash: 3}
+  other: "any other local session"
+}
+picker: "window picker Remote rows\n(remote.go / remote_wins.go)"
+
+cli -> status: "read-only"
+launcher -> probe
+probe -> remote: "no stamp read"
+launcher -> daemon
+daemon -> local.other: "dedicated or --into anything:\nleaf or hub mirrored twice / mirror of mirror" {style.stroke: red}
+remote.hubH -> picker: "listed (hub/leaf not hidden)" {style.stroke: red}
