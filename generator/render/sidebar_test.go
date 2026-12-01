@@ -73,9 +73,15 @@ func newSideFixture(t *testing.T) *sideFixture {
 	return &sideFixture{run: run, row: sideStatusRow(sideCfg())}
 }
 
-// lines evaluates the format and returns each window's {line 1, line 2} raw
-// (header cut).
-func (f *sideFixture) lines(t *testing.T) [][2]string {
+// sideEntry is one window's raw rows (one or two), as the format draws them.
+type sideEntry struct {
+	idx  int
+	rows []string
+}
+
+// entries evaluates the format and returns each window's rows in draw order
+// (header cut), grouped by the range=window|N every row carries.
+func (f *sideFixture) entries(t *testing.T) []sideEntry {
 	t.Helper()
 	got := f.run("display-message", "-p", "-t", "side:", f.row)
 	body, ok := strings.CutPrefix(got, sideStatusPad+sideStatusHeader)
@@ -86,17 +92,55 @@ func (f *sideFixture) lines(t *testing.T) [][2]string {
 	if parts[len(parts)-1] != "" {
 		t.Fatalf("last line not terminated by #[nl]: %q", parts[len(parts)-1])
 	}
-	if len(parts) != 7 {
-		t.Fatalf("%d lines, want 6 (two per window): %q", len(parts)-1, parts)
+	var out []sideEntry
+	for _, row := range parts[:len(parts)-1] {
+		m := rangeRe.FindStringSubmatch(row)
+		if m == nil {
+			t.Fatalf("row carries no window range: %q", row)
+		}
+		idx, err := strconv.Atoi(m[1])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n := len(out); n > 0 && out[n-1].idx == idx {
+			out[n-1].rows = append(out[n-1].rows, row)
+			continue
+		}
+		out = append(out, sideEntry{idx: idx, rows: []string{row}})
 	}
-	out := make([][2]string, 0, len(parts)/2)
-	for i := 0; i+1 < len(parts); i += 2 {
-		out = append(out, [2]string{parts[i], parts[i+1]})
+	for _, e := range out {
+		if len(e.rows) > 2 {
+			t.Fatalf("window %d draws %d rows, want 1 or 2: %q", e.idx, len(e.rows), e.rows)
+		}
 	}
 	return out
 }
 
-// rows returns line 1 (identity and status) of every window.
+// entry returns the rows of window idx.
+func (f *sideFixture) entry(t *testing.T, idx int) []string {
+	t.Helper()
+	for _, e := range f.entries(t) {
+		if e.idx == idx {
+			return e.rows
+		}
+	}
+	t.Fatalf("window %d draws no rows", idx)
+	return nil
+}
+
+// lines returns every window's rows, in window order.
+func (f *sideFixture) lines(t *testing.T) [][]string {
+	t.Helper()
+	entries := f.entries(t)
+	out := make([][]string, 0, len(entries))
+	for _, e := range entries {
+		out = append(out, e.rows)
+	}
+	return out
+}
+
+// rows returns the first row (identity and status, or the whole row of a
+// one-row window) of every window.
 func (f *sideFixture) rows(t *testing.T) []string {
 	t.Helper()
 	lines := f.lines(t)
@@ -107,15 +151,37 @@ func (f *sideFixture) rows(t *testing.T) []string {
 	return out
 }
 
-// titles returns line 2 (the title) of every window.
+// titles returns the last row (the title) of every window.
 func (f *sideFixture) titles(t *testing.T) []string {
 	t.Helper()
 	lines := f.lines(t)
 	out := make([]string, 0, len(lines))
 	for _, l := range lines {
-		out = append(out, l[1])
+		out = append(out, l[len(l)-1])
 	}
 	return out
+}
+
+// plainWindow strips window idx of every line-1 segment the fixture stamps.
+func (f *sideFixture) plainWindow(idx string) {
+	for _, k := range []string{"@window_label_id", "@window_icon_display", "@window_claude_ago"} {
+		f.setW(idx, k, "")
+	}
+}
+
+// plainMirror does the same for a mirror, which also draws the bridge fields.
+func (f *sideFixture) plainMirror(idx string) {
+	f.plainWindow(idx)
+	for _, k := range []string{"@bridge_placed", "@bridge_crew_name", "@bridge_host", "@bridge_repo"} {
+		f.setW(idx, k, "")
+	}
+}
+
+// zoom splits the window and zooms it, so its window_zoomed_flag is set.
+func (f *sideFixture) zoom(idx string) {
+	f.run("select-window", "-t", "side:"+idx)
+	f.run("split-window", "-d", "-t", "side:"+idx)
+	f.run("resize-pane", "-Z", "-t", "side:"+idx)
 }
 
 func plain(s string) string { return styleRe.ReplaceAllString(s, "") }
@@ -124,35 +190,223 @@ func TestSideStatusRowStructure(t *testing.T) {
 	f := newSideFixture(t)
 	check := func(cur int) {
 		t.Helper()
-		for i, l := range f.lines(t) {
-			for n, line := range l {
-				m := rangeRe.FindStringSubmatch(line)
-				if m == nil || m[1] != string(rune('0'+i)) {
-					t.Errorf("window %d line %d: range = %v, want window|%d", i, n+1, m, i)
+		for _, e := range f.entries(t) {
+			last := len(e.rows) - 1
+			for n, row := range e.rows {
+				if !strings.HasSuffix(row, "#[norange]") && !strings.HasSuffix(row, "#[norange list=on]") {
+					t.Errorf("window %d row %d does not end by closing its range: %q", e.idx, n+1, row)
 				}
-				if !strings.HasSuffix(line, "#[norange]") && !strings.HasSuffix(line, "#[norange list=on]") {
-					t.Errorf("window %d line %d does not end by closing its range: %q", i, n+1, line)
+				if strings.Contains(plain(row), "SENTINELNAME") {
+					t.Errorf("window %d row %d draws window_name", e.idx, n+1)
 				}
-				if strings.Contains(plain(line), "SENTINELNAME") {
-					t.Errorf("window %d line %d draws window_name", i, n+1)
+				// list=focus opens the current window's first row only; list=on
+				// closes its last row only (the same row on a one-row window).
+				if got, want := strings.Contains(row, "list=focus"), e.idx == cur && n == 0; got != want {
+					t.Errorf("window %d row %d: list=focus = %v, want %v: %q", e.idx, n+1, got, want, row)
 				}
-			}
-			// list=focus opens the current window's line 1 only; list=on closes
-			// its line 2 only.
-			if got, want := strings.Contains(l[0], "list=focus"), i == cur; got != want {
-				t.Errorf("window %d: line 1 list=focus = %v, want %v", i, got, want)
-			}
-			if strings.Contains(l[1], "list=focus") || strings.Contains(l[0], "list=on") {
-				t.Errorf("window %d: list=focus/list=on on the wrong line: %q", i, l)
-			}
-			if got, want := strings.HasSuffix(l[1], "#[norange list=on]"), i == cur; got != want {
-				t.Errorf("window %d: line 2 ends list=on = %v, want %v: %q", i, got, want, l[1])
+				if got, want := strings.HasSuffix(row, "#[norange list=on]"), e.idx == cur && n == last; got != want {
+					t.Errorf("window %d row %d: ends list=on = %v, want %v: %q", e.idx, n+1, got, want, row)
+				}
+				if n != last && strings.Contains(row, "list=on") {
+					t.Errorf("window %d row %d: list=on before the last row: %q", e.idx, n+1, row)
+				}
 			}
 		}
 	}
+	// A two-row current window, one-row neighbour.
+	f.plainWindow("2")
 	check(0)
+	f.run("select-window", "-t", "side:1")
+	check(1)
+	// A one-row current window.
 	f.run("select-window", "-t", "side:2")
 	check(2)
+	if n := len(f.entry(t, 2)); n != 1 {
+		t.Fatalf("window 2 draws %d rows, want 1", n)
+	}
+	// Its single row carries the current style; the same window, not current,
+	// carries the other one.
+	expand := func(style string) string {
+		return f.run("display-message", "-p", strings.ReplaceAll(style, "#,", ","))
+	}
+	cur, other := expand(sideStyleCurrent), expand(sideStyleOther)
+	if row := f.entry(t, 2)[0]; !strings.Contains(row, cur) || strings.Contains(row, other) {
+		t.Errorf("current one-row window lacks its style: %q", row)
+	}
+	f.run("select-window", "-t", "side:0")
+	if row := f.entry(t, 2)[0]; strings.Contains(row, cur) || !strings.Contains(row, other) {
+		t.Errorf("non-current one-row window lacks its style: %q", row)
+	}
+}
+
+func TestSideStatusRowPlainWindowIsOneRow(t *testing.T) {
+	f := newSideFixture(t)
+	f.plainWindow("2")
+	rows := f.entry(t, 2)
+	if len(rows) != 1 {
+		t.Fatalf("plain window draws %d rows, want 1: %q", len(rows), rows)
+	}
+	if got := plain(rows[0]); got != "2: title2" {
+		t.Errorf("plain row = %q, want %q", got, "2: title2")
+	}
+	if bare := regexp.MustCompile(`^\d+: *$`); bare.MatchString(plain(rows[0])) {
+		t.Errorf("bare index row: %q", rows[0])
+	}
+	// Its neighbours keep two rows.
+	for _, idx := range []int{0, 1} {
+		if n := len(f.entry(t, idx)); n != 2 {
+			t.Errorf("window %d draws %d rows, want 2", idx, n)
+		}
+	}
+}
+
+func TestSideStatusRowAgentWindowTwoRows(t *testing.T) {
+	f := newSideFixture(t)
+	for _, e := range f.entries(t) {
+		if len(e.rows) != 2 {
+			t.Fatalf("window %d draws %d rows, want 2: %q", e.idx, len(e.rows), e.rows)
+		}
+		idx := strconv.Itoa(e.idx)
+		if got := plain(e.rows[0]); !strings.HasPrefix(got, idx+": ") || strings.Contains(got, "title") {
+			t.Errorf("window %d line 1 = %q", e.idx, got)
+		}
+		if got, want := plain(e.rows[1]), "   title"+idx; got != want {
+			t.Errorf("window %d line 2 = %q, want %q", e.idx, got, want)
+		}
+	}
+}
+
+func TestSideStatusRowLine2AlignsUnderLine1(t *testing.T) {
+	f := newSideFixture(t)
+	for _, idx := range []string{"9", "10"} {
+		f.run("new-window", "-d", "-t", "side:"+idx)
+		f.setW(idx, "@window_label_id", "#5")
+		f.setW(idx, "@window_label_rest_long", " title"+idx)
+	}
+	for _, idx := range []int{0, 9, 10} {
+		n := strconv.Itoa(idx)
+		rows := f.entry(t, idx)
+		if len(rows) != 2 {
+			t.Fatalf("window %d draws %d rows, want 2: %q", idx, len(rows), rows)
+		}
+		prefix := n + ": "
+		if got := plain(rows[0]); !strings.HasPrefix(got, prefix) {
+			t.Errorf("window %d line 1 = %q, want prefix %q", idx, got, prefix)
+		}
+		line2 := plain(rows[1])
+		indent := utf8.RuneCountInString(line2) - utf8.RuneCountInString(strings.TrimLeft(line2, " "))
+		if want := utf8.RuneCountInString(prefix); indent != want {
+			t.Errorf("window %d line 2 = %q, indent %d, want %d (the cells of %q)", idx, line2, indent, want, prefix)
+		}
+	}
+}
+
+func TestSideStatusRowRepoOnlyKeepsTag(t *testing.T) {
+	f := newSideFixture(t)
+	f.plainWindow("2")
+	const repo = "a-rather-long-repo-name"
+	f.setW("2", "@crew_repo", repo)
+	f.run("set-option", "-g", "side-status-width", "20")
+	rows := f.entry(t, 2)
+	if len(rows) != 2 {
+		t.Fatalf("repo-only window draws %d rows, want 2: %q", len(rows), rows)
+	}
+	bare := regexp.MustCompile(`^\d+: *$`)
+	for _, row := range rows {
+		if bare.MatchString(plain(row)) {
+			t.Errorf("bare index row: %q", plain(row))
+		}
+	}
+	if got := plain(rows[0]); !strings.Contains(got, repo) {
+		t.Errorf("repo tag dropped from the repo-only window: %q", got)
+	}
+	if got := plain(rows[1]); !strings.Contains(got, "title2") {
+		t.Errorf("title missing from line 2: %q", got)
+	}
+	// With another segment present the same overflow still drops the tag.
+	f.setW("2", "@window_label_id", "#9")
+	if got := plain(f.entry(t, 2)[0]); strings.Contains(got, repo) {
+		t.Errorf("repo tag kept despite overflow with another segment: %q", got)
+	}
+}
+
+func TestSideStatusRowMirror(t *testing.T) {
+	f := newSideFixture(t)
+	f.plainMirror("1")
+	if rows := f.entry(t, 1); len(rows) != 1 || plain(rows[0]) != "1: title1" {
+		t.Errorf("plain mirror = %q, want one row %q", rows, "1: title1")
+	}
+	f.setW("1", "@bridge_crew_name", "orion")
+	rows := f.entry(t, 1)
+	if len(rows) != 2 || !strings.Contains(plain(rows[0]), "orion") {
+		t.Errorf("mirror with a crew name = %q, want two rows", rows)
+	}
+	f.setW("1", "@bridge_crew_name", "")
+	f.setW("1", "@bridge_placed", "1")
+	f.setW("1", "@bridge_host", "tp-g6")
+	rows = f.entry(t, 1)
+	if len(rows) != 2 || !strings.Contains(plain(rows[0]), "RMT tp-g6") {
+		t.Errorf("placed mirror = %q, want two rows with the host tag", rows)
+	}
+}
+
+// Every row of every shape stays within width-1 at each width, with stamps that
+// fit line 1 at the narrowest (line 1 is never clipped, so heavier stamps may
+// overflow a narrow sidebar by design).
+func TestSideStatusRowWidths(t *testing.T) {
+	f := newSideFixture(t)
+	long := " " + strings.Repeat("t", 80)
+	for _, idx := range []string{"0", "1", "2"} {
+		f.setW(idx, "@window_label_rest_long", long)
+		f.setW(idx, "@window_icon_display", "")
+		f.setW(idx, "@window_claude_ago", "")
+		f.setW(idx, "@window_label_id", "#7")
+	}
+	f.setW("1", "@bridge_host", "h")
+	f.setW("2", "@window_label_id", "")
+	for _, zoomed := range []bool{false, true} {
+		if zoomed {
+			f.zoom("2")
+		}
+		for _, width := range []int{20, cfgWidth, 60} {
+			f.run("set-option", "-g", "side-status-width", strconv.Itoa(width))
+			for _, e := range f.entries(t) {
+				if want := map[int]int{0: 2, 1: 2, 2: 1}[e.idx]; len(e.rows) != want {
+					t.Errorf("zoomed %v width %d window %d: %d rows, want %d", zoomed, width, e.idx, len(e.rows), want)
+				}
+				for _, row := range e.rows {
+					if n := utf8.RuneCountInString(plain(row)); n > width-1 {
+						t.Errorf("zoomed %v width %d window %d: row is %d cells, want <= %d: %q", zoomed, width, e.idx, n, width-1, plain(row))
+					}
+				}
+			}
+		}
+	}
+}
+
+func TestSideStatusRowZoomKeepsOneRow(t *testing.T) {
+	f := newSideFixture(t)
+	f.plainWindow("2")
+	f.setW("2", "@window_label_rest_long", strings.Repeat("x", 200))
+	const zoomMark = "\U000F004C"
+	rows := f.entry(t, 2)
+	if len(rows) != 1 || strings.Contains(plain(rows[0]), zoomMark) {
+		t.Fatalf("unzoomed plain window = %q, want one row without the marker", rows)
+	}
+	unzoomed := utf8.RuneCountInString(plain(rows[0]))
+	f.zoom("2")
+	rows = f.entry(t, 2)
+	if len(rows) != 1 {
+		t.Fatalf("zoom reshaped the window to %d rows: %q", len(rows), rows)
+	}
+	got := plain(rows[0])
+	if !strings.HasSuffix(got, "… "+zoomMark) {
+		t.Errorf("zoom marker does not follow the clipped title: %q", got)
+	}
+	// The marker's two cells come out of the title's budget.
+	if n := utf8.RuneCountInString(got); n != unzoomed || n > cfgWidth-1 {
+		t.Errorf("zoomed row is %d cells (unzoomed %d), want %d: %q", n, unzoomed, cfgWidth-1, got)
+	}
 }
 
 func TestSideStatusRowTitleOnLineTwo(t *testing.T) {
@@ -163,8 +417,8 @@ func TestSideStatusRowTitleOnLineTwo(t *testing.T) {
 	if strings.Contains(l1, "title") {
 		t.Errorf("line 1 carries the title: %q", l1)
 	}
-	if l2 != "    leading space title" {
-		t.Errorf("line 2 = %q, want 4-space indent, no leading space of the label, the title", l2)
+	if l2 != "   leading space title" {
+		t.Errorf("line 2 = %q, want the 3-cell indent of \"0: \", no leading space of the label, the title", l2)
 	}
 	// Both lines of the current window carry its style; another window's carry
 	// the other style.
@@ -283,12 +537,12 @@ func TestSideStatusRowTitleClips(t *testing.T) {
 	}
 	// A short title is left whole.
 	set("@window_label_rest_long", "short")
-	if got := plain(f.titles(t)[2]); got != "    short" {
+	if got := plain(f.titles(t)[2]); got != "   short" {
 		t.Errorf("short title altered: %q", got)
 	}
 	// A budget under 2 cells (the ellipsis alone) hides the title: a 0 limit
 	// would mean "no clip" and a negative one keeps the tail.
-	f.run("set-option", "-g", "side-status-width", "7")
+	f.run("set-option", "-g", "side-status-width", "6")
 	set("@window_label_rest_long", "abcdefghij")
 	if got := plain(f.titles(t)[2]); strings.Contains(got, "abc") || strings.Contains(got, "…") {
 		t.Errorf("title drawn on a budget under 2: %q", got)
@@ -382,7 +636,7 @@ func TestSideStatusRowBridgedKeepsChip(t *testing.T) {
 	if n := utf8.RuneCountInString(got); n != cfgWidth {
 		t.Errorf("bridged row is %d cells, want %d (budget %d): %q", n, cfgWidth, cfgWidth-1, got)
 	}
-	if got := plain(l[1]); !strings.HasPrefix(got, "    tt") {
+	if got := plain(l[1]); !strings.HasPrefix(got, "   tt") {
 		t.Errorf("bridged line 2 = %q", got)
 	}
 }

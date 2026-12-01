@@ -161,8 +161,9 @@ restores keep their saved sizes.
 ## Window list side bar
 
 On a tmux with `side-status` (the pinned next-3.9 has it) the window list is a
-sidebar, two rows per window: line 1 has codename, repo, host, issue id, state
-icon, age and PR chip; line 2 has the title. Clicking a row selects the window. The top bar keeps the
+sidebar. A plain window takes one row (`N: title`); a window with a codename,
+repo, host, issue id, state icon, age or PR chip takes two: line 1 has the index
+and that metadata, line 2 has the title aligned under line 1's text. Clicking a row selects the window. The top bar keeps the
 session/host/repo/branch/model line. <kbd>prefix</kbd> <kbd>Z</kbd> hides and
 shows the sidebar.
 
