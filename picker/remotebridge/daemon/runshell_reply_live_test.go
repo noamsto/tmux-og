@@ -101,6 +101,12 @@ func TestRunShellReplyPairing(t *testing.T) {
 		"PATH="+stubDir+":"+os.Getenv("PATH"),
 		"CLAUDE_STATUS_DIR="+privateDir(t),
 		"XDG_DATA_HOME="+privateDir(t))
+	// The og wrapper loads its tmux.conf into the scratch server, and its
+	// @sidebar_bin would route verb-sidebar-dash away from the foreground
+	// run-shell this test exists to exercise.
+	if v := strings.TrimSpace(tmuxMust(t, tmux, "show-options", "-gqv", "@sidebar_bin")); v != "" {
+		t.Fatalf("isolated server loaded a config (@sidebar_bin=%q): put an unwrapped tmux first on PATH", v)
+	}
 
 	const cwd = "'#{pane_current_path}'"
 	build := func(verb string, args ...string) func(*testing.T, *pairRig) []string {
