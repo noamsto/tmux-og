@@ -84,7 +84,7 @@ func ranKill(tool string) func(*testing.T, *pairRig) {
 // synthetic ones it does not, through the production ctlConn against a live
 // tmux and checks the reply accounting stays paired: the batch's last reply is
 // its own barrier-ordered display-message, the next command's reply is not
-// shifted, and every written command's block was consumed (#1347).
+// shifted, and every written command's block was consumed.
 //
 // It is red-capable on both sides of upstream e2d9d94d (foreground run-shell
 // defers its %begin). The evidence runs need an unwrapped tmux first on PATH:
