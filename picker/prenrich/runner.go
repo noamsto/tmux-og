@@ -9,7 +9,6 @@ import (
 	"strings"
 	"sync"
 	"syscall"
-	"time"
 )
 
 // runner is the seam between the poller and every external command, so tests
@@ -78,9 +77,6 @@ func (execRunner) watch(ctx context.Context, dir, name string, args []string, on
 	cmd := exec.CommandContext(ctx, name, args...) //nolint:gosec // argv is fixed or config-derived and exec'd directly, no shell
 	cmd.Dir = dir
 	cmd.SysProcAttr = watchProcAttr()
-	// Bound Wait's pipe draining: a child that leaks an inherited stdout/stderr
-	// (a forked grandchild) must not park the reconnect loop on an open pipe.
-	cmd.WaitDelay = 2 * time.Second
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return err
@@ -121,9 +117,14 @@ func (execRunner) watch(ctx context.Context, dir, name string, args []string, on
 	}
 	if err := scanner.Err(); err != nil {
 		// An over-cap stdout line (or a pipe error) ends the scan as if EOF while
-		// the child may still run; kill it and report so the caller reconnects
-		// instead of parking on Wait.
+		// the child may still run; kill it, close both readers so the stderr
+		// drain unblocks, reap it, and report so the caller reconnects instead of
+		// parking on Wait (and leaking the child, its fds and the ctx watcher).
 		_ = cmd.Process.Kill()
+		_ = stdout.Close()
+		_ = stderr.Close()
+		wg.Wait()
+		_ = cmd.Wait()
 		return &watchExitError{line: "watch stdout: " + err.Error(), code: 1}
 	}
 	wg.Wait()

@@ -98,7 +98,7 @@ func (e *enricher) runPendingWatch(ctx context.Context) {
 	if err := os.WriteFile(pid, []byte(strconv.Itoa(os.Getpid())+"\n"+strconv.FormatInt(e.now().Unix(), 10)+"\n"), 0o644); err != nil { //nolint:gosec // pidfile under the poller's own cache dir
 		return
 	}
-	defer func() { _ = os.Remove(pid) }()
+	defer removeOwnPidfile(pid)
 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -219,8 +219,14 @@ func (e *enricher) watchRepo(ctx context.Context, g pendingGroup) {
 			}
 			if ev.Type != "resync" && ev.Number != 0 && !slices.Contains(g.prs, strconv.Itoa(ev.Number)) {
 				// An event for a PR outside this group's pending set: no read, keep
-				// watching while the marker survives.
-				return e.stillPending(g)
+				// watching while the marker survives. If it is gone the group has
+				// settled, so mark terminal and stop rather than reconnect for a
+				// pointless forced read.
+				if !e.stillPending(g) {
+					terminal = true
+					return false
+				}
+				return true
 			}
 			e.refreshPendingRepo(g, true)
 			if !e.stillPending(g) {
@@ -303,6 +309,16 @@ func (e *enricher) ensurePendingWatcher(self string) {
 	touchAt(stamp, e.now())
 	_ = os.Remove(p)
 	e.r.detach(self, append(append([]string(nil), e.o.cfgArgs...), "--watch-pending")...)
+}
+
+// removeOwnPidfile removes the watcher pidfile only while it still records this
+// process. A successor watcher may have overwritten it (its own start), and an
+// unconditional remove would delete the successor's pidfile and let two
+// watchers churn against each other.
+func removeOwnPidfile(p string) {
+	if got, ok := readPidfile(p); ok && got == os.Getpid() {
+		_ = os.Remove(p)
+	}
 }
 
 // readPidfile parses the "<pid>\n<start epoch>\n" watcher pidfile.

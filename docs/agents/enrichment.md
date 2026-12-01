@@ -47,8 +47,9 @@ options' values, writers and readers are tabled in [pr-options.md](pr-options.md
   which holds one `forged watch` per pending repo — repo-wide, or `--pr N` when
   exactly one PR is pending — over
   `checks.completed,state.changed,head.changed`, re-reads the repo group with
-  `--max-age 0` once at watch start and again on every event (and after a
-  `resync` line), reconnects with `--since N` after a
+  `--max-age 0` once at watch start, again on every event for a PR in the
+  group's pending set (events for other open PRs in a repo-wide watch are
+  ignored), and after a `resync` line, reconnects with `--since N` after a
   `stream ended after seq N`, exits when the pending set empties (its deadline
   is 30 minutes from the watcher's own start; the gate starts no new watcher
   once the marker's first-seen is past `pendingMaxSeconds`), and is guarded by a

@@ -344,6 +344,30 @@ func TestWatch_StaleMtimeLivePidIsReplaced(t *testing.T) {
 	}
 }
 
+// TestRemoveOwnPidfile_LeavesSuccessor: the deferred removal must not delete a
+// pidfile a successor watcher has already overwritten, but must remove one that
+// still records this process.
+func TestRemoveOwnPidfile_LeavesSuccessor(t *testing.T) {
+	p := filepath.Join(t.TempDir(), ".pending-watch.pid")
+	body := func(pid int) []byte {
+		return []byte(strconv.Itoa(pid) + "\n" + strconv.FormatInt(testNowUnix, 10) + "\n")
+	}
+	if err := os.WriteFile(p, body(os.Getpid()+1), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	removeOwnPidfile(p)
+	if !exists(p) {
+		t.Error("removed a pidfile recording another pid")
+	}
+	if err := os.WriteFile(p, body(os.Getpid()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	removeOwnPidfile(p)
+	if exists(p) {
+		t.Error("did not remove the pidfile recording this process")
+	}
+}
+
 // TestWatch_ClassifiesReconnect: stderr drives --since, or a bare rerun after
 // the backoff.
 func TestWatch_ClassifiesReconnect(t *testing.T) {
@@ -621,6 +645,51 @@ func TestWatch_UnrelatedEventSkipsRead(t *testing.T) {
 	}
 	cancel()
 	waitDone(t, done)
+}
+
+// TestWatch_UnrelatedEventMarkerGoneIsTerminal: an unrelated event whose group
+// marker is already gone must end the repo watch, not reconnect for a forced
+// onStart read. Exercised on watchRepo directly so the assertion is about the
+// terminal flag, not the supervisor's re-keying.
+func TestWatch_UnrelatedEventMarkerGoneIsTerminal(t *testing.T) {
+	p := newWatchEnv(t)
+	p.repo("/a", "/a/.git")
+	p.forged(forgedIdentPrefix, "["+prObj("feat/x")+"]", nil)
+	p.forged(forgedChecksPrefix, "["+checksObj("feat/x", "aaaa", pendingRollup)+"]", nil)
+
+	g := pendingGroup{
+		dir:      "/a",
+		repoID:   "/a/.git",
+		branches: []string{"feat/x"},
+		prs:      []string{"7"},
+		windows:  []groupWindow{{target: "$1:@1", branch: "feat/x"}},
+	}
+
+	var mu sync.Mutex
+	starts := 0
+	p.f.watchFn = func(ctx context.Context, dir, name string, args []string, onStart func(), onLine func(string) bool) error {
+		mu.Lock()
+		starts++
+		mu.Unlock()
+		onStart()
+		// The repo settled elsewhere: its marker is gone by the time the
+		// unrelated event lands.
+		_ = os.Remove(p.marker("/a/.git"))
+		onLine(`{"seq":1,"type":"checks.completed","number":999}`)
+		return nil
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan struct{})
+	go func() { defer close(done); p.e.watchRepo(ctx, g) }()
+	waitDone(t, done)
+	mu.Lock()
+	n := starts
+	mu.Unlock()
+	if n != 1 {
+		t.Errorf("watch starts = %d, want 1 (marker gone must be terminal)", n)
+	}
 }
 
 // setOptForTarget returns the last @-option value written to one window target.
