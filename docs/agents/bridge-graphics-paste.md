@@ -114,6 +114,15 @@ option.
   localisation — the payload now names our local cache copy, and honouring
   the sender's delete-after-read would have the local terminal unlink what
   the fetcher just wrote.
+- **`o=z` (zlib) uploads cross intact because nothing inspects them.**
+  `rewrite` swaps only the base64 *path* payload of `t=f`/`t=t`; `o`, `S`, `s`,
+  `v`, `f` and `m` are copied as-is, and the fetcher copies file bytes
+  opaquely. Pinned by `compress_test.go`. That test found two chunked-upload
+  bugs, since fixed: `Coalesce` dropped a superseded `a=T` head but not its `m=`
+  continuations (which carry no `a=`/`i=`), orphaning them; and `Replay`
+  retained only a chunked upload's `m=1` head, so the terminal's chain stayed
+  open and swallowed the next store. A store whose head has `m=1` is now never
+  superseded, never retained, and evicts the id's earlier entry.
 - **A complete bare sixel is relayed byte-for-byte, never re-wrapped in a
   passthrough.** tmux itself parses sixel — `tty_cmd_sixelimage` clamps it to
   the pane and positions it at the pane's cursor — while the passthrough sink
