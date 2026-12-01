@@ -1,9 +1,10 @@
 #!/usr/bin/env bats
 # Live proof for #1353: the SHIPPED wrapper (default window-list placement, left)
-# accepts the %if-gated side-status block on a real server. The text checks
-# cannot see an upstream rename of side-status-width/-format that keeps
-# side-status itself: the %if would still pass and the `set -g` lines would fail
-# on every default install.
+# loads the %if-gated side-status block on a real server. Asserts the value of
+# each global option the block sets (width, style, format), so an upstream
+# rename of any of them, which would reject its `set -g` line while the %if on
+# side-status itself still passed, fails here. The format is matched on
+# @window_label_id because tmux-next ships a non-empty stock default.
 
 setup() {
 	TMUX_BIN="${TMUX_BIN:?set TMUX_BIN to the built wrapper}"
@@ -43,10 +44,8 @@ t() {
 	done
 	[ "$(t show -gv @og_side_status)" = left ]
 	[ "$(t show -gv side-status-width)" = 36 ]
-	[ -n "$(t show -gv side-status-format)" ]
-	# A rejected `set -g` line is logged as a "message:" entry naming the option.
-	run t show-messages
-	run ! grep -E 'message: .*(side-status|unknown option|ambiguous option)' <<<"$output"
+	[ "$(t show -gv side-status-style)" = 'bg=#{@thm_bg}' ]
+	[[ $(t show -gv side-status-format) == *'#{W:'*'@window_label_id'* ]]
 
 	reflow=$(t show -gv @reflow_bin)
 	t set-option -u -t s side-status

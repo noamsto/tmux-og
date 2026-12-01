@@ -3203,7 +3203,8 @@
               '';
 
             # Live proof for #1353: the SHIPPED wrapper (sidebar placement) loads
-            # its side-status block without error and reflow applies it.
+            # its side-status block (width, style and format values asserted) and
+            # reflow applies side-status to the session.
             sidebar-live-tests =
               pkgs.runCommand "sidebar-live-tests" {
                 nativeBuildInputs = [pkgs.bash pkgs.bats pkgs.coreutils pkgs.gnugrep (mkTmux pkgs)];
