@@ -226,10 +226,10 @@ reflow_clip_rests() {
 # when non-empty (it is the explicit user choice), else the session's live
 # #{side-status}: a live left/right wins, then a live off, else empty. A tmux
 # without side-status reads both empty and is left untouched. The sidebar is
-# drawn only when the effective side is left/right AND tmux accepts it for
-# every attached non-control client: with no client attached the mode is kept,
-# otherwise the widest client must be wider than side-status-width (tmux
-# refuses the sidebar at client_width <= side-status-width).
+# drawn only when the effective side is left/right AND tmux draws it for at
+# least one attached non-control client (the widest one): with no client
+# attached the mode is kept, otherwise the widest client must be wider than
+# side-status-width (tmux refuses the sidebar at client_width <= side-status-width).
 #
 # Sets REPLY_SIDE (left|right|off|"") and REPLY_SIDEBAR (0|1).
 reflow_pick_side() {

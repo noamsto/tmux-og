@@ -176,6 +176,7 @@ attach_client() {
 	tmux set -g side-status-width 250
 	attach_client
 	reflow --force
+	[[ "$(key)" == 8:200:*:left:0 ]]
 	[ "$(status_val)" != on ]
 	{ [ -z "$(side_val)" ] || [ "$(side_val)" = off ]; }
 }
