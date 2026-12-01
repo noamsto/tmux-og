@@ -165,26 +165,40 @@ sopt() { tmux show -v -t S "$1" 2>/dev/null || true; }
 	[ "$(side_val)" = off ]
 }
 
-@test "autofold under a sidebar is a no-op: no fold, no oscillation" {
-	tmux set -g @og_side_status left
-	reflow --force
+# A floating pane the size of the window; skips when this tmux cannot make one.
+cover_window() {
 	local w h
 	w=$(tmux display-message -p -t "$WIN" '#{window_width}')
 	h=$(tmux display-message -p -t "$WIN" '#{window_height}')
 	if ! tmux new-pane -P -F '#{pane_id}' -t "$WIN" -x "$w" -y "$h" -X 0 -Y 0 'sleep 600' >/dev/null 2>&1; then
 		skip "this tmux cannot create a floating pane"
 	fi
+}
+
+@test "autofold under a sidebar is a no-op: no fold, no reflow, no oscillation" {
+	tmux set -g @og_side_status left
+	reflow --force
+	cover_window
+	# Without the early exit autofold folds and then forces a reflow, whose own
+	# auto-fold clear would undo the fold before any marker assertion: the spy
+	# catches the attempt itself.
+	printf '#!%s\ntouch "%s/spy-ran"\n' "$BASH" "$TDIR" >"$TDIR/spy.sh"
+	chmod +x "$TDIR/spy.sh"
+	export OG_AUTOFOLD_REFLOW="$TDIR/spy.sh"
 	for _ in 1 2 3; do
 		"$AUTOFOLD" "$SID" "$WIN" 30
 		[ -z "$(sopt @og_status_folded)" ]
 		[ -z "$(sopt @og_status_autofolded)" ]
 		[ "$(status_val)" = on ]
 		[ "$(side_val)" = left ]
+		[ ! -e "$TDIR/spy-ran" ]
 	done
 }
 
 @test "autofold in sidebar mode releases a manual marker without folding" {
 	tmux set -g @og_side_status left
+	# A covering float keeps the base script's release branch out of reach.
+	cover_window
 	tmux set -t S @og_status_autofolded 0
 	"$AUTOFOLD" "$SID" "$WIN" 30
 	[ -z "$(sopt @og_status_autofolded)" ]

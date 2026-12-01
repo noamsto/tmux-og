@@ -503,9 +503,9 @@ stamp_placed() {
 }
 
 @test "an empty @branch does not drop the issue stamp (worktree-named pane path)" {
-	# A freshly created worker window has @issue_branch stamped before
-	# tmux-update-icons seeds @branch; until then the label must keep the id
-	# instead of falling back to the worktree directory's basename.
+	# update-icons leaves @branch empty when git fails for the pane path; the
+	# label must keep the id instead of falling back to the worktree directory's
+	# basename.
 	mkdir -p "$TDIR/wt/feat-99-x"
 	tmux new-window -d -c "$TDIR/wt/feat-99-x"
 	tmux set -wq -t S:1 @issue_id "#99"
@@ -519,16 +519,19 @@ stamp_placed() {
 	[ "$(tmux show -wv -t S:1 @window_label_rest_long)" = " Ninety nine" ]
 }
 
-@test "a pane outside any git repo (empty @branch) keeps its issue stamp" {
-	# Intended: an empty @branch is absence of evidence, not a branch change, so
-	# a pane that cd'd into a non-git dir keeps the stamp it was given.
+@test "a pane that moves out of its repo (@branch goes empty) keeps its issue stamp" {
 	mkdir -p "$TDIR/plain"
 	tmux new-window -d -c "$TDIR/plain"
 	tmux set -wq -t S:1 @issue_id "#99"
 	tmux set -wq -t S:1 @issue_title "Ninety nine"
 	tmux set -wq -t S:1 @issue_branch feat/99-x
-	tmux set -wq -t S:1 @branch ""
+	tmux set -wq -t S:1 @branch feat/99-x
 
+	bash "$REFLOW" S 200 --force >/dev/null 2>&1
+	[ "$(tmux show -wv -t S:1 @window_label_id)" = "G #99" ]
+
+	# The pane leaves the repo: update-icons writes an empty @branch.
+	tmux set -wq -t S:1 @branch ""
 	bash "$REFLOW" S 200 --force >/dev/null 2>&1
 
 	[ "$(tmux show -wv -t S:1 @window_label_id)" = "G #99" ]
@@ -607,6 +610,29 @@ stamp_placed() {
 	[ "$(tmux show -wv -t S:2 @window_pr_pad)" = "      " ]
 	[ -z "$(tmux show -wv -t S:1 @window_pr_pad)" ]
 	[ -z "$(tmux show -wv -t S:3 @window_pr_pad)" ]
+}
+
+@test "a multi-cell PR icon is charged to its column at the drawn width" {
+	# The badge is drawn as " <glyph> " + ENRICH_ICON_PR + "<n>", not with the
+	# '#' the stored badge carries: a user-set icon wider than one cell must
+	# widen the column, or it pushes every slot to its right.
+	sed -i 's/^ENRICH_ICON_PR=.*/ENRICH_ICON_PR="PR"/' "$TDIR/lib-enrich.sh"
+	tmux set -wq -t S:0 @branch "feat/alpha-branch"
+	local i
+	for i in 1 2 3; do
+		tmux new-window -d
+		tmux set -wq -t "S:$i" @branch "feat/branch-number-$i"
+	done
+	tmux set -wq -t S:0 @pr_number 12
+	tmux set -wq -t S:0 @pr_state open
+	tmux set -wq -t S:0 @pr_check_state success
+	tmux set -wq -t S:0 @pr_glyph S
+
+	bash "$REFLOW" S 100 --force >/dev/null 2>&1
+
+	[ "$(tmux show -wv -t S:0 @window_pr_num)" = "PR12" ]
+	# " S " + "PR12" is 7 cells; S:2 shares the column and pads the whole width.
+	[ "$(tmux show -wv -t S:2 @window_pr_pad)" = "       " ]
 }
 
 @test "a grid with cells to spare renders past the label cap" {

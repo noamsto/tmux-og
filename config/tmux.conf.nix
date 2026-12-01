@@ -990,7 +990,7 @@
       pr_check_refresh_seconds = enrichPrCheckRefreshSeconds;
       # Overrides only. The ten defaults live twice — enrichIconDefaults here
       # and enrichIconDefaults in generator/render/keys.go — kept in step by
-      # hand and by the extraction check alone, so edit both.
+      # hand and by checks.enrich-icon-defaults-parity, so edit both.
       icons = enrichIcons;
     };
     notifications.enable = notifyEnable;

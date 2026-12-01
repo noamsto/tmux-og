@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/noamsto/tmux-og/picker/clientarea"
 	"github.com/noamsto/tmux-og/picker/mirrorname"
 )
 
@@ -78,7 +79,7 @@ func (l *localTmux) resolveInto(name string) (string, error) {
 // detached mirror or a created remote session. The trailing field is the
 // side-status columns (0 when off or unsupported).
 func (l *localTmux) initialMirrorArea() (w, h int, ok bool) {
-	return parseMirrorArea(l.display("#{client_width} #{client_height} #{status} #{?#{||:#{==:#{side-status},left},#{==:#{side-status},right}},#{side-status-width},0}"))
+	return parseMirrorArea(l.display("#{client_width} #{client_height} #{status} " + clientarea.SidebarWidthFormat))
 }
 
 func parseMirrorArea(raw string) (w, h int, ok bool) {
@@ -94,7 +95,7 @@ func parseMirrorArea(raw string) (w, h int, ok bool) {
 		sidebar, _ = strconv.Atoi(rest[len(rest)-1])
 		rest = rest[:len(rest)-1]
 	}
-	w -= sidebar
+	w = clientarea.ContentWidth(w, sidebar)
 	if w < 1 {
 		return 0, 0, false
 	}

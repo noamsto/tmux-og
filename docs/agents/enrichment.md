@@ -174,9 +174,9 @@ options' values, writers and readers are tabled in [pr-options.md](pr-options.md
   (manual; not in `nix flake check`).
 - **A stamp is dropped only on positive evidence of a move.** `tmux-reflow-windows`
   drops a window's `@issue_*`/PR segment from its label only when `@issue_branch`
-  and `@branch` are both non-empty and differ. An empty `@branch` (a new worker
-  window stamped before `tmux-update-icons` seeds it, or a pane in a non-git dir)
-  keeps the id; dropping it left the label as the worktree directory basename.
+  and `@branch` are both non-empty and differ. An empty `@branch` (`tmux-update-icons`
+  writes `""` when `git -C <pane_path>` fails or the pane is outside any repo, and
+  it persists) keeps the id; dropping it left the label as the worktree directory basename.
   Pinned by `tests/reflow-fanout.bats`.
 
 ## Window cwd tracking

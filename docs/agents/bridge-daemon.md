@@ -719,24 +719,6 @@ and the racing close usually lands first); they extract the real hook from `TMUX
   geometry cases, and the float-drag bats case "a client grow reaches the remote
   with no client-resized nudge (#1266)", which unsets `client-resized` so only
   the reveal poll can carry the grow.
-  **The local area a mirror is sized to is `client_width - side-status-width` by
-  `client_height - status lines`.** With `side-status` left|right the visible
-  window is narrower than the client by the sidebar columns, so sizing to the
-  raw `client_width` pins the mirror too wide and clips it. Three sites carry the
-  marker-gated field `#{?#{||:#{==:#{side-status},left},#{==:#{side-status},right}},#{side-status-width},0}`
-  (it expands to 0 when the sidebar is off, and on a tmux without the option
-  `#{side-status}` is empty): `readClients` (`cmd/daemon/main.go`, fifth field,
-  subtracted from the width; feeds `clientArea`/`latestClientArea`),
-  `clientViewsFormat` (`daemon/reveal.go`, tenth field, kept in the `clientGeoms`
-  value so a sidebar toggle moves the geometry signal; `clientViews` reads only
-  the first four fields) and `initialMirrorArea`/`parseMirrorArea`
-  (`remoteopen/local.go`, trailing field). A width that falls below 1 is no area
-  (`readClients` skips the client, `parseMirrorArea` reports not-ok), and a row
-  without the field (older format) means no sidebar. `list-clients -F` evaluates
-  the field against each client's own session, so a sidebar session and a
-  non-sidebar one report their own widths. Pinned by
-  `TestReadClientsSubtractsTheSidebarWidth`, `TestLocalParseMirrorArea` and
-  `TestClientGeomsAndActivityRowsSidebarField`.
   Registration also clears the four pre-#820 session hooks a reused session
   may still carry; teardown only unsets the option. **Placed, it stays a session
   option** on the host session, not window-scoped: `tmux-reflow-windows` reads it
@@ -750,6 +732,33 @@ and the racing close usually lands first); they extract the real hook from `TMUX
   only when no other daemon's placed window remains in `$N`; a race between two
   exiting daemons leaves either the option set (one cheap `touch` per hook) or a
   survivor on its 30s `resizeFallbackInterval`, both benign.
+- **The local area a mirror is sized to is `client_width - side-status-width` by
+  `client_height - status lines`, while tmux draws the sidebar.** With `side-status`
+  left|right the visible window is narrower than the client by the sidebar columns,
+  so sizing to the raw `client_width` pins the mirror too wide and clips it. tmux
+  drops the sidebar when `client_width <= side-status-width` (`CLIENT_SIDESTATUSOFF`),
+  and the window then keeps the full client width (measured on next-3.9 with
+  `side-status-width 36`: client 30 -> window 30, 36 -> 36, 37 -> 1, 60 -> 24), so
+  a narrow client (phone SSH, or a `window_list.width` wider than the terminal)
+  must not be shrunk. The one shared expression is `clientarea.SidebarWidthFormat`
+  (`picker/clientarea`):
+  `#{?#{&&:#{||:#{==:#{side-status},left},#{==:#{side-status},right}},#{e|>:#{client_width},#{side-status-width}}},#{side-status-width},0}`.
+  It is gated on the session's **live** `side-status` (not `@og_side_status`, which
+  stays left/right while a fold sets `side-status off`) and on `client_width >
+  side-status-width`; it expands to 0 otherwise, and on a tmux without the option
+  `#{side-status}` is empty. Three sites carry it: `readClients`
+  (`cmd/daemon/main.go`, fifth field; feeds `clientArea`/`latestClientArea`),
+  `clientViewsFormat` (`daemon/reveal.go`, tenth field, kept in the `clientGeoms`
+  value so a sidebar toggle moves the geometry signal; `clientViews` reads only
+  the first four fields) and `initialMirrorArea`/`parseMirrorArea`
+  (`remoteopen/local.go`, trailing field). The parsers subtract through
+  `clientarea.ContentWidth`, which only subtracts when `0 < sidebar < client_width`,
+  so a stale or odd value can never produce a width below 1; a row without the
+  field (older format) means no sidebar. `list-clients -F` evaluates the field
+  against each client's own session, so a sidebar session and a non-sidebar one
+  report their own widths. Pinned by `TestReadClientsSubtractsTheSidebarWidth`,
+  `TestLocalParseMirrorArea`, `TestClientGeomsAndActivityRowsSidebarField` and
+  `TestContentWidth`.
 - **Size-decision trace: `--size-debug` / `OG_BRIDGE_SIZE_DEBUG`** (off by
   default; on for any value but empty or `0`; #1266). `runMirror` arms a
   package `atomic.Bool` from `Config.SizeDebug`, so every site costs one atomic

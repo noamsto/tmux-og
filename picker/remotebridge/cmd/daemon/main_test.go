@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/noamsto/tmux-og/picker/clientarea"
 	"github.com/noamsto/tmux-og/picker/remotebridge/daemon"
 	"github.com/noamsto/tmux-og/picker/remotebridge/graphics"
 )
@@ -873,7 +874,7 @@ esac
 
 // The visible width is client_width minus the side-status columns; a missing
 // fifth field (an older format) is no sidebar, and a sidebar as wide as the
-// client leaves no area at all.
+// client is not drawn (tmux drops it), so the client keeps its full width.
 func TestReadClientsSubtractsTheSidebarWidth(t *testing.T) {
 	for _, tc := range []struct {
 		name, row string
@@ -883,8 +884,9 @@ func TestReadClientsSubtractsTheSidebarWidth(t *testing.T) {
 		{"sidebar 0", "200 60 off 100 0", 200, 60},
 		{"sidebar with status line", "200 60 on 100 36", 164, 59},
 		{"old four-field row", "200 60 off 100", 200, 60},
-		{"sidebar as wide as the client", "200 60 off 100 200", 0, 0},
-		{"sidebar wider than the client", "200 60 off 100 250", 0, 0},
+		{"sidebar as wide as the client", "200 60 off 100 200", 200, 60},
+		{"sidebar wider than the client", "200 60 off 100 250", 200, 60},
+		{"sidebar one column narrower", "200 60 off 100 199", 1, 60},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tmux := fakeTmuxScript(t, "case \"$1\" in\nlist-clients) echo '"+tc.row+"' ;;\nesac\n")
@@ -903,7 +905,7 @@ func TestReadClientsFormatCarriesSidebarWidthLast(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const want = "#{client_width} #{client_height} #{status} #{client_activity} #{?#{||:#{==:#{side-status},left},#{==:#{side-status},right}},#{side-status-width},0}"
+	const want = "#{client_width} #{client_height} #{status} #{client_activity} " + clientarea.SidebarWidthFormat
 	if got := strings.TrimSpace(string(b)); got != "list-clients -F "+want {
 		t.Errorf("argv = %q, want the sidebar width as the last field", got)
 	}

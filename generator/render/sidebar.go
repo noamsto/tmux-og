@@ -74,11 +74,15 @@ func newSideRowPieces(base string) sideRowPieces {
 	}
 }
 
-// sideRow is one window's row. The title is the only elastic part: its budget is
-// the sidebar width, less one cell of margin and one for the ellipsis (#{=/N/…:}
+// sideRow is one window's row. The title is the elastic part: its budget is the
+// sidebar width, less one cell of margin and one for the ellipsis (#{=/N/…:}
 // appends the marker after N cells, measured), less the measured width of every
-// other segment, floored at 1 because a 0 limit means "no clip" and a negative
-// one keeps the tail.
+// other segment. A budget under 2 hides the title: a 0 limit means "no clip", a
+// negative one keeps the tail, and 1 cell is only the ellipsis. When the other
+// segments alone overflow the margin, the repo tag goes too, so the right end
+// (age, PR chip) is never what tmux cuts. Only the always-kept segments (index,
+// codename, host, issue id, icon, age, chip) can still overflow, on a sidebar
+// narrower than they are.
 func sideRow(current bool) string {
 	open := "#[range=window|#{window_index}]#[nobold]"
 	base, end, idStyle := sideStyleOther, "#[norange]", "#[bold]"
@@ -98,10 +102,12 @@ func sideRow(current bool) string {
 	used := "#{e|+:#{w:#{window_index}: " + p.codenamePlain + p.repoPlain + p.hostPlain + id + "}," +
 		"#{w:" + suffixPlain + "}}"
 	avail := "#{e|-:#{e|-:#{side-status-width},2}," + used + "}"
-	budget := "#{?#{e|<:" + avail + ",1},1," + avail + "}"
-	title := "#{=/" + budget + "/…:#{@window_label_rest_long}}"
+	title := "#{?#{e|<:" + avail + ",2},,#{=/" + avail + "/…:#{@window_label_rest_long}}}"
+	// Without a title the row needs no ellipsis cell, so it overflows only past
+	// width-1: avail (width-2-used) below -1.
+	repo := "#{?#{e|<:" + avail + ",-1},," + p.repo + "}"
 
-	return open + base + "#{window_index}: " + p.codename + p.repo + p.host +
+	return open + base + "#{window_index}: " + p.codename + repo + p.host +
 		idStyle + id + tail + title + suffix + end + "#[nl]"
 }
 

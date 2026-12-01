@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/noamsto/tmux-og/picker/clientarea"
 )
 
 const pairFormat = "#{session_id}|#{?#{@bridge_placed},,#{@bridge_host}}|#{?#{@bridge_placed},,#{@bridge_session}}"
@@ -89,8 +91,8 @@ func TestLocalParseMirrorArea(t *testing.T) {
 		{"200 50 2 36", 164, 48, true},
 		{"200 50 on 0", 200, 49, true},
 		{"200 50 on 199", 1, 49, true},
-		{"200 50 on 200", 0, 0, false},
-		{"200 50 on 250", 0, 0, false},
+		{"200 50 on 200", 200, 49, true},
+		{"200 50 on 250", 200, 49, true},
 		{"200 50 on extra", 200, 49, true},
 	}
 	for _, tc := range cases {
@@ -102,7 +104,7 @@ func TestLocalParseMirrorArea(t *testing.T) {
 }
 
 func TestLocalInitialMirrorAreaArgv(t *testing.T) {
-	const format = "#{client_width} #{client_height} #{status} #{?#{||:#{==:#{side-status},left},#{==:#{side-status},right}},#{side-status-width},0}"
+	const format = "#{client_width} #{client_height} #{status} " + clientarea.SidebarWidthFormat
 	for _, pane := range []string{"", "%7"} {
 		r := tmuxFake(map[string]string{
 			"tmux display-message -p " + format:       "100 30 on 0",

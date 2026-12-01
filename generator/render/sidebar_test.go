@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -124,6 +125,8 @@ func TestSideStatusRowStructure(t *testing.T) {
 
 func TestSideStatusRowTags(t *testing.T) {
 	f := newSideFixture(t)
+	// Wide enough that the repo tag is not dropped for room.
+	f.run("set-option", "-g", "side-status-width", "60")
 	rows := f.rows(t)
 	local, mirror, hidden := plain(rows[0]), plain(rows[1]), plain(rows[2])
 	for _, w := range []string{"0: ", "ember", "dispatcher ", "#1999"} {
@@ -221,11 +224,118 @@ func TestSideStatusRowTitleClipsFirst(t *testing.T) {
 	if got := plain(f.rows(t)[2]); !strings.Contains(got, "short ICO2") {
 		t.Errorf("short title altered: %q", got)
 	}
-	// A very narrow sidebar floors the budget at 1 cell, never 0 (no clip) or negative (tail).
+	// A budget under 2 cells (the ellipsis alone) hides the title: a 0 limit
+	// would mean "no clip" and a negative one keeps the tail.
 	f.run("set-option", "-g", "side-status-width", "10")
 	set("@window_label_rest_long", "abcdefghij")
-	if got := plain(f.rows(t)[2]); !strings.Contains(got, "a… ICO2") {
-		t.Errorf("budget not floored at 1: %q", got)
+	if got := plain(f.rows(t)[2]); strings.Contains(got, "abc") || strings.Contains(got, "…") {
+		t.Errorf("title drawn on a budget under 2: %q", got)
+	}
+}
+
+// stampChip gives window idx a PR chip as reflow stamps it.
+func (f *sideFixture) stampChip(idx, num string) {
+	set := func(k, v string) { f.run("set-option", "-w", "-t", "side:"+idx, k, v) }
+	set("@pr_number", num)
+	set("@pr_state", "open")
+	set("@window_pr_glyph", "P")
+	set("@window_pr_num", prIcon+num)
+}
+
+func (f *sideFixture) setW(idx, k, v string) { f.run("set-option", "-w", "-t", "side:"+idx, k, v) }
+
+func TestSideStatusRowKeepsTagsBeforeTitle(t *testing.T) {
+	f := newSideFixture(t)
+	const issue = "\U000F02A4 #1999 "
+	f.setW("0", "@window_label_id", issue)
+	f.setW("0", "@window_icon_display", "I")
+	f.setW("0", "@window_claude_ago", "12m")
+	f.setW("0", "@window_label_rest_long", " "+strings.Repeat("t", 40))
+	f.stampChip("0", "2003")
+	chip := "P" + prIcon + "2003"
+
+	for _, tc := range []struct {
+		width     string
+		wantRepo  bool
+		wantTitle bool
+	}{
+		{"36", false, false},
+		{"40", false, false},
+		{"60", true, true},
+	} {
+		f.run("set-option", "-g", "side-status-width", tc.width)
+		got := plain(f.rows(t)[0])
+		for _, w := range []string{"0: ember ", issue, "I", "12m", chip} {
+			if !strings.Contains(got, w) {
+				t.Errorf("width %s: row %q lacks %q", tc.width, got, w)
+			}
+		}
+		if !strings.HasSuffix(got, chip) {
+			t.Errorf("width %s: row %q does not end with the chip", tc.width, got)
+		}
+		if has := strings.Contains(got, "dispatcher"); has != tc.wantRepo {
+			t.Errorf("width %s: repo shown = %v, want %v: %q", tc.width, has, tc.wantRepo, got)
+		}
+		if has := strings.Contains(got, "tt"); has != tc.wantTitle {
+			t.Errorf("width %s: title shown = %v, want %v: %q", tc.width, has, tc.wantTitle, got)
+		}
+	}
+}
+
+func TestSideStatusRowShorterTagsKeepRepoAndTitle(t *testing.T) {
+	f := newSideFixture(t)
+	f.setW("0", "@window_label_id", "#7 ")
+	f.setW("0", "@window_icon_display", "I")
+	f.setW("0", "@window_claude_ago", "")
+	f.setW("0", "@window_label_rest_long", "readable title here")
+	got := plain(f.rows(t)[0])
+	if !strings.Contains(got, "dispatcher ") || !strings.Contains(got, "rea") {
+		t.Errorf("repo or readable title lost: %q", got)
+	}
+	if n := utf8.RuneCountInString(got); n > cfgWidth-1 {
+		t.Errorf("row is %d cells, want <= %d: %q", n, cfgWidth-1, got)
+	}
+}
+
+func TestSideStatusRowBridgedKeepsChip(t *testing.T) {
+	f := newSideFixture(t)
+	f.setW("1", "@window_icon_display", "I")
+	f.setW("1", "@window_label_rest_long", strings.Repeat("t", 40))
+	f.setW("1", "@bridge_pr_number", "2003")
+	f.setW("1", "@bridge_pr_state", "open")
+	f.setW("1", "@window_pr_glyph", "P")
+	f.setW("1", "@window_pr_num", prIcon+"2003")
+	got := plain(f.rows(t)[1])
+	for _, w := range []string{"1: orion ", "RMT tp-g6 ", "#7", "ago1", "P" + prIcon + "2003"} {
+		if !strings.Contains(got, w) {
+			t.Errorf("bridged row %q lacks %q", got, w)
+		}
+	}
+	if !strings.HasSuffix(got, "P"+prIcon+"2003") {
+		t.Errorf("bridged row %q is cut before the chip", got)
+	}
+	if n := utf8.RuneCountInString(got); n > cfgWidth-1 {
+		t.Errorf("row is %d cells, want <= %d: %q", n, cfgWidth-1, got)
+	}
+}
+
+func TestSideStatusRowNeverWiderThanSidebar(t *testing.T) {
+	f := newSideFixture(t)
+	f.setW("0", "@window_label_id", "\U000F02A4 #1999 ")
+	f.setW("0", "@window_icon_display", "I")
+	f.setW("0", "@window_claude_ago", "12m")
+	f.setW("0", "@window_label_rest_long", strings.Repeat("t", 80))
+	f.stampChip("0", "2003")
+	for _, width := range []int{10, 36, 40, 60} {
+		f.run("set-option", "-g", "side-status-width", strconv.Itoa(width))
+		got := plain(f.rows(t)[0])
+		n := utf8.RuneCountInString(got)
+		// The always-kept segments ("0: ember ", issue id, icon, age, chip) take
+		// 29 cells; only a sidebar narrower than that may be overflowed.
+		const kept = 29
+		if limit := max(width-1, kept); n > limit {
+			t.Errorf("width %d: row is %d cells, want <= %d: %q", width, n, limit, got)
+		}
 	}
 }
 

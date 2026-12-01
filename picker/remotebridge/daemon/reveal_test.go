@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/noamsto/tmux-og/picker/clientarea"
 	"github.com/noamsto/tmux-og/picker/remotebridge/graphics"
 	"github.com/noamsto/tmux-og/picker/remotebridge/wire"
 )
@@ -254,8 +255,7 @@ func TestClientGeomsSkipsControlAndMalformed(t *testing.T) {
 }
 
 func TestClientViewsFormatCarriesSidebarWidthLast(t *testing.T) {
-	const sidebar = "#{?#{||:#{==:#{side-status},left},#{==:#{side-status},right}},#{side-status-width},0}"
-	if !strings.HasSuffix(clientViewsFormat, "|#{status}|"+sidebar) {
+	if !strings.HasSuffix(clientViewsFormat, "|#{status}|"+clientarea.SidebarWidthFormat) {
 		t.Fatalf("clientViewsFormat = %q, want the sidebar width as its last field", clientViewsFormat)
 	}
 }

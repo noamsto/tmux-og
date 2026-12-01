@@ -11,6 +11,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/noamsto/tmux-og/picker/clientarea"
 )
 
 // revealQueue is a mutex-guarded set of local window ids a local client has
@@ -81,9 +83,9 @@ func (q *revealQueue) take() []string {
 // again rather than an unchanged view. client_flags and client_activity trail
 // for activityRows; the width/height/status/sidebar tail feeds clientGeoms,
 // watchReveal's geometry signal to the resize watcher (#1266). The sidebar field
-// is the side-status columns (0 when off or unsupported), so toggling the
+// is the side-status columns tmux draws (clientarea.SidebarWidthFormat), so toggling the
 // sidebar moves the signal. clientViews reads only the first four fields.
-const clientViewsFormat = "#{client_control_mode}|#{client_name}|#{client_created}|#{window_id}|#{client_flags}|#{client_activity}|#{client_width}|#{client_height}|#{status}|#{?#{||:#{==:#{side-status},left},#{==:#{side-status},right}},#{side-status-width},0}"
+const clientViewsFormat = "#{client_control_mode}|#{client_name}|#{client_created}|#{window_id}|#{client_flags}|#{client_activity}|#{client_width}|#{client_height}|#{status}|" + clientarea.SidebarWidthFormat
 
 // clientViewsArgs returns the list-clients argv for sess.
 func clientViewsArgs(sess string) []string {

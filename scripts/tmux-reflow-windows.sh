@@ -288,10 +288,10 @@ while IFS='|' read -r idx wid wclip branch pane_path zoomed iprov iid ititle prn
 		# absences are no such evidence. An unset @issue_branch: tmux-issue-stamp
 		# always writes the two together, so an id without one is hand-set or
 		# predates the field, and dropping it would be permanent (the backfill
-		# needs a branch to even consider a window). An empty @branch: a new
-		# worker window is stamped before update-icons seeds @branch, and a pane
-		# outside any git repo never gets one; dropping the id there leaves the
-		# label as the worktree directory's basename.
+		# needs a branch to even consider a window). An empty @branch:
+		# update-icons writes "" whenever `git branch` fails for the pane path or
+		# the pane sits outside any repo, and that state persists; dropping the id
+		# there leaves the label as the worktree directory's basename.
 		if [[ -n $iid && -n $ibranch && -n $branch && $ibranch != "$branch" ]]; then
 			iprov="" iid="" ititle=""
 			prnum="" prglyph=""
@@ -345,7 +345,11 @@ while IFS='|' read -r idx wid wclip branch pane_path zoomed iprov iid ititle prn
 	win_long_dw[$idx]=$REPLY_DW
 	measure_display_width "${win_id[$idx]}"
 	win_id_dw[$idx]=$REPLY_DW
-	measure_display_width "${win_pr[$idx]}"
+	# The badge is drawn as split_pr_badge splits it, with ENRICH_ICON_PR in place
+	# of its '#': measure that, not the stored form.
+	pr_drawn="${win_pr[$idx]}"
+	[[ -z $pr_drawn ]] || pr_drawn="${pr_drawn%#*}${ENRICH_ICON_PR}${pr_drawn##*#}"
+	measure_display_width "$pr_drawn"
 	win_pr_dw[$idx]=$REPLY_DW
 
 	# Agent codename badge (external fan-out harness stamps @crew_name/@crew_color;

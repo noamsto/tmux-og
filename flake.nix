@@ -3188,8 +3188,8 @@
 
             tmux-next38-readiness-tests =
               pkgs.runCommand "tmux-next38-readiness-tests" {
-                # mkTmux via the wrapped default package: exercise the same
-                # generated config, plugin store paths, and PATH wrapper users run.
+                # The wrapper of the top-pinned test config (testTmuxConfig): the
+                # sidebar shipped by default is covered by sidebar-live-tests.
                 nativeBuildInputs = [pkgs.bash pkgs.bats pkgs.coreutils pkgs.gawk pkgs.gnugrep pkgs.gnused];
                 TMUX_BIN = "${testTmuxConfig.tmux-wrapped}/bin/tmux";
                 LANG = "C.UTF-8";
@@ -3199,6 +3199,22 @@
                 export HOME=$TMPDIR/home
                 mkdir -p "$HOME"
                 bats tests/tmux-next38-readiness.bats
+                touch $out
+              '';
+
+            # Live proof for #1353: the SHIPPED wrapper (sidebar placement) loads
+            # its side-status block without error and reflow applies it.
+            sidebar-live-tests =
+              pkgs.runCommand "sidebar-live-tests" {
+                nativeBuildInputs = [pkgs.bash pkgs.bats pkgs.coreutils pkgs.gnugrep (mkTmux pkgs)];
+                TMUX_BIN = "${tmuxConfig.tmux-wrapped}/bin/tmux";
+                LANG = "C.UTF-8";
+                LC_ALL = "C.UTF-8";
+              } ''
+                cp -r ${testsSrc ["sidebar-live.bats"]} tests
+                export HOME=$TMPDIR/home
+                mkdir -p "$HOME"
+                bats tests/sidebar-live.bats
                 touch $out
               '';
 
