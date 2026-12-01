@@ -114,7 +114,8 @@ await() {
 	[ "$("$1")" = "$2" ]
 }
 
-# base -- the shipped default, the session inherits until a key resizes it.
+# base -- the global width: the shipped default until a key press rewrites it
+# (and clears every session-scoped override).
 base() { t show-options -gv side-status-width; }
 width() { t display-message -p -t s: '#{side-status-width}'; }
 wnum() { t display-message -p -t s: '#{window_index}'; }
@@ -285,13 +286,16 @@ win_w() { t display-message -p -t s: '#{window_width}'; }
 
 @test "a resize clears a pre-existing session override so the global value wins" {
 	attach 120 40
-	b=$(base)
 	t new-session -d -s other -x 100 -y 40 -c "$PWD"
+	# A stale override on the PRESSING session at the clamp floor: the removed
+	# early-exit (new == pressing width) used to leave it and every other session
+	# divergent. b is the shipped default (34), so M-Left clamps 10 back to 10.
+	t set-option -t s side-status-width 10
 	t set-option -t other side-status-width 12
-	[ "$(t display-message -p -t other '#{side-status-width}')" = 12 ]
 	prefixed M-Left
-	new=$((b - 5))
-	await width "$new"
+	await width 10
+	[ "$(base)" = 10 ]
+	[ -z "$(t show-options -v -t s side-status-width)" ]
 	[ -z "$(t show-options -v -t other side-status-width)" ]
-	[ "$(t display-message -p -t other '#{side-status-width}')" = "$new" ]
+	[ "$(t display-message -p -t other '#{side-status-width}')" = 10 ]
 }
