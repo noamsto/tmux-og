@@ -252,15 +252,46 @@ win_w() { t display-message -p -t s: '#{window_width}'; }
 	await width "$(base)"
 }
 
-@test "a reflow and a config reload keep the keyboard-adjusted width" {
+@test "a reflow keeps the keyboard width; a config reload returns to the default" {
 	attach 120 40
 	b=$(base)
 	prefixed M-Left
 	await width $((b - 5))
+	[ "$(base)" = $((b - 5)) ]
 	reflow=$(t show -gv @reflow_bin)
 	t run-shell "$reflow s 120 --force"
 	await width $((b - 5))
 	t source-file "$(t display-message -p '#{config_files}' | cut -d, -f1)"
 	[ "$(base)" = "$b" ]
-	await width $((b - 5))
+	await width "$b"
+}
+
+@test "a resize writes one global width that every session and a mirror follow" {
+	attach 120 40
+	b=$(base)
+	t new-session -d -s other -x 100 -y 40 -c "$PWD"
+	t new-session -d -s mirror -x 100 -y 40 -c "$PWD"
+	t set-option -w -t "$(t list-windows -t mirror -F '#{window_id}' | head -n1)" @bridge_win 1
+	prefixed M-Left
+	new=$((b - 5))
+	await width "$new"
+	[ "$(base)" = "$new" ]
+	[ -z "$(t show-options -v -t s side-status-width)" ]
+	[ -z "$(t show-options -v -t other side-status-width)" ]
+	[ -z "$(t show-options -v -t mirror side-status-width)" ]
+	[ "$(t display-message -p -t other '#{side-status-width}')" = "$new" ]
+	[ "$(t display-message -p -t mirror '#{side-status-width}')" = "$new" ]
+}
+
+@test "a resize clears a pre-existing session override so the global value wins" {
+	attach 120 40
+	b=$(base)
+	t new-session -d -s other -x 100 -y 40 -c "$PWD"
+	t set-option -t other side-status-width 12
+	[ "$(t display-message -p -t other '#{side-status-width}')" = 12 ]
+	prefixed M-Left
+	new=$((b - 5))
+	await width "$new"
+	[ -z "$(t show-options -v -t other side-status-width)" ]
+	[ "$(t display-message -p -t other '#{side-status-width}')" = "$new" ]
 }
