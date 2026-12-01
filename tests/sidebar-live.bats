@@ -287,9 +287,8 @@ win_w() { t display-message -p -t s: '#{window_width}'; }
 @test "a resize clears a pre-existing session override so the global value wins" {
 	attach 120 40
 	t new-session -d -s other -x 100 -y 40 -c "$PWD"
-	# A stale override on the PRESSING session at the clamp floor: the removed
-	# early-exit (new == pressing width) used to leave it and every other session
-	# divergent. b is the shipped default (34), so M-Left clamps 10 back to 10.
+	# The pressing session carries an override at the clamp floor; the press must
+	# rewrite the global and clear both overrides, leaving one shared 10.
 	t set-option -t s side-status-width 10
 	t set-option -t other side-status-width 12
 	prefixed M-Left
