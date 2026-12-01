@@ -173,7 +173,7 @@ func TestWatch_NoTimedReread(t *testing.T) {
 		t.Fatal("watch event was never consumed")
 	}
 	// Block until at least two re-check ticks have run with no events.
-	for i := 0; i < 2; i++ {
+	for i := range 2 {
 		select {
 		case <-ticks:
 		case <-time.After(3 * time.Second):

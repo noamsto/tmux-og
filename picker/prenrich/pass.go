@@ -263,6 +263,9 @@ func (e *enricher) pendingGroups() []pendingGroup {
 	res := make([]pendingGroup, 0, len(order))
 	for _, key := range order {
 		a := groups[key]
+		if a == nil {
+			continue
+		}
 		prs := slices.Clone(a.prs)
 		slices.Sort(prs)
 		res = append(res, pendingGroup{dir: a.dir, repoID: key, branches: a.branches, prs: slices.Compact(prs), windows: a.windows})
