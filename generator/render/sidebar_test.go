@@ -20,7 +20,7 @@ var (
 const (
 	prIcon = ""
 	// nerd: nf-md-ruler (zoom marker as drawn by the bar)
-	cfgWidth = 34
+	cfgWidth = 35
 )
 
 func sideCfg() *config.Config {
@@ -50,7 +50,7 @@ func newSideFixture(t *testing.T) *sideFixture {
 	// The wrapped tmux's own config may set base-index; the rows are asserted by index.
 	run("set-option", "-g", "base-index", "0")
 	run("move-window", "-r", "-t", "side:")
-	run("set-option", "-g", "side-status-width", "34")
+	run("set-option", "-g", "side-status-width", "35")
 	run("set-option", "-g", "@icon_remote", "RMT")
 	set := func(idx, k, v string) { run("set-option", "-w", "-t", "side:"+idx, k, v) }
 	for i, id := range []string{"#1999", "#7", "#12"} {
@@ -670,11 +670,11 @@ func TestSideStatusRowBridgedKeepsChip(t *testing.T) {
 		}
 	}
 	// Deliberate: host tag + crew name + issue id + age + chip overflow the
-	// 33-cell budget at the default width 34 (mirror users raise the width), so
+	// 34-cell budget at the default width 35 (mirror users raise the width), so
 	// tmux clips the chip's tail. Pin the measured size so a further cut fails;
 	// the chip's icon-number space made it 35 (it was 34).
-	if n := utf8.RuneCountInString(got); n != cfgWidth+1 {
-		t.Errorf("bridged row is %d cells, want %d (budget %d): %q", n, cfgWidth+1, cfgWidth-1, got)
+	if n := utf8.RuneCountInString(got); n != cfgWidth {
+		t.Errorf("bridged row is %d cells, want %d (budget %d): %q", n, cfgWidth, cfgWidth-1, got)
 	}
 	if got := plain(l[1]); !strings.HasPrefix(got, "   tt") {
 		t.Errorf("bridged line 2 = %q", got)
@@ -717,9 +717,9 @@ func TestSideStatusRowNoIssueIDHasNoDoubleSpace(t *testing.T) {
 }
 
 // A typical row, stamped as reflow stamps it (the PR glyph carries its own
-// padding), measures cfgWidth cells on line 1: the chip's icon-number space took
-// it from cfgWidth-1, the budget at the default width, one cell over. Raising
-// the default width to fit it again is a separate decision.
+// padding), fits the default width exactly: it measures the budget (cfgWidth-1
+// cells), so cfgWidth is the smallest width that fits it. A longer row or a
+// narrower default makes tmux clip its last cell.
 func TestSideStatusRowTypicalRowFitsDefaultWidth(t *testing.T) {
 	f := newSideFixture(t)
 	f.setW("0", "@crew_name", "marmot")
@@ -732,8 +732,8 @@ func TestSideStatusRowTypicalRowFitsDefaultWidth(t *testing.T) {
 	f.setW("0", "@window_pr_num", prIcon+"2003")
 	f.setW("0", "@crew_repo", "")
 	got := plain(f.rows(t)[0])
-	if n := utf8.RuneCountInString(got); n != cfgWidth {
-		t.Errorf("typical line 1 is %d cells, want exactly %d (one over the default width's budget of %d): %q", n, cfgWidth, cfgWidth-1, got)
+	if n := utf8.RuneCountInString(got); n != cfgWidth-1 {
+		t.Errorf("typical line 1 is %d cells, want exactly the default width's budget of %d: %q", n, cfgWidth-1, got)
 	}
 }
 
@@ -753,7 +753,7 @@ func TestSideStatusBlockSide(t *testing.T) {
 	want := strings.Join([]string{
 		`%if "#{side-status}"`,
 		`set -g @og_side_status left`,
-		`set -g side-status-width 34`,
+		`set -g side-status-width 35`,
 		`set -g side-status-style "fg=#{@thm_mauve},bg=#{@thm_bg}"`,
 		`set -g side-status-format "` + row + `"`,
 		`%endif`,
@@ -832,8 +832,8 @@ func TestSideStatusBlockSources(t *testing.T) {
 			if got := run("show-options", "-gv", "@og_side_status"); got != "left" {
 				t.Errorf("@og_side_status = %q, want left", got)
 			}
-			if got := run("show-options", "-gv", "side-status-width"); got != "34" {
-				t.Errorf("side-status-width = %q, want 34", got)
+			if got := run("show-options", "-gv", "side-status-width"); got != "35" {
+				t.Errorf("side-status-width = %q, want 35", got)
 			}
 			if got := run("show-options", "-gv", "side-status-format"); got != sideStatusRow(cfg) {
 				t.Errorf("side-status-format =\n%s\nwant\n%s", got, sideStatusRow(cfg))
@@ -862,6 +862,23 @@ func TestSideStatusRowPRChipSpacesIconFromNumber(t *testing.T) {
 	f.setW("2", "@window_icon_display", "ICO")
 	if got, want := plain(f.rows(t)[2]), "2: ICO"; got != want {
 		t.Errorf("empty chip line 1 = %q, want %q (no stray space)", got, want)
+	}
+}
+
+// The PR icon is a user option: an ASCII digit in it is dropped from the icon
+// side instead of leaking into the number, and an empty icon draws no space
+// before the number.
+func TestSideStatusRowPRChipIconEdgeCases(t *testing.T) {
+	f := newSideFixture(t)
+	f.plainWindow("2")
+	f.stampChip("2", "1366")
+	f.setW("2", "@window_pr_num", "PR21366")
+	if got, want := plain(f.rows(t)[2]), "2: PPR 1366"; got != want {
+		t.Errorf("digit-in-icon line 1 = %q, want %q", got, want)
+	}
+	f.setW("2", "@window_pr_num", "1366")
+	if got, want := plain(f.rows(t)[2]), "2: P1366"; got != want {
+		t.Errorf("empty-icon line 1 = %q, want %q (no space)", got, want)
 	}
 }
 

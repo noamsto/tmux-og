@@ -171,7 +171,7 @@ shows the sidebar.
 programs.tmux-og.windowList = {
   placement = "side"; # or "top": keep the window list in the top bar
   side = "left";      # or "right"
-  width = 34;         # columns, 10-200
+  width = 35;         # columns, 10-200
 };
 ```
 
@@ -179,8 +179,8 @@ Off-Nix, the same keys live under `[window_list]` in `config.toml`
 (`placement`, `side`, `width`). A tmux without `side-status` ignores the
 setting and keeps the multi-row top bar.
 
-Mirror (remote bridge) rows carry a host tag and need about 37 columns; at the
-default 34 the tail of their PR chip is clipped, so set `width = 37` or more if
+Mirror (remote bridge) rows carry a host tag and need about 38 columns; at the
+default 35 the tail of their PR chip is clipped, so set `width = 38` or more if
 you use mirrors.
 
 ## Requirements

@@ -44,7 +44,7 @@ t() {
 		sleep 0.1
 	done
 	[ "$(t show -gv @og_side_status)" = left ]
-	[ "$(t show -gv side-status-width)" = 34 ]
+	[ "$(t show -gv side-status-width)" = 35 ]
 	[ "$(t show -gv side-status-style)" = 'fg=#{@thm_mauve},bg=#{@thm_bg}' ]
 	[[ $(t show -gv side-status-format) == *'#{W:'*'@window_label_id'* ]]
 
