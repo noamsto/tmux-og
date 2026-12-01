@@ -17,6 +17,17 @@ const placedTestSock = "/tmp/og-into-1|x.sock"
 // two of ours (@2, @4), another daemon's mirror (@3) and, once a new-window
 // has run, our placeholder (@9).
 func placedTeardownConfig(log *callLog, lost bool) Config {
+	return placedTeardownConfigV(log, lost, "next-3.9")
+}
+
+// isVersionProbe reports whether args is the #{version} query, wherever it sits.
+func isVersionProbe(args []string) bool {
+	return slices.Contains(args, "#{version}")
+}
+
+// placedTeardownConfigV is placedTeardownConfig over a local server of the
+// given #{version}.
+func placedTeardownConfigV(log *callLog, lost bool, version string) Config {
 	placeholder := ""
 	return Config{
 		LocalSess:     "work",
@@ -30,6 +41,9 @@ func placedTeardownConfig(log *callLog, lost bool) Config {
 			log.add(args)
 			switch args[0] {
 			case "display-message":
+				if isVersionProbe(args) {
+					return version + "\n", nil
+				}
 				if lost {
 					return "100|\n", nil
 				}
@@ -87,30 +101,42 @@ func TestKillOwnWindowsWithALostPinKillsNothing(t *testing.T) {
 // never empties mid-rebuild. It carries our identity but no @bridge_win, and
 // survives the kill of every other own window.
 func TestRebuildPlaceholder(t *testing.T) {
-	var log callLog
-	id, ok := rebuildPlaceholder(placedTeardownConfig(&log, false))
-	if !ok || id != "@9" {
-		t.Fatalf("rebuildPlaceholder = (%q, %v), want (@9, true)", id, ok)
-	}
-	calls := log.snapshot()
 	const end = "$1:{end}"
-	want := []string{"new-window", "-d", "-P", "-F", "#{window_id}", "-a", "-t", end, "--", "sleep", "2147483647",
+	stamps := []string{
 		";", "set-option", "-w", "-t", end, "@bridge_sock", placedTestSock,
 		";", "set-option", "-w", "-t", end, "@bridge_host", "h",
 		";", "set-option", "-w", "-t", end, "@bridge_session", "api",
 		";", "set-option", "-w", "-t", end, placedOption, "1"}
-	nw := slices.IndexFunc(calls, func(c []string) bool { return c[0] == "new-window" })
-	if nw < 0 || !reflect.DeepEqual(calls[nw], want) {
-		t.Fatalf("new-window call = %q, want %q", findCall(calls, "new-window"), want)
+	tests := []struct {
+		name, version string
+		head          []string
+	}{
+		{"empty pane", "next-3.9", []string{"new-window", "-E", "-d", "-P", "-F", "#{window_id}", "-a", "-t", end}},
+		{"sleep fallback", "3.7c", []string{"new-window", "-d", "-P", "-F", "#{window_id}", "-a", "-t", end, "--", "sleep", "2147483647"}},
 	}
-	if slices.ContainsFunc(calls[:nw], func(c []string) bool { return c[0] == "kill-window" }) {
-		t.Errorf("a window was killed before the placeholder stood: %v", calls)
-	}
-	if !slices.ContainsFunc(calls[:nw], func(c []string) bool { return c[0] == "list-windows" }) {
-		t.Errorf("own windows were not listed before the placeholder was made: %v", calls)
-	}
-	if got, want := killedWindows(calls), []string{"@2", "@4"}; !slices.Equal(got, want) {
-		t.Errorf("killed %v, want the other own windows %v", got, want)
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var log callLog
+			id, ok := rebuildPlaceholder(placedTeardownConfigV(&log, false, tc.version))
+			if !ok || id != "@9" {
+				t.Fatalf("rebuildPlaceholder = (%q, %v), want (@9, true)", id, ok)
+			}
+			calls := log.snapshot()
+			want := append(slices.Clone(tc.head), stamps...)
+			nw := slices.IndexFunc(calls, func(c []string) bool { return c[0] == "new-window" })
+			if nw < 0 || !reflect.DeepEqual(calls[nw], want) {
+				t.Fatalf("new-window call = %q, want %q", findCall(calls, "new-window"), want)
+			}
+			if slices.ContainsFunc(calls[:nw], func(c []string) bool { return c[0] == "kill-window" }) {
+				t.Errorf("a window was killed before the placeholder stood: %v", calls)
+			}
+			if !slices.ContainsFunc(calls[:nw], func(c []string) bool { return c[0] == "list-windows" }) {
+				t.Errorf("own windows were not listed before the placeholder was made: %v", calls)
+			}
+			if got, want := killedWindows(calls), []string{"@2", "@4"}; !slices.Equal(got, want) {
+				t.Errorf("killed %v, want the other own windows %v", got, want)
+			}
+		})
 	}
 }
 

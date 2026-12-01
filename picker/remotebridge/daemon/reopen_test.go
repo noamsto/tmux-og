@@ -73,6 +73,20 @@ func TestTombstoneTextStripsControlBytes(t *testing.T) {
 // order the doc comment promises: the fresh window goes up before any old
 // one comes down, and only the old windows die — never the one just created.
 func TestResetMirrorSessionKillsEveryOldWindow(t *testing.T) {
+	const end = "$1:{end}"
+	for _, tc := range []struct {
+		name, version string
+		want          []string
+	}{
+		{"empty pane", "next-3.9", []string{"new-window", "-E", "-d", "-P", "-F", "#{window_id}", "-a", "-t", end}},
+		{"sleep fallback", "3.7c", []string{"new-window", "-d", "-P", "-F", "#{window_id}", "-a", "-t", end, "--", "sleep", "2147483647"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) { checkResetMirrorSession(t, tc.version, tc.want) })
+	}
+}
+
+func checkResetMirrorSession(t *testing.T, version string, wantArgv []string) {
+	t.Helper()
 	var log callLog
 	cfg := Config{
 		LocalSess: "m",
@@ -81,6 +95,9 @@ func TestResetMirrorSessionKillsEveryOldWindow(t *testing.T) {
 			log.add(args)
 			switch args[0] {
 			case "display-message":
+				if isVersionProbe(args) {
+					return version + "\n", nil
+				}
 				return ownedAnswer, nil
 			case "list-windows":
 				return "@1\n@4\n", nil
@@ -95,16 +112,13 @@ func TestResetMirrorSessionKillsEveryOldWindow(t *testing.T) {
 		},
 	}
 
-	id, ok := resetMirrorSession(cfg, "sleep", "2147483647")
+	id, ok := resetMirrorSession(cfg)
 	if !ok || id != "@9" {
 		t.Fatalf("resetMirrorSession(...) = (%q, %v), want (\"@9\", true)", id, ok)
 	}
 
 	calls := log.snapshot()
-	wantNewWindow := argvKey([]string{
-		"new-window", "-d", "-P", "-F", "#{window_id}",
-		"-a", "-t", "$1:{end}", "--", "sleep", "2147483647",
-	})
+	wantNewWindow := argvKey(wantArgv)
 	newWindowIdx := -1
 	killed := map[string]bool{}
 	for i, argv := range calls {
@@ -143,6 +157,9 @@ func TestResetMirrorSessionKillsNothingWhenTheNewWindowFails(t *testing.T) {
 		LocalTmuxOut: func(args ...string) (string, error) {
 			switch args[0] {
 			case "display-message":
+				if isVersionProbe(args) {
+					return "next-3.9\n", nil
+				}
 				return ownedAnswer, nil
 			case "list-windows":
 				return "@1\n@4\n", nil
@@ -157,7 +174,7 @@ func TestResetMirrorSessionKillsNothingWhenTheNewWindowFails(t *testing.T) {
 		},
 	}
 
-	id, ok := resetMirrorSession(cfg, "sleep", "2147483647")
+	id, ok := resetMirrorSession(cfg)
 	if ok || id != "" {
 		t.Fatalf("resetMirrorSession(...) = (%q, %v), want (\"\", false) when new-window fails", id, ok)
 	}
@@ -181,6 +198,9 @@ func TestTombstoneMirrorUnsetsTheDaemonOptions(t *testing.T) {
 			log.add(args)
 			switch args[0] {
 			case "display-message":
+				if isVersionProbe(args) {
+					return "next-3.9\n", nil
+				}
 				return ownedAnswer, nil
 			case "list-windows":
 				return "@1\n@4\n", nil
@@ -452,6 +472,9 @@ func runLoopConfig(t *testing.T, log *callLog, shutdown chan struct{}) (Config, 
 			log.add(args)
 			switch args[0] {
 			case "display-message":
+				if isVersionProbe(args) {
+					return "next-3.9\n", nil
+				}
 				return ownedAnswer, nil
 			case "list-windows":
 				return "@1\n", nil
@@ -843,6 +866,9 @@ func (f *fakeServer) out(args ...string) (string, error) {
 		}
 		return b.String(), nil
 	case "display-message":
+		if isVersionProbe(args) {
+			return "next-3.9\n", nil
+		}
 		if s == nil {
 			return f.pid + "|\n", nil
 		}
@@ -928,7 +954,7 @@ func TestNoDestructiveCallReachesAPrefixSibling(t *testing.T) {
 			tc.after(f)
 			f.mutated = nil
 
-			if _, ok := resetMirrorSession(cfg, "sleep", "2147483647"); ok {
+			if _, ok := resetMirrorSession(cfg); ok {
 				t.Error("resetMirrorSession reported a reset of a session that is not its own")
 			}
 			tombstoneMirror(cfg, tombstoneText(cfg.RemoteHost, cfg.RemoteSession))

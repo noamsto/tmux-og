@@ -77,8 +77,9 @@ func sweepStrayOwnWindows(cfg Config, reg *registry) {
 }
 
 // rebuildPlaceholder is a placed rebuild's resetMirrorSession: it replaces the
-// own windows with one `sleep` placeholder stamped with this daemon's identity
-// but no @bridge_win, and returns its id for the next run to claim. The
+// own windows with one placeholder (see placeholderArgs) stamped with this
+// daemon's identity but no @bridge_win, and returns its id for the next run to
+// claim. The
 // placeholder goes in before the kills so a host session made only of our
 // windows never empties; the listing precedes both, so one that fails adds
 // nothing.
@@ -92,7 +93,7 @@ func rebuildPlaceholder(cfg Config) (string, bool) {
 		return "", false
 	}
 	end := cfg.target() + ":{end}"
-	args := []string{"new-window", "-d", "-P", "-F", "#{window_id}", "-a", "-t", end, "--", "sleep", "2147483647"}
+	args := placeholderArgs(cfg, end)
 	for _, o := range mirrorIdentity(cfg) {
 		args = append(args, ";", "set-option", "-w", "-t", end, o[0], o[1])
 	}

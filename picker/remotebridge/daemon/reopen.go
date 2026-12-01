@@ -158,10 +158,11 @@ func endReopen(cfg Config, tombstone string) {
 // client lands on it); the old ones go by id, never index, since
 // renumber-windows is on.
 //
-// argv rather than a shell: `sleep 2147483647` as the rebuild's placeholder
-// is no shell and nothing on screen, and setupWindow respawns it into the
-// first renderer via firstMirrorWindow, as it does the launcher's loading
-// pane. (BSD sleep accepts the large integer; `infinity` it rejects.)
+// No argv makes the rebuild's placeholder: an empty pane (`new-window -E`) where
+// the local server has it, else `sleep 2147483647` (BSD sleep accepts the large
+// integer; `infinity` it rejects). Either shows nothing, and setupWindow
+// respawns it into the first renderer via firstMirrorWindow, as it does the
+// launcher's loading pane. Otherwise argv rather than a shell.
 func resetMirrorSession(cfg Config, argv ...string) (string, bool) {
 	if !ownsLocalSession(cfg) {
 		return "", false
@@ -171,8 +172,14 @@ func resetMirrorSession(cfg Config, argv ...string) (string, bool) {
 		fmt.Fprintf(os.Stderr, "daemon: list-windows %s: %v\n", cfg.LocalSess, err)
 		return "", false
 	}
-	out, err := cfg.LocalTmuxOut(append([]string{"new-window", "-d", "-P", "-F", "#{window_id}",
-		"-a", "-t", cfg.local.id + ":{end}", "--"}, argv...)...)
+	end := cfg.local.id + ":{end}"
+	var args []string
+	if len(argv) > 0 {
+		args = append([]string{"new-window", "-d", "-P", "-F", "#{window_id}", "-a", "-t", end, "--"}, argv...)
+	} else {
+		args = placeholderArgs(cfg, end)
+	}
+	out, err := cfg.LocalTmuxOut(args...)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "daemon: new-window in %s: %v\n", cfg.LocalSess, err)
 		return "", false
