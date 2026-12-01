@@ -127,12 +127,8 @@ if [[ $ATTACHED =~ ^[1-9][0-9]*$ ]]; then
 	done < <(tmux list-clients -t "$SESSION" -F '#{client_width}|#{client_control_mode}' 2>/dev/null)
 	[[ -n $min_cw ]] && WIDTH=$min_cw
 fi
-# Pick the effective side-status and whether tmux actually draws the sidebar
-# (#1361): the marker wins when set, else the session's live side-status, so a
-# marker lost while the sidebar is still drawn reconciles to the sidebar; a
-# client no wider than side-status-width makes tmux refuse the sidebar, so the
-# top bar falls back to the grid. A tmux without side-status (both empty) keeps
-# the config-less default. Every SIDEBAR consumer below uses this decision.
+# Effective side-status and whether tmux draws the sidebar (#1361); see
+# reflow_pick_side for the rule. Every SIDEBAR consumer below uses this decision.
 reflow_pick_side "$SIDE" "$LIVE_SIDE" "$client_has" "$client_max_cw" "$SIDE_W"
 EFFECTIVE_SIDE=$REPLY_SIDE
 SIDEBAR=$REPLY_SIDEBAR
@@ -147,13 +143,11 @@ SIDEBAR=$REPLY_SIDEBAR
 if [[ -n $NUDGE ]]; then
 	touch -- "$NUDGE" 2>/dev/null || true
 fi
-# The key adds the mode only where it can change, so a tmux without side-status
-# stays N:W:H (no trailing blank field). A sidebar (the effective side, whether
-# from the marker or a surviving live side-status) keys both the drawn side and
-# the width gate, so a marker/session divergence misses the cache instead of
-# pinning a stale grid; a bare marker `off` keeps its pinned N:W:H:off. The
-# activation reflow is not forced, so a placement change must change the key to
-# reach a running session.
+# The key adds the mode only where it can change: a tmux without side-status
+# stays N:W:H, a bare marker `off` keeps N:W:H:off, and an effective left/right
+# keys the drawn side and the width gate (so a divergence misses the cache
+# instead of pinning a stale grid). The activation reflow is not forced, so a
+# placement change must change the key to reach a running session.
 cache_key="${win_count}:${WIDTH}:${HEIGHT}"
 if [[ $EFFECTIVE_SIDE == left || $EFFECTIVE_SIDE == right ]]; then
 	cache_key+=":${EFFECTIVE_SIDE}:${SIDEBAR}"
