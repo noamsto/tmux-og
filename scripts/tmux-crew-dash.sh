@@ -12,8 +12,9 @@
 # --detached nor --side; --side --toggle is below) a visible dash is dismissed: a float labelled crew-dash (a plain list-panes scan,
 # last match wins) is hidden by `tmux-float-group hide crew`, so the next press
 # restores it with its state; a tiled pane whose foreground process is `crew dash`
-# is closed (a tile cannot be stashed without disturbing the layout), as is a
-# visible crew-dash-side pane (found by label). Else a crew-group copy hidden by
+# is closed (a tile cannot be stashed without disturbing the layout). A visible
+# crew-dash-side pane is never touched by a plain press: it is closed only by
+# `--side --toggle`. Else a crew-group copy hidden by
 # `tmux-float-group hide crew` is restored, else a new one is created. --detached
 # and a plain --side never dismiss: a visible dash is only focused or left alone. The
 # build substitutes the sibling's store path into FLOAT_GROUP (a pane shell's PATH may not carry the scripts);
@@ -25,9 +26,8 @@
 # verb's focus. The build substitutes the ctl's store path into @bridge_ctl@;
 # OG_BRIDGE_CTL_BIN is the test seam, and the raw placeholder is not executable.
 # The verb gets a trailing `toggle` only on a plain press or `--side --toggle`
-# (never --detached): the remote kills a visible float, else closes a tiled
-# crew-dash-side pane, else opens the float (`--side --toggle` closes the side
-# pane only). A @bridge_win window lacking either option keeps the local path below.
+# (never --detached): the remote toggles the float (`--side --toggle` closes the
+# side pane only). A @bridge_win window lacking either option keeps the local path below.
 #
 # --side (#1185) opens the dash as a tiled split on the right of the pane instead
 # (label crew-dash-side, `crew dash --narrow` when this crew lists the flag), for
@@ -36,7 +36,7 @@
 # too narrow for that, or a @crew_grid window (tmux-grid-refit re-tiles every
 # tiled pane there), falls back to the float below with a notification. A float
 # and a side dash coexist; --side never touches the float. `--side --toggle` closes a
-# visible side pane and leaves the float alone; a plain press dismisses the float first, else the side pane. A mirror window sends the
+# visible side pane and leaves the float alone; a plain press toggles the float only. A mirror window sends the
 # `crew-dash-side` tool, so the REMOTE side gets the split too; a daemon older than
 # that tool answers `unknown tool`, and the script retries once with the `crew-dash`
 # float tool and tells the user. @remux_relaunch re-stamps the label and
@@ -213,27 +213,19 @@ if [[ -n $id ]]; then
 	exec "$FLOAT_GROUP" hide "$GROUP" "$pane"
 fi
 
-# A visible side dash (#1185) is found by its label, no process inspection.
-if ((dismiss)); then
-	while IFS='|' read -r pid floating label; do
-		[[ $floating != 1 && $label == "$SIDE_LABEL" ]] || continue
-		tmux kill-pane -t "$pid"
-		exit 0
-	done < <(tmux list-panes -t "$win" -F '#{pane_id}|#{pane_floating_flag}|#{@pane_label}')
-fi
-
 # A hand-typed tiled dash (no label): the foreground process group of the pane's tty runs `crew dash`
 # (the same argv a float runs). pane_current_command alone says only `crew`,
 # which a worker pane's `crew await` shares. The first match in index order wins.
+# The side pane runs the same argv and is skipped: only `--side --toggle` closes it.
 if ((dismiss)); then
-	while IFS='|' read -r pid floating tty; do
-		[[ $floating == 0 && $tty == /dev/* ]] || continue
+	while IFS='|' read -r pid floating tty label; do
+		[[ $floating == 0 && $tty == /dev/* && $label != "$SIDE_LABEL" ]] || continue
 		while read -r stat args; do
 			[[ $stat == *+* && $args =~ ^([^[:space:]]*/)?\.?crew(-wrapped)?[[:space:]]+dash([[:space:]]|$) ]] || continue
 			tmux kill-pane -t "$pid"
 			exit 0
 		done < <(ps -ww -t "${tty#/dev/}" -o stat=,args= 2>/dev/null)
-	done < <(tmux list-panes -t "$win" -F '#{pane_id}|#{pane_floating_flag}|#{pane_tty}')
+	done < <(tmux list-panes -t "$win" -F '#{pane_id}|#{pane_floating_flag}|#{pane_tty}|#{@pane_label}')
 fi
 
 # The group is checked too: `show crew` restores only crew-group panes.

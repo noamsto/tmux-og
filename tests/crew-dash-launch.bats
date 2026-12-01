@@ -599,7 +599,7 @@ side_panes() {
 	[ "$(dash_panes "$WIN")" = "$f" ]
 	[ "$(pane_count "$WIN")" -eq 4 ]
 
-	# A plain press dismisses the float (hidden, not killed) and leaves the side pane.
+	# A plain press hides the float (not killed) and leaves the side pane.
 	tmux select-pane -t "$TILE"
 	crew_dash "$TILE"
 	[ -z "$(dash_panes "$WIN")" ]
@@ -607,17 +607,55 @@ side_panes() {
 	[ "$(pane_count "$WIN")" -eq 3 ]
 }
 
-@test "a press closes a visible crew-dash-side pane and creates nothing" {
+@test "a press with a visible side dash and no float opens the float and leaves the side pane" {
 	crew_dash --side "$TILE"
 	local id
 	id="$(side_panes)"
 	[[ $id == %* ]]
 	run crew_dash "$TILE"
 	[ "$status" -eq 0 ]
+	[ "$(has_pane "$id")" -eq 1 ]
+	[ "$(side_panes)" = "$id" ]
+	[ "$(dash_panes "$WIN" | wc -l)" -eq 1 ]
+}
+
+@test "a second press hides the float and still leaves the side pane" {
+	crew_dash --side "$TILE"
+	local id
+	id="$(side_panes)"
+	crew_dash "$TILE"
+	run crew_dash "$TILE"
+	[ "$status" -eq 0 ]
+	[ "$(has_pane "$id")" -eq 1 ]
+	[ "$(side_panes)" = "$id" ]
+	[ "$(dash_panes "$WIN" | wc -l)" -eq 0 ]
+	[ "$(dash_panes | wc -l)" -eq 1 ]
+}
+
+@test "a labelled side pane running crew dash is not closed by a plain press" {
+	crew_dash --side "$TILE"
+	local id
+	id="$(side_panes)"
+	for _ in $(seq 100); do
+		# shellcheck disable=SC2009 # no pgrep: it matches by process, not by tty
+		ps -ww -t "$(tmux display-message -p -t "$id" '#{pane_tty}' | sed 's|^/dev/||')" -o stat=,args= | grep -q '+.*crew dash' && break
+		sleep 0.05
+	done
+	run crew_dash "$TILE"
+	[ "$status" -eq 0 ]
+	[ "$(has_pane "$id")" -eq 1 ]
+}
+
+@test "--side --toggle closes the side pane that a plain press leaves alone" {
+	crew_dash --side "$TILE"
+	local id
+	id="$(side_panes)"
+	crew_dash "$TILE"
+	[ "$(has_pane "$id")" -eq 1 ]
+	run crew_dash --side --toggle "$TILE"
+	[ "$status" -eq 0 ]
 	[ "$(has_pane "$id")" -eq 0 ]
 	[ -z "$(side_panes)" ]
-	[ "$(dash_panes | wc -l)" -eq 0 ]
-	[ "$(pane_count "$WIN")" -eq 2 ]
 }
 
 @test "--side --toggle opens a side pane when none is visible" {
