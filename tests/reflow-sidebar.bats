@@ -10,9 +10,14 @@
 setup() {
 	TDIR="$BATS_TEST_TMPDIR"
 	OUT="og-reflow-sidebar-out-${BATS_TEST_NUMBER}-$$"
-	export TMUX_TMPDIR="$TDIR/tmux"
+	# Short and fixed: `tmux -L $OUT` resolves to "$TMUX_TMPDIR/tmux-<uid>/$OUT",
+	# and $BATS_TEST_TMPDIR pushes that past the ~104-byte AF_UNIX socket path
+	# limit (darwin build tmpdir), "File name too long".
+	SOCKDIR="/tmp/og1361-$$-${BATS_TEST_NUMBER}"
+	rm -rf "$SOCKDIR"
+	mkdir -p "$SOCKDIR"
+	export TMUX_TMPDIR="$SOCKDIR"
 	export XDG_DATA_HOME="$TDIR/data"
-	mkdir -p "$TMUX_TMPDIR"
 	unset TMUX KITTY_LISTEN_ON
 	export CLAUDE_STATUS_DIR="$TDIR/claude-status"
 	# shellcheck disable=SC2174  # only the root itself must be owner-only
@@ -72,6 +77,7 @@ teardown() {
 	[[ -n ${OG_TEST_ISOLATED:-} ]] || return 0
 	tmux -L "$OUT" kill-server 2>/dev/null || true
 	tmux kill-server 2>/dev/null || true
+	rm -rf "$SOCKDIR"
 }
 
 # A narrow width makes the unfolded grid need several lines.
