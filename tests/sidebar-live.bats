@@ -336,6 +336,8 @@ window_opt() { t show-options -wv -t "s:$1" "$2" 2>/dev/null; }
 	t set-option -w -t s:9 @crew_repo zz-repo
 	t set-option -w -t s:10 @bridge_win 1
 	t set-option -w -t s:10 @bridge_crew_name zz-crew
+	# An icon alone keeps window 2 on one row, the icon before its title.
+	t set-option -w -t s:2 @window_icon_display ICON
 
 	local fmt row n re='range=window[|]([0-9]+)'
 	local -A rows line1 line2
@@ -348,19 +350,22 @@ window_opt() { t show-options -wv -t "s:$1" "$2" 2>/dev/null; }
 		if [ "${rows[$n]}" = 1 ]; then line1[$n]=$REPLY; else line2[$n]=$REPLY; fi
 	done <<<"${fmt//'#[nl]'/$'\n'}"
 
-	local want ones=0 title lead
+	local want ones=0 title lead icon
 	for n in {2..10}; do
 		title=$(window_opt "$n" @window_label_rest_long)
+		strip_styles "$(window_opt "$n" @window_icon_display)"
+		icon=$REPLY
 		want=2
 		if [ "$n" -lt 9 ] &&
-			[ -z "$(window_opt "$n" @window_icon_display)$(window_opt "$n" @window_label_id)$(window_opt "$n" @window_claude_ago)" ]; then
+			[ -z "$(window_opt "$n" @window_label_id)$(window_opt "$n" @window_claude_ago)" ]; then
 			want=1
 			ones=$((ones + 1))
 		fi
 		[ "${rows[$n]:-0}" = "$want" ]
 		[[ ${line1[$n]} == "$n: "* ]]
 		if [ "$want" = 1 ]; then
-			[ "${line1[$n]}" = "$n: $title" ]
+			# The icon is no metadata: it sits between the index and the title.
+			[ "${line1[$n]}" = "$n: ${icon:+$icon }$title" ]
 			continue
 		fi
 		# Line 2 starts exactly under line 1's text: the width of "N: ".
@@ -369,6 +374,7 @@ window_opt() { t show-options -wv -t "s:$1" "$2" 2>/dev/null; }
 		[ "${line2[$n]#"$lead"}" = "$title" ]
 	done
 	[ "$ones" -ge 1 ]
+	[[ ${line1[2]} == "2: ICON "* ]]
 	[[ ${line1[9]} == "9: zz-repo"* ]]
 	[[ ${line1[10]} == "10: zz-crew"* ]]
 }

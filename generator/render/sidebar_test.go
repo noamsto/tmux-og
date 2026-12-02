@@ -399,7 +399,6 @@ func TestSideStatusRowEachMetadataMakesTwoRows(t *testing.T) {
 		stamp func(f *sideFixture)
 		want  string
 	}{
-		{"icon", func(f *sideFixture) { f.setW("2", "@window_icon_display", "ICOX") }, "ICOX"},
 		{"age", func(f *sideFixture) { f.setW("2", "@window_claude_ago", "agoX") }, "agoX"},
 		{"chip", func(f *sideFixture) { f.stampChip("2", "2003") }, prIcon + " 2003"},
 	}
@@ -872,8 +871,81 @@ func TestSideStatusRowPRChipSpacesIconFromNumber(t *testing.T) {
 		t.Errorf("empty chip stamps draw %d rows, want 1: %q", len(rows), rows)
 	}
 	f.setW("2", "@window_icon_display", "ICO")
-	if got, want := plain(f.rows(t)[2]), "2: ICO"; got != want {
+	f.setW("2", "@window_has_agent", "1")
+	if got, want := plain(f.rows(t)[2]), "2: ghost ICO"; got != want {
 		t.Errorf("empty chip line 1 = %q, want %q (no stray space)", got, want)
+	}
+}
+
+// The icon alone is not metadata: a plain window with one stays a single row,
+// the icon between "N: " and the title. Metadata beside it keeps two rows, the
+// icon on line 1.
+func TestSideStatusRowIconOnlyIsOneRow(t *testing.T) {
+	f := newSideFixture(t)
+	f.plainWindow("2")
+	f.setW("2", "@window_icon_display", "ICOX")
+	rows := f.entry(t, 2)
+	if len(rows) != 1 {
+		t.Fatalf("icon-only window draws %d rows, want 1: %q", len(rows), rows)
+	}
+	if got, want := plain(rows[0]), "2: ICOX title2"; got != want {
+		t.Errorf("icon-only row = %q, want %q", got, want)
+	}
+	f.setW("2", "@window_has_agent", "1")
+	rows = f.entry(t, 2)
+	if len(rows) != 2 {
+		t.Fatalf("icon with codename draws %d rows, want 2: %q", len(rows), rows)
+	}
+	if got := plain(rows[0]); !strings.Contains(got, "2: ghost ICOX") {
+		t.Errorf("line 1 = %q, want it to contain %q", got, "2: ghost ICOX")
+	}
+}
+
+// A repo tag beside only an icon drops on overflow: the icon is the line-1
+// content that stays.
+func TestSideStatusRowRepoBesideIconDrops(t *testing.T) {
+	f := newSideFixture(t)
+	f.plainWindow("2")
+	f.setW("2", "@crew_repo", "dispatcher-long-repo")
+	f.setW("2", "@window_icon_display", "ICO")
+	f.run("set-option", "-g", "side-status-width", "20")
+	rows := f.entry(t, 2)
+	if len(rows) != 2 {
+		t.Fatalf("repo beside icon draws %d rows, want 2: %q", len(rows), rows)
+	}
+	if got, want := plain(rows[0]), "2: ICO"; got != want {
+		t.Errorf("line 1 = %q, want %q (repo dropped, icon kept)", got, want)
+	}
+	if n := utf8.RuneCountInString(plain(rows[0])); n > 19 {
+		t.Errorf("line 1 is %d cells, want <= 19", n)
+	}
+}
+
+// An icon-only one-row window charges its icon and the space after it to the
+// title, so the long title is clipped and the row stays inside the sidebar.
+func TestSideStatusRowIconOnlyWidths(t *testing.T) {
+	f := newSideFixture(t)
+	f.plainWindow("2")
+	f.setW("2", "@window_icon_display", "ICON")
+	f.setW("2", "@window_label_rest_long", " "+strings.Repeat("t", 80))
+	for _, zoomed := range []bool{false, true} {
+		if zoomed {
+			f.zoom("2")
+		}
+		for _, width := range []int{20, cfgWidth, 60} {
+			f.run("set-option", "-g", "side-status-width", strconv.Itoa(width))
+			rows := f.entry(t, 2)
+			if len(rows) != 1 {
+				t.Fatalf("zoomed %v width %d: draws %d rows, want 1: %q", zoomed, width, len(rows), rows)
+			}
+			got := plain(rows[0])
+			if n := utf8.RuneCountInString(got); n > width-1 {
+				t.Errorf("zoomed %v width %d: row is %d cells, want <= %d: %q", zoomed, width, n, width-1, got)
+			}
+			if !strings.HasPrefix(got, "2: ICON t") {
+				t.Errorf("zoomed %v width %d: row = %q, want the title after the icon", zoomed, width, got)
+			}
+		}
 	}
 }
 
