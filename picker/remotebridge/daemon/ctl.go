@@ -277,7 +277,8 @@ var (
 
 // remoteToolSide is the tool key for crew dash as a tiled side split rather
 // than a float. A daemon that predates it answers `tool: unknown tool
-// "crew-dash-side"`, which the launcher keys its float fallback on.
+// "crew-dash-side"`, which the launcher reports as "reopen the bridge" (it
+// opens nothing: no launcher-side float retry).
 const remoteToolSide = "crew-dash-side"
 
 // The side shape's sizing, evaluated on the remote against the target pane's

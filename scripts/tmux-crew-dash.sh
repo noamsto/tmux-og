@@ -27,7 +27,8 @@
 # OG_BRIDGE_CTL_BIN is the test seam, and the raw placeholder is not executable.
 # The verb gets a trailing `toggle` only on a plain press or `--side --toggle`
 # (never --detached): the remote toggles the float (`--side --toggle` closes the
-# side pane only). A @bridge_win window lacking either option keeps the local path below.
+# side pane only). A @bridge_win window lacking either option: --side
+# notifies and opens nothing; a plain press keeps the local float path below.
 #
 # --side (#1185) opens the dash as a tiled split on the right of the pane instead
 # (label crew-dash-side, `crew dash --narrow` when this crew lists the flag), for
@@ -38,8 +39,9 @@
 # and a side dash coexist; --side never touches the float. `--side --toggle` closes a
 # visible side pane and leaves the float alone; a plain press toggles the float only. A mirror window sends the
 # `crew-dash-side` tool, so the REMOTE side gets the split too; a daemon older than
-# that tool answers `unknown tool`, and the script retries once with the `crew-dash`
-# float tool and tells the user. @remux_relaunch re-stamps the label and
+# that tool answers `unknown tool`, and the script tells the user to reopen the bridge
+# and opens nothing: the launcher never retries with the float tool (the daemon's own
+# no-fit fallback, a remote float when the remote window cannot hold the split, is unchanged). @remux_relaunch re-stamps the label and
 # re-execs the dash, so a remux restore keeps the pane findable. The pane carries
 # @pane_pref_width 32,50,80,80 and tmux-pane-pref-width resizes it back into 50..80
 # after a resize, a sibling close or a restore.
@@ -101,12 +103,12 @@ if [[ -n $bridge_win ]]; then
 		bridge_side() { if ((toggle)); then bridge_tool crew-dash-side toggle; else bridge_tool crew-dash-side; fi; }
 		if ((side)); then
 			if ! bridge_side; then
-				# A daemon older than crew-dash-side answers `unknown tool`: retry once with the float.
-				if [[ $err == *"unknown tool"* ]] && bridge_tool crew-dash; then
-					notify "no remote side panel yet, opened the crew dash float on the remote host"
-					exit 0
+				# A daemon older than crew-dash-side answers `unknown tool`; a float retry would cover the user's pane.
+				if [[ $err == *"unknown tool"* ]]; then
+					notify "no remote side panel: the mirror daemon predates crew-dash-side, reopen the bridge; opened nothing"
+				else
+					notify "could not open crew dash on the remote host: ${err//#/##}"
 				fi
-				notify "could not open crew dash on the remote host: ${err//#/##}"
 			fi
 		else
 			# toggle rides only a plain press; an empty array trips set -u on bash < 4.4.
@@ -124,8 +126,8 @@ open_side() {
 	local sid="" pid floating label grid ww pw pfl zoom w narrow=""
 	# A mirror window is daemon-owned: a local tiled pane would fight its layout mirroring.
 	if [[ -n $bridge_win ]]; then
-		notify "no side dash in a mirror window, opened the crew dash float instead"
-		return 1
+		notify "no side dash in a mirror window without a bridge pane or socket, opened nothing"
+		return 0
 	fi
 	while IFS='|' read -r pid floating label; do
 		[[ $floating != 1 && $label == "$SIDE_LABEL" ]] && sid=$pid
