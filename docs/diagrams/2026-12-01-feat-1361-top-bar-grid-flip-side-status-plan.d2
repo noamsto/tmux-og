@@ -1,0 +1,18 @@
+direction: down
+in: fast-path read {
+  label: "@og_side_status (marker)\n#{side-status} (live)\n#{side-status-width}\nnon-control client widths"
+}
+pick: lib-reflow.sh reflow_pick_side (NEW) {
+  label: "effective side = marker\n  else live side\nSIDEBAR = left|right\n  and tmux draws it\n  (no client, or max_cw > width)"
+}
+write: tmux-reflow-windows.sh writes {
+  label: "sidebar: status on\nunset status-format\nset side-status\n\ngrid: status N\nset status-format[1..4]\nunset side-status (marker set)"
+}
+key: @reflow_key (NEW token) {
+  label: "N:W:H            (unsupported / live off)\nN:W:H:off        (placement top)\nN:W:H:left:1     (sidebar)\nN:W:H:left:0     (requested, narrow)"
+}
+fix: no grid over the sidebar {
+  label: "divergence recomputes\ngrid clears side-status\nautofold uses the same gate"
+}
+in -> pick -> write -> fix
+pick -> key

@@ -147,6 +147,63 @@ row_width() {
 	[ "$REPLY_RESTS" = "40 20" ]
 }
 
+# reflow_pick_side MARKER LIVE_SIDE HAS_CLIENT MAX_CW SIDE_W
+
+@test "pick_side: marker left with live off keeps the sidebar" {
+	reflow_pick_side left off 0 "" ""
+	[ "$REPLY_SIDE" = left ]
+	[ "$REPLY_SIDEBAR" = 1 ]
+}
+
+@test "pick_side: empty marker with live left reconciles to the sidebar" {
+	reflow_pick_side "" left 0 "" ""
+	[ "$REPLY_SIDE" = left ]
+	[ "$REPLY_SIDEBAR" = 1 ]
+}
+
+@test "pick_side: empty marker with live off is the config-less default" {
+	reflow_pick_side "" off 0 "" ""
+	[ "$REPLY_SIDE" = off ]
+	[ "$REPLY_SIDEBAR" = 0 ]
+}
+
+@test "pick_side: both empty means the tmux has no side-status" {
+	reflow_pick_side "" "" 0 "" ""
+	[ -z "$REPLY_SIDE" ]
+	[ "$REPLY_SIDEBAR" = 0 ]
+}
+
+@test "pick_side: marker off wins over live off" {
+	reflow_pick_side off off 0 "" ""
+	[ "$REPLY_SIDE" = off ]
+	[ "$REPLY_SIDEBAR" = 0 ]
+}
+
+@test "pick_side: a client wider than side-status-width draws the sidebar" {
+	reflow_pick_side right off 1 200 36
+	[ "$REPLY_SIDE" = right ]
+	[ "$REPLY_SIDEBAR" = 1 ]
+}
+
+@test "pick_side: a client narrower than side-status-width falls back to the grid" {
+	reflow_pick_side right off 1 30 36
+	[ "$REPLY_SIDE" = right ]
+	[ "$REPLY_SIDEBAR" = 0 ]
+}
+
+@test "pick_side: a client exactly at side-status-width falls back to the grid" {
+	# tmux refuses the sidebar at client_width <= side-status-width.
+	reflow_pick_side right off 1 36 36
+	[ "$REPLY_SIDE" = right ]
+	[ "$REPLY_SIDEBAR" = 0 ]
+}
+
+@test "pick_side: no client attached keeps the sidebar mode" {
+	reflow_pick_side right off 0 "" 36
+	[ "$REPLY_SIDE" = right ]
+	[ "$REPLY_SIDEBAR" = 1 ]
+}
+
 # reflow_pick_layout FLOORS WANTS_LONG WANTS_SHORT TOTAL_LONG TOTAL_SHORT
 #                     TOTAL AVAILABLE ZOOM_EXTRA OVERHEAD SEP_WIDTH
 #                     MAX_WIN_LINES LONG_TRUNC_FLOOR

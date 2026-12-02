@@ -98,11 +98,10 @@ fi
 # stays inside that field.
 # @og_status_folded (prefix+Z, tmux-status-fold) is a closed token, as is
 # @og_side_status (the generator's global side-status marker: left|right|off,
-# unset on a tmux without side-status), which sits ahead of @bridge_nudge too.
-IFS='|' read -r win_count ATTACHED prev_key HEIGHT FOLDED ICON_REMOTE BRIDGE_HOSTS SIDE NUDGE < <(tmux display-message -t "$SESSION" -p '#{session_windows}|#{session_attached}|#{@reflow_key}|#{client_height}|#{@og_status_folded}|#{@icon_remote}|#{s/[|]/ /:@remote_bridge_hosts}|#{@og_side_status}|#{@bridge_nudge}' 2>/dev/null)
-# Sidebar mode: the window list lives in side-status, so the status bar keeps one line.
-SIDEBAR=0
-[[ $SIDE == left || $SIDE == right ]] && SIDEBAR=1
+# unset on a tmux without side-status). The session's live side-status and its
+# width follow it so a lost marker can still leave a drawn sidebar (#1361); all
+# three are closed tokens and sit ahead of @bridge_nudge too.
+IFS='|' read -r win_count ATTACHED prev_key HEIGHT FOLDED ICON_REMOTE BRIDGE_HOSTS SIDE LIVE_SIDE SIDE_W NUDGE < <(tmux display-message -t "$SESSION" -p '#{session_windows}|#{session_attached}|#{@reflow_key}|#{client_height}|#{@og_status_folded}|#{@icon_remote}|#{s/[|]/ /:@remote_bridge_hosts}|#{@og_side_status}|#{side-status}|#{side-status-width}|#{@bridge_nudge}' 2>/dev/null)
 # Height only gates the extra window row, so a size-neutral client (empty
 # client_height) falls back to the baseline cap instead of skipping the reflow
 # the way an empty width has to. Resolve it before it reaches the cache key so
@@ -113,15 +112,26 @@ SIDEBAR=0
 # a terminal. The passed width may be a control client's or another session's,
 # so it is only the fallback for a session with no real client attached (the
 # bridge daemon reflows its mirror session from outside any client).
-# session_attached gates the fork: only list clients when one is attached.
+# The widest real client gates the sidebar: tmux refuses it for a client no
+# wider than side-status-width, and the top bar is session-wide. session_attached
+# gates the fork: only list clients when one is attached.
+client_has=0
+client_max_cw=
 if [[ $ATTACHED =~ ^[1-9][0-9]*$ ]]; then
 	min_cw=
 	while IFS='|' read -r cw ctl; do
 		[[ $ctl == 1 || ! $cw =~ ^[1-9][0-9]*$ ]] && continue
+		client_has=1
 		if [[ -z $min_cw ]] || ((cw < min_cw)); then min_cw=$cw; fi
+		if [[ -z $client_max_cw ]] || ((cw > client_max_cw)); then client_max_cw=$cw; fi
 	done < <(tmux list-clients -t "$SESSION" -F '#{client_width}|#{client_control_mode}' 2>/dev/null)
 	[[ -n $min_cw ]] && WIDTH=$min_cw
 fi
+# Effective side-status and whether tmux draws the sidebar (#1361); see
+# reflow_pick_side for the rule. Every SIDEBAR consumer below uses this decision.
+reflow_pick_side "$SIDE" "$LIVE_SIDE" "$client_has" "$client_max_cw" "$SIDE_W"
+EFFECTIVE_SIDE=$REPLY_SIDE
+SIDEBAR=$REPLY_SIDEBAR
 # Remote-bridge resize nudge (#433): a mirror session carries @bridge_nudge —
 # the file its daemon's watcher stats each tick instead of forking a size
 # query — and this pass touches it on the way through, a cache hit included, so
@@ -133,11 +143,17 @@ fi
 if [[ -n $NUDGE ]]; then
 	touch -- "$NUDGE" 2>/dev/null || true
 fi
-# The marker joins the key only when set, so a tmux without side-status keeps
-# N:W:H (no trailing blank field). The activation reflow is not forced, so a
+# The key adds the mode only where it can change: a tmux without side-status
+# stays N:W:H, a bare marker `off` keeps N:W:H:off, and an effective left/right
+# keys the drawn side and the width gate (so a divergence misses the cache
+# instead of pinning a stale grid). The activation reflow is not forced, so a
 # placement change must change the key to reach a running session.
 cache_key="${win_count}:${WIDTH}:${HEIGHT}"
-[[ -n $SIDE ]] && cache_key+=":${SIDE}"
+if [[ $EFFECTIVE_SIDE == left || $EFFECTIVE_SIDE == right ]]; then
+	cache_key+=":${EFFECTIVE_SIDE}:${SIDEBAR}"
+elif [[ $SIDE == off ]]; then
+	cache_key+=":off"
+fi
 if ((! FORCE)) && [[ $cache_key == "$prev_key" ]]; then
 	log_enabled && log_event reflow event cache_hit wins "$win_count" width "$WIDTH" height "$HEIGHT" sess "$SESSION"
 	exit 0
@@ -405,7 +421,11 @@ done < <(tmux list-windows -t "$SESSION" -F "$FMT")
 # pre-lock snapshot: otherwise a later reflow at the stale count cache-hits on
 # content drawn for a different window set.
 applied_key="${total}:${WIDTH}:${HEIGHT}"
-[[ -n $SIDE ]] && applied_key+=":${SIDE}"
+if [[ $EFFECTIVE_SIDE == left || $EFFECTIVE_SIDE == right ]]; then
+	applied_key+=":${EFFECTIVE_SIDE}:${SIDEBAR}"
+elif [[ $SIDE == off ]]; then
+	applied_key+=":off"
+fi
 
 # Fixed icon-column width for the slot math below. The icon *content*
 # (@window_icon_padded) is owned solely by tmux-update-icons — don't write it
@@ -817,20 +837,18 @@ tmux_cmds+=("set -t '$SESSION' @reflow_lines '$status_lines'")
 ((status_lines == 1)) && status_word=on || status_word=$status_lines
 tmux_cmds+=("set -t '$SESSION' status $status_word")
 
-# side-status is only ever named when the marker says the tmux has it. A fold
-# hides the sidebar (the folded status-format[0] strip carries the windows); marker
-# `off` (placement switched to top) drops the session override so the global
-# `off` applies and the grid path below runs.
-case $SIDE in
-left | right)
-	if [[ $FOLDED == 1 ]]; then
-		tmux_cmds+=("set -t '$SESSION' side-status off")
-	else
-		tmux_cmds+=("set -t '$SESSION' side-status '$SIDE'")
-	fi
-	;;
-off) tmux_cmds+=("set -u -t '$SESSION' side-status") ;;
-esac
+# side-status is only ever named when the effective side or the marker says the
+# tmux has it. A fold hides the sidebar (the folded status-format[0] strip
+# carries the windows); a non-empty marker in grid mode drops the session
+# override so a stale sidebar cannot coexist with the grid (#1361), and marker
+# `off` lets the global `off` apply.
+if ((SIDEBAR)) && [[ $FOLDED == 1 ]]; then
+	tmux_cmds+=("set -t '$SESSION' side-status off")
+elif ((SIDEBAR)); then
+	tmux_cmds+=("set -t '$SESSION' side-status '$EFFECTIVE_SIDE'")
+elif [[ -n $SIDE ]]; then
+	tmux_cmds+=("set -u -t '$SESSION' side-status")
+fi
 
 # Single-line branch collapses into the same batch as an atomic unset of the
 # whole session-level status-format array. Doing this as one command matters:

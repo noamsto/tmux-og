@@ -219,6 +219,46 @@ reflow_clip_rests() {
 	REPLY_OK=1
 }
 
+# reflow_pick_side MARKER LIVE_SIDE HAS_CLIENT MAX_CW SIDE_W
+#
+# Decide the session's effective side-status and whether tmux will actually
+# draw the sidebar. The effective side is the global @og_side_status marker
+# when non-empty (it is the explicit user choice), else the session's live
+# #{side-status}: a live left/right wins, then a live off, else empty. A tmux
+# without side-status reads both empty and is left untouched. The sidebar is
+# drawn only when the effective side is left/right AND tmux draws it for at
+# least one attached non-control client (the widest one): with no client
+# attached the mode is kept, otherwise the widest client must be wider than
+# side-status-width (tmux refuses the sidebar at client_width <= side-status-width).
+#
+# Sets REPLY_SIDE (left|right|off|"") and REPLY_SIDEBAR (0|1).
+reflow_pick_side() {
+	local marker=$1 live_side=$2 has_client=$3 max_cw=$4 side_w=$5
+
+	if [[ -n $marker ]]; then
+		REPLY_SIDE=$marker
+	elif [[ $live_side == left || $live_side == right ]]; then
+		REPLY_SIDE=$live_side
+	elif [[ $live_side == off ]]; then
+		REPLY_SIDE=off
+	else
+		REPLY_SIDE=""
+	fi
+
+	REPLY_SIDEBAR=0
+	[[ $REPLY_SIDE == left || $REPLY_SIDE == right ]] || return 0
+	if ((has_client == 0)); then
+		REPLY_SIDEBAR=1
+		return 0
+	fi
+	# Normalize the possibly-empty fields for the arithmetic comparison.
+	[[ -n $max_cw ]] || max_cw=0
+	[[ -n $side_w ]] || side_w=0
+	if ((max_cw > side_w)); then
+		REPLY_SIDEBAR=1
+	fi
+}
+
 # reflow_pick_layout FLOORS WANTS_LONG WANTS_SHORT TOTAL_LONG TOTAL_SHORT
 #                     TOTAL AVAILABLE ZOOM_EXTRA OVERHEAD SEP_WIDTH
 #                     MAX_WIN_LINES LONG_TRUNC_FLOOR [RESTS_LONG SINGLE_CLIP_FLOOR]

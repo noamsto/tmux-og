@@ -566,7 +566,7 @@ The key-replay mode the user suggested as a second target was not added.
 | --- | --- |
 | Busy pane output and title churn alone | Remote-direct p99 0.6 ms |
 | `-B` monitor ticks | 4 jobs per 5 s (the 60 s `@og-project-tick` is priced in "Project tick cost (#1333)") |
-| `tmux-reflow-windows` | Cache hit (`@reflow_key` unchanged; the key is `win_count:WIDTH:HEIGHT`, plus `:<@og_side_status>` only when that marker is set, #1353): 1 `display-message` (+1 `list-clients` while a client is attached), ~7 ms. A full pass writes the per-window options in chunks of ~8 windows per tmux exec (#1118), so it still grows with window count, slowly: see "Reflow full-pass cost (#1110)" |
+| `tmux-reflow-windows` | Cache hit (`@reflow_key` unchanged; the key is `win_count:WIDTH:HEIGHT`, plus `:off` when the marker is `off`, or `:<side>:<0|1>` when the effective side is `left`/`right` (`:1` sidebar drawn, `:0` requested but no client wide enough → grid), #1353/#1361): 1 `display-message` (+1 `list-clients` while a client is attached), ~7 ms. A full pass writes the per-window options in chunks of ~8 windows per tmux exec (#1118), so it still grows with window count, slowly: see "Reflow full-pass cost (#1110)" |
 | Local `#()` status jobs | Plain local pane p99 3–10 ms with a status client attached |
 | `#()` jobs on a bridge-only host such as halo | Never run: control clients draw no status line |
 | `tmux-update-icons` job | Removing it entirely moves keystroke p95 by less than the harness's own run-to-run spread (see "`tmux-update-icons` cost (#1112)"). Its cost is client-side CPU, not server-thread time |
