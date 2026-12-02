@@ -380,7 +380,7 @@ tile_running() {
 # mirror_window MODE: mark the window a bridge mirror and stub the ctl, logging its
 # argv one word per line, every call appended. MODE: ok (exit 0); fail (a generic
 # error); old (a daemon predating crew-dash-side: that tool is `unknown tool`, the
-# rest succeed); oldfail (as old, but every other call fails too).
+# rest succeed).
 mirror_window() {
 	MIRROR_LOG="$BATS_TEST_TMPDIR/ctl.log"
 	: >"$MIRROR_LOG"
@@ -390,14 +390,12 @@ printf '%s\n' "\$@" >>"$MIRROR_LOG"
 case "${1:-ok}" in
 ok) exit 0 ;;
 fail) echo "boom" >&2; exit 1 ;;
-old | oldfail)
+old)
 	if [[ " \$* " == *" crew-dash-side "* ]]; then
 		echo 'tool: unknown tool "crew-dash-side"' >&2
 		exit 1
 	fi
-	[[ "${1:-ok}" == old ]] && exit 0
-	echo "boom" >&2
-	exit 1
+	exit 0
 	;;
 esac
 STUB
@@ -712,7 +710,7 @@ side_panes() {
 	[ "$(pane_count "$WIN")" -eq 2 ]
 	[ -z "$(side_panes)" ]
 	[ "$(grep -c '^new-pane ' "$OG_SHIM_LOG")" -eq 0 ]
-	[ "$(messages | grep -c 'no remote side panel yet')" -eq 0 ]
+	[ "$(messages | grep -c 'no remote side panel')" -eq 0 ]
 }
 
 @test "--side --toggle in a mirror window sends crew-dash-side with toggle and opens nothing locally" {
@@ -731,15 +729,39 @@ side_panes() {
 	assert_ctl_argv crew-dash-side
 }
 
-@test "--side in a mirror window falls back to the crew-dash float on an older daemon" {
+@test "--side in a mirror window on an older daemon opens nothing and says why" {
 	mirror_window old
 	run env OG_BRIDGE_CTL_BIN="$BIN_DIR/ctl" bash scripts/tmux-crew-dash.sh --side "$TILE"
 	[ "$status" -eq 0 ]
-	assert_ctl_argv crew-dash-side crew-dash
+	assert_ctl_argv crew-dash-side
 	[ "$(pane_count "$WIN")" -eq 2 ]
 	[ -z "$(side_panes)" ]
-	messages | grep -q 'no remote side panel yet, opened the crew dash float on the remote host'
+	[ "$(grep -c '^new-pane ' "$OG_SHIM_LOG")" -eq 0 ]
+	[ "$(messages | grep -c 'no remote side panel: the mirror daemon predates crew-dash-side, reopen the bridge; opened nothing')" -eq 1 ]
 	[ "$(messages | grep -c 'could not open crew dash')" -eq 0 ]
+}
+
+@test "--side twice in a mirror window on an older daemon never opens a float" {
+	mirror_window old
+	run env OG_BRIDGE_CTL_BIN="$BIN_DIR/ctl" bash scripts/tmux-crew-dash.sh --side "$TILE"
+	[ "$status" -eq 0 ]
+	run env OG_BRIDGE_CTL_BIN="$BIN_DIR/ctl" bash scripts/tmux-crew-dash.sh --side "$TILE"
+	[ "$status" -eq 0 ]
+	assert_ctl_argv crew-dash-side crew-dash-side
+	[ "$(pane_count "$WIN")" -eq 2 ]
+	[ "$(grep -c '^new-pane ' "$OG_SHIM_LOG")" -eq 0 ]
+	[ "$(messages | grep -c 'no remote side panel')" -eq 2 ]
+}
+
+@test "--side twice in a mirror window on a capable daemon sends crew-dash-side twice and never the float" {
+	mirror_window ok
+	run env OG_BRIDGE_CTL_BIN="$BIN_DIR/ctl" bash scripts/tmux-crew-dash.sh --side "$TILE"
+	[ "$status" -eq 0 ]
+	run env OG_BRIDGE_CTL_BIN="$BIN_DIR/ctl" bash scripts/tmux-crew-dash.sh --side "$TILE"
+	[ "$status" -eq 0 ]
+	assert_ctl_argv crew-dash-side crew-dash-side
+	[ "$(pane_count "$WIN")" -eq 2 ]
+	[ "$(grep -c '^new-pane ' "$OG_SHIM_LOG")" -eq 0 ]
 }
 
 @test "--side in a mirror window with a failing ctl reports it and does not retry" {
@@ -749,17 +771,7 @@ side_panes() {
 	[ "$(ctl_calls)" -eq 1 ]
 	assert_ctl_argv crew-dash-side
 	messages | grep -q 'could not open crew dash on the remote host: boom'
-	[ "$(messages | grep -c 'no remote side panel yet')" -eq 0 ]
-}
-
-@test "--side on an older daemon whose float retry also fails reports only the failure" {
-	mirror_window oldfail
-	run env OG_BRIDGE_CTL_BIN="$BIN_DIR/ctl" bash scripts/tmux-crew-dash.sh --side "$TILE"
-	[ "$status" -eq 0 ]
-	assert_ctl_argv crew-dash-side crew-dash
-	messages | grep -q 'could not open crew dash on the remote host: boom'
-	[ "$(messages | grep -c 'no remote side panel yet')" -eq 0 ]
-	[ "$(pane_count "$WIN")" -eq 2 ]
+	[ "$(messages | grep -c 'no remote side panel')" -eq 0 ]
 }
 
 @test "--side clamps the width to 80 on a very wide window and to 50 on a modest one" {
@@ -790,7 +802,9 @@ side_panes() {
 	run crew_dash --side "$TILE"
 	[ "$status" -eq 0 ]
 	[ -z "$(side_panes)" ]
-	messages | grep -q 'no side dash in a mirror window'
+	[ "$(pane_count "$WIN")" -eq 2 ]
+	[ "$(grep -c '^new-pane ' "$OG_SHIM_LOG")" -eq 0 ]
+	[ "$(messages | grep -c 'no side dash in a mirror window')" -eq 1 ]
 }
 
 @test "--detached stamps the float dash as a child of the target pane" {
