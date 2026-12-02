@@ -3032,6 +3032,9 @@ type outputSink struct {
 	// this sink writes to the renderer, so pumpInput can disambiguate an
 	// ESC[M report the bytes alone cannot (#814).
 	mouse mouseModeTracker
+	// bidi is the Router's tracker for this pane, set by Register; nil for a
+	// sink never registered.
+	bidi atomic.Pointer[bidiTracker]
 	// pred draws typed keys ahead of the remote's echo; nil means
 	// prediction is off and every pump path is the plain one. Pump-owned.
 	pred *predictor
@@ -3303,6 +3306,12 @@ func (s *outputSink) start(conn net.Conn) {
 					f.payload = s.pred.onOutput(f.payload)
 				}
 			case wire.FrameSeed:
+				// Last in the seed: render.Seed opens with ?1049l/?1049h, which
+				// the fork treats as a bidi save/restore, so earlier bytes would
+				// be undone. A mode the tracker knows overrides a token-set one.
+				if b := s.bidi.Load().seedBytes(); len(b) > 0 {
+					f.payload = append(slices.Clip(f.payload), b...)
+				}
 				// The seed leads with ?1049l, which ends a hold. Output
 				// discarded while held may have opened a region in kn that
 				// local tmux, in ground since the hold, never entered.
