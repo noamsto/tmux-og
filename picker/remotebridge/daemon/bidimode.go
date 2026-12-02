@@ -2,13 +2,24 @@ package daemon
 
 import (
 	"bytes"
+	"slices"
 	"strconv"
 	"sync/atomic"
 )
 
 // bidiCarryMax bounds the trailing partial escape sequence feed holds for the
 // next frame, like mouseModeCarryMax.
-const bidiCarryMax = 32
+const bidiCarryMax = 64
+
+// strKind values for the DCS header states and body; every other string kind is
+// its introducer byte, which is above these.
+const (
+	dcsEnter byte = iota + 1
+	dcsParam
+	dcsInter
+	dcsIgnore
+	dcsBody
+)
 
 // bidiState bits. One word, so the sink pump reading it lock-free never sees a
 // half-updated pair. A mode is "known" once the pane's stream set or reset it.
@@ -46,7 +57,7 @@ type bidiTracker struct {
 	cur     uint32
 	saved   uint32
 	screen  bidiScreen
-	strKind byte // introducer of the string body being skipped, 0 outside one
+	strKind byte // string being skipped: introducer byte or a dcs* state, 0 outside one
 	carry   []byte
 }
 
@@ -99,8 +110,11 @@ func (t *bidiTracker) feed(p []byte) {
 			break
 		}
 		switch b[i+1] {
-		case ']', 'P', '_', '^', 'X', 'k':
+		case ']', '_', '^', 'X', 'k':
 			t.strKind = b[i+1]
+			i += 2
+		case 'P':
+			t.strKind = dcsEnter
 			i += 2
 		case 'c':
 			t.cur = bidiKnownOff
@@ -121,16 +135,18 @@ func (t *bidiTracker) feed(p []byte) {
 	t.publish()
 }
 
-// skipString advances past a string body. Only DCS keeps ESC inside its body
-// and ends at ESC \; a trailing ESC is carried so an ST split across frames
-// lands. In every other string the fork's parser treats any ESC as the start of
-// a new escape, so the string ends there and the ESC is left for the main loop;
-// CAN and SUB end it too, and BEL ends an OSC.
+// skipString advances past a string body. A DCS header (dcsEnter..dcsIgnore)
+// ends on ESC, CAN or SUB like the other strings and moves to the body only
+// after its final byte. Inside the DCS body ESC takes the next byte with it
+// (the fork's dcs_escape) and only ESC \ ends it, so a doubled ESC \ from a
+// tmux passthrough does not; a trailing ESC is carried so an ST split across
+// frames lands. In every other string any ESC starts a new escape, so the
+// string ends there and the ESC is left for the main loop; CAN and SUB end it
+// too, and BEL ends an OSC.
 func (t *bidiTracker) skipString(b []byte, i int) int {
-	kind := t.strKind
 	for ; i < len(b); i++ {
 		c := b[i]
-		if kind == 'P' {
+		if t.strKind == dcsBody {
 			if c != 0x1b {
 				continue
 			}
@@ -142,6 +158,7 @@ func (t *bidiTracker) skipString(b []byte, i int) int {
 				t.strKind = 0
 				return i + 2
 			}
+			i++
 			continue
 		}
 		switch c {
@@ -152,46 +169,110 @@ func (t *bidiTracker) skipString(b []byte, i int) int {
 			t.strKind = 0
 			return i + 1
 		case 0x07:
-			if kind == ']' {
+			if t.strKind == ']' {
 				t.strKind = 0
 				return i + 1
 			}
+		}
+		if t.strKind < dcsBody {
+			t.strKind = dcsHeaderNext(t.strKind, c)
 		}
 	}
 	return len(b)
 }
 
-// csi parses the CSI at b[i:] and returns the index after it. ok is false when
-// the sequence is incomplete.
-func (t *bidiTracker) csi(b []byte, i int) (next int, ok bool) {
-	j := i + 2
-	for j < len(b) && b[j] >= 0x20 && b[j] <= 0x3f {
-		j++
+// dcsHeaderNext is the fork's dcs_enter/dcs_parameter/dcs_intermediate/
+// dcs_ignore tables for a byte that is not ESC, CAN or SUB.
+func dcsHeaderNext(kind, c byte) byte {
+	switch {
+	case kind == dcsIgnore:
+		return kind
+	case c >= 0x40 && c <= 0x7e:
+		return dcsBody
+	case c >= 0x20 && c <= 0x2f:
+		return dcsInter
+	case c < 0x30 || c > 0x3f:
+		return kind
+	case kind == dcsInter:
+		return dcsIgnore
+	case kind == dcsEnter && c == ':', kind == dcsParam && (c == ':' || c >= 0x3c):
+		return dcsIgnore
 	}
-	if j >= len(b) {
-		return 0, false
-	}
-	final := b[j]
-	if final < 0x40 || final > 0x7e {
-		return i + 1, true
-	}
-	params := b[i+2 : j]
-	if final == 'h' || final == 'l' {
-		t.modes(params, final == 'h')
-	}
-	return j + 1, true
+	return dcsParam
 }
 
-func (t *bidiTracker) modes(params []byte, on bool) {
-	private := len(params) > 0 && params[0] == '?'
-	if private {
-		params = params[1:]
+// csi parses the CSI at b[i:] and returns the index after it, following the
+// fork's csi_* tables: C0 bytes other than ESC/CAN/SUB run and the sequence
+// continues, 0x7f-0xff are ignored, a private marker is valid only as the first
+// byte, and an intermediate or a late marker sends the rest to csi_ignore. ok
+// is false when the sequence is incomplete.
+func (t *bidiTracker) csi(b []byte, i int) (next int, ok bool) {
+	const (
+		enter = iota
+		param
+		inter
+		ignore
+	)
+	var params []byte
+	private := false
+	valid := true
+	state := enter
+	for j := i + 2; j < len(b); j++ {
+		c := b[j]
+		switch {
+		case c == 0x1b:
+			return j, true
+		case c == 0x18 || c == 0x1a:
+			return j + 1, true
+		case c < 0x20 || c > 0x7e:
+		case c >= 0x40:
+			if valid && (c == 'h' || c == 'l') {
+				t.modes(params, private, c == 'h')
+			}
+			return j + 1, true
+		case c <= 0x2f:
+			valid = false
+			if state != ignore {
+				state = inter
+			}
+		case c >= 0x3c:
+			if state != enter {
+				valid = false
+				state = ignore
+				continue
+			}
+			private = c == '?'
+			valid = valid && private
+			state = param
+		default:
+			if state == inter || state == ignore {
+				valid = false
+				state = ignore
+				continue
+			}
+			state = param
+			params = append(params, c)
+		}
 	}
+	return 0, false
+}
+
+func (t *bidiTracker) modes(params []byte, private, on bool) {
+	var ns []int
 	for f := range bytes.SplitSeq(params, []byte{';'}) {
-		n, err := strconv.Atoi(string(f))
-		if err != nil {
+		if len(f) == 0 {
 			continue
 		}
+		if slices.ContainsFunc(f, func(c byte) bool { return c < '0' || c > '9' }) {
+			return
+		}
+		n, err := strconv.Atoi(string(f))
+		if err != nil {
+			return
+		}
+		ns = append(ns, n)
+	}
+	for _, n := range ns {
 		switch {
 		case !private && n == 8:
 			t.setMode(bidiKnownDirect, bidiDirect, on)

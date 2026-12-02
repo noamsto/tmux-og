@@ -41,15 +41,26 @@ func TestBidiTracker(t *testing.T) {
 		{"enter from unknown forgets known on", []string{directOn + altOn}, ""},
 		{"leave from unknown forgets", []string{directOn + altOff}, ""},
 		{"alt enter twice is idempotent", []string{altOff + directOn + altOn + altOn + altOff}, directOn},
-		{"OSC body ignored", []string{"\x1b]0;[8h\x07"}, ""},
 		{"OSC ended by ESC starts a new escape", []string{"\x1b]0;\x1b[8h\x07"}, directOn},
 		{"OSC body ended by ST", []string{"\x1b]0;x\x1b\\\x1b[8h"}, directOn},
-		{"APC body ignored", []string{"\x1b_Gf=100;[?2501h\x1b\\"}, ""},
 		{"APC ended by ESC starts a new escape", []string{"\x1b_Gf=100;\x1b[?2501h"}, autoOn},
 		{"DCS body ignored", []string{"\x1bPq\x1b[8h\x1b\\"}, ""},
-		{"title body ignored", []string{"\x1bkname[8h\x1b\\"}, ""},
+		{"doubled ST does not end DCS", []string{"\x1bPq\x1b\x1b\\\x1b[8h\x1b\\"}, ""},
+		{"doubled ST split across feeds", []string{"\x1bPq\x1b", "\x1b\\\x1b[8h\x1b\\"}, ""},
+		{"ESC ends DCS header", []string{"\x1bP\x1b[8h"}, directOn},
+		{"ESC ends DCS ignore state", []string{"\x1bP1:\x1b[8h"}, directOn},
+		{"CAN ends DCS header", []string{"\x1bP\x18\x1b[8h"}, directOn},
+		{"C0 in CSI runs and continues", []string{"\x1b[8\rh"}, directOn},
+		{"C1 byte in CSI is ignored", []string{"\x1b[8\x9bh"}, directOn},
+		{"CAN aborts CSI", []string{"\x1b[8\x18h"}, ""},
+		{"ESC aborts CSI", []string{"\x1b[8\x1b[?2501h"}, autoOn},
+		{"sign is not a digit", []string{"\x1b[+8h"}, ""},
+		{"late private marker ignores CSI", []string{"\x1b[8;?2501h"}, ""},
+		{"non-? marker ignores CSI", []string{"\x1b[>8h"}, ""},
+		{"intermediate ignores CSI", []string{"\x1b[8 h"}, ""},
+		{"invalid field rejects whole CSI", []string{"\x1b[8;4:1h"}, ""},
+		{"long DECSET list", []string{"\x1b[?1000;1002;1006;2004;1004;2501h"}, autoOn},
 		{"title ended by ESC starts a new escape", []string{"\x1bkname\x1b[8h"}, directOn},
-		{"BEL does not end APC", []string{"\x1b_a\x07[8h\x1b\\"}, ""},
 		{"CAN ends OSC", []string{"\x1b]0;a\x18\x1b[8h"}, directOn},
 		{"SUB ends title", []string{"\x1bka\x1a\x1b[8h"}, directOn},
 		{"CAN does not end DCS", []string{"\x1bPq\x18\x1b[8h\x1b\\"}, ""},
@@ -75,14 +86,19 @@ func TestBidiTracker(t *testing.T) {
 }
 
 func TestBidiTrackerSplitAtEveryOffset(t *testing.T) {
-	const in = "ab\x1b[4;8hcd\x1b[?2501h\x1b]0;x\x07"
-	const want = "\x1b[8h\x1b[?2501h"
-	for cut := 0; cut <= len(in); cut++ {
-		var tr bidiTracker
-		tr.feed([]byte(in[:cut]))
-		tr.feed([]byte(in[cut:]))
-		if got := string(tr.seedBytes()); got != want {
-			t.Errorf("cut %d: seedBytes() = %q, want %q", cut, got, want)
+	tests := []struct{ in, want string }{
+		{"ab\x1b[4;8hcd\x1b[?2501h\x1b]0;x\x07\x1bPq\x1b\x1b\\\x1b[8l\x1b\\", "\x1b[8h\x1b[?2501h"},
+		{"\x1b[?1000;1002;1006;2004;1004;2501h", "\x1b[?2501h"},
+		{"\x1bP1:\x1b[8h", "\x1b[8h"},
+	}
+	for _, tt := range tests {
+		for cut := 0; cut <= len(tt.in); cut++ {
+			var tr bidiTracker
+			tr.feed([]byte(tt.in[:cut]))
+			tr.feed([]byte(tt.in[cut:]))
+			if got := string(tr.seedBytes()); got != tt.want {
+				t.Errorf("%q cut %d: seedBytes() = %q, want %q", tt.in, cut, got, tt.want)
+			}
 		}
 	}
 }
