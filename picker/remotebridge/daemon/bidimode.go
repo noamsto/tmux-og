@@ -176,8 +176,7 @@ func (t *bidiTracker) csi(b []byte, i int) (next int, ok bool) {
 		return i + 1, true
 	}
 	params := b[i+2 : j]
-	switch {
-	case final == 'h' || final == 'l':
+	if final == 'h' || final == 'l' {
 		t.modes(params, final == 'h')
 	}
 	return j + 1, true
