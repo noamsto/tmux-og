@@ -93,14 +93,15 @@ func newSideRowPieces(base string) sideRowPieces {
 }
 
 // sideRow is one window's entry. A window with no line-1 metadata (codename,
-// repo tag, host tag, issue id, icon, age, PR chip) takes one row, "N: title".
-// Any metadata gives it two: line 1 is the identity and status (index, codename,
-// repo, host, issue id, icon, zoom, age, PR chip) and line 2 the title, indented
-// to start under line 1's text. The choice is a function of the window's stamps
+// repo tag, host tag, issue id, age, PR chip) takes one row, "N: <icon> title",
+// the icon only when it is set. Any metadata gives it two: line 1 is the
+// identity and status (index, codename, repo, host, issue id, icon, zoom, age,
+// PR chip) and line 2 the title, indented to start under line 1's text. The choice is a function of the window's stamps
 // alone, so resizing the sidebar or retitling a window never reshapes the list.
 // Zoom is not metadata: reflow stamps no zoom option and the flag toggles live,
 // so on a one-row window the marker follows the title and is charged to its
-// budget instead.
+// budget instead. The icon is not metadata either: it never changes the row
+// count, so a window whose foreground process gains or loses one keeps its shape.
 //
 // Every row carries its own range so a click on any of them selects the window;
 // list=focus opens the entry's first row and list=on closes its last, so the
@@ -115,9 +116,7 @@ func newSideRowPieces(base string) sideRowPieces {
 // chip) is never what tmux cuts and the repo tag is never the lone casualty
 // that would leave a bare index. Only the always-kept segments (index, codename,
 // host, issue id, icon, age, chip, and a repo tag that is line 1's only segment)
-// can still overflow, on a sidebar narrower than they are. The row shape follows
-// window state including the icon, so a window whose foreground process gains or
-// loses an icon changes between one and two rows.
+// can still overflow, on a sidebar narrower than they are.
 func sideRow(current bool) string {
 	open := "#[range=window|#{window_index}]#[nobold]"
 	open2 := open
@@ -139,11 +138,12 @@ func sideRow(current bool) string {
 	suffix := idGap + "#{@window_icon_display}" + sideZoom + age + p.chip
 	// The zoom marker is left out of the metadata tests below: it never makes a
 	// window two-row, nor lets the lone repo tag drop.
-	suffixMeta := idGap + "#{@window_icon_display}" +
-		"#{?#{@window_claude_ago}, #{@window_claude_ago},}" + p.chipPlain
+	suffixMeta := "#{?#{@window_claude_ago}, #{@window_claude_ago},}" + p.chipPlain
 	suffixPlain := idGap + "#{@window_icon_display}" + sideZoom +
 		"#{?#{@window_claude_ago}, #{@window_claude_ago},}" + p.chipPlain
-	otherMeta := p.codenamePlain + p.hostPlain + id + suffixMeta
+	// The icon stays a line-1 segment here, so a repo tag beside only an icon drops
+	// on overflow.
+	otherMeta := p.codenamePlain + p.hostPlain + id + "#{@window_icon_display}" + suffixMeta
 	meta := p.codenamePlain + p.repoPlain + p.hostPlain + id + suffixMeta
 
 	used := "#{e|+:#{w:#{window_index}: " + p.codenamePlain + p.repoPlain + p.hostPlain + id + "}," +
@@ -153,13 +153,18 @@ func sideRow(current bool) string {
 	// The title's leading space (reflow's rest after an issue id) is trimmed so
 	// the indent alone positions it.
 	budget2 := "#{e|-:#{e|-:#{side-status-width},2},#{w:#{window_index}: }}"
-	budget1 := "#{e|-:" + budget2 + ",#{w:" + sideZoom + "}}"
+	// The one-row icon sits right after "N: " and its cell and following space are
+	// charged to the title. The probe is the icon without its colour restore, which
+	// has no width.
+	iconProbe := "#{@window_icon_display}#{?#{@window_icon_display}, ,}"
+	iconDrawn := iconProbe + base
+	budget1 := "#{e|-:" + budget2 + ",#{e|+:#{w:" + sideZoom + "},#{w:" + iconProbe + "}}}"
 	titleOf := func(budget string) string {
 		return "#{?#{e|<:" + budget + ",2},,#{=/" + budget + "/…:#{s/^ //:#{@window_label_rest_long}}}}"
 	}
 	pad := "#{s/./ /:#{window_index}: }"
 
-	one := open + base + "#{window_index}: " + titleOf(budget1) + sideZoom + end2 + "#[nl]"
+	one := open + base + "#{window_index}: " + iconDrawn + titleOf(budget1) + sideZoom + end2 + "#[nl]"
 	line1 := open + base + "#{window_index}: " + p.codename + repo + p.host +
 		idStyle + id + tail + suffix + end + "#[nl]"
 	line2 := open2 + base + pad + titleOf(budget2) + end2 + "#[nl]"
