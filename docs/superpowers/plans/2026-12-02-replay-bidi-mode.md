@@ -47,7 +47,7 @@ off replays as off — and the window between control attach and sink registrati
 
 Bidi is per screen: entering the alternate screen saves `MODE_BIDI*` and
 clears them (`screen_alternate_on`), leaving restores them (`screen_alternate_off`);
-`screen_write_reset` (DECSTR, `CSI ! p`) and RIS clear them; `respawn-pane`
+`screen_write_reset` (reached by RIS only: the fork has no DECSTR entry) clears them; `respawn-pane`
 (`screen_reinit`) clears them with no bytes in `%output` (documented gap).
 
 ## Design
@@ -97,7 +97,7 @@ clears them (`screen_alternate_on`), leaving restores them (`screen_alternate_of
 ## Steps (each green: `cd picker && go test -race ./remotebridge/...`)
 
 1. Red→green `bidimode_test.go`: set/clear Direct and Auto; `4;8` combined; every
-   split offset; `CSI ? 8 h` ignored; RIS and DECSTR clear; alt enter hides main
+   split offset; `CSI ? 8 h` ignored; RIS clears, DECSTR is dropped; alt enter hides main
    value (effective off) and leave restores; alt toggle while in alt; mode text
    inside OSC/APC bodies ignored; never-seen → `seedBytes()` empty (pins today's
    behaviour for the gap).

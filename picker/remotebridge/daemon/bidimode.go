@@ -43,11 +43,11 @@ const (
 type bidiTracker struct {
 	state atomic.Uint32
 
-	cur    uint32
-	saved  uint32
-	screen bidiScreen
-	inStr  bool
-	carry  []byte
+	cur     uint32
+	saved   uint32
+	screen  bidiScreen
+	strKind byte // introducer of the string body being skipped, 0 outside one
+	carry   []byte
 }
 
 // seedBytes returns the replay for every known mode, empty when none is known.
@@ -77,7 +77,7 @@ func bidiFinal(on bool) byte {
 
 // feed consumes p. A partial sequence at the end is carried into the next feed.
 func (t *bidiTracker) feed(p []byte) {
-	if len(t.carry) == 0 && !t.inStr && bytes.IndexByte(p, 0x1b) < 0 {
+	if len(t.carry) == 0 && t.strKind == 0 && bytes.IndexByte(p, 0x1b) < 0 {
 		return
 	}
 	b := p
@@ -86,7 +86,7 @@ func (t *bidiTracker) feed(p []byte) {
 		t.carry = nil
 	}
 	for i := 0; i < len(b); {
-		if t.inStr {
+		if t.strKind != 0 {
 			i = t.skipString(b, i)
 			continue
 		}
@@ -100,7 +100,7 @@ func (t *bidiTracker) feed(p []byte) {
 		}
 		switch b[i+1] {
 		case ']', 'P', '_', '^', 'X', 'k':
-			t.inStr = true
+			t.strKind = b[i+1]
 			i += 2
 		case 'c':
 			t.cur = bidiKnownOff
@@ -121,22 +121,40 @@ func (t *bidiTracker) feed(p []byte) {
 	t.publish()
 }
 
-// skipString advances past a string body to its BEL or ESC \ terminator, or to
-// the end of b; a trailing ESC is carried so an ST split across frames lands.
+// skipString advances past a string body. Only DCS keeps ESC inside its body
+// and ends at ESC \; a trailing ESC is carried so an ST split across frames
+// lands. In every other string the fork's parser treats any ESC as the start of
+// a new escape, so the string ends there and the ESC is left for the main loop;
+// CAN and SUB end it too, and BEL ends an OSC.
 func (t *bidiTracker) skipString(b []byte, i int) int {
+	kind := t.strKind
 	for ; i < len(b); i++ {
-		switch b[i] {
-		case 0x07:
-			t.inStr = false
-			return i + 1
-		case 0x1b:
+		c := b[i]
+		if kind == 'P' {
+			if c != 0x1b {
+				continue
+			}
 			if i+1 >= len(b) {
 				t.carryTail(b, i)
 				return len(b)
 			}
 			if b[i+1] == '\\' {
-				t.inStr = false
+				t.strKind = 0
 				return i + 2
+			}
+			continue
+		}
+		switch c {
+		case 0x1b:
+			t.strKind = 0
+			return i
+		case 0x18, 0x1a:
+			t.strKind = 0
+			return i + 1
+		case 0x07:
+			if kind == ']' {
+				t.strKind = 0
+				return i + 1
 			}
 		}
 	}
@@ -159,8 +177,6 @@ func (t *bidiTracker) csi(b []byte, i int) (next int, ok bool) {
 	}
 	params := b[i+2 : j]
 	switch {
-	case final == 'p' && string(params) == "!":
-		t.cur = bidiKnownOff
 	case final == 'h' || final == 'l':
 		t.modes(params, final == 'h')
 	}
