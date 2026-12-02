@@ -40,7 +40,8 @@ jobs:
             runner: macos-15
             eval-workers: 2
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30
+    # A nixpkgs bump rebuilds both tmux versions from source on darwin, past 30m.
+    timeout-minutes: 60
     env:
       NIX_CONFIG: accept-flake-config = true
     steps:
