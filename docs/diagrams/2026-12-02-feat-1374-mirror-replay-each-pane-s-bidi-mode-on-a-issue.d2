@@ -1,0 +1,11 @@
+direction: down
+host: host pane (program sent CSI 8 h once) {
+  tmux: tmux fork\nMODE_BIDI in pane mode
+}
+fmt: "#{pane_private_modes}\nlists no 8 / 2501"
+seed: seed.go PaneSeeds -> render.Seed\nbidi set-only from tokens
+mirror: mirror pane after reattach / reseed\nbidi mode lost
+host.tmux -> fmt: no format exposes bidi
+fmt -> seed: tokens absent
+seed -> mirror: no bidi byte
+mirror.style.stroke: red

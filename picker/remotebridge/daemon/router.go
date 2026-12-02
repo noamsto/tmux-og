@@ -48,6 +48,10 @@ type Router struct {
 	// deferred image replay is owed; written once by runMirror before any sink
 	// exists, read by sink construction. nil builds sinks with no retry hook.
 	gfxWake func()
+	// bidi holds one tracker per remote pane id, created on first sight and
+	// never deleted: pane ids are not reused and an entry is a word plus a
+	// small carry.
+	bidi map[string]*bidiTracker
 }
 
 func NewRouter() *Router {
@@ -59,6 +63,7 @@ func NewRouter() *Router {
 		excluded:             map[string]struct{}{},
 		excludeOnUnregister:  map[string]struct{}{},
 		routeDropLogged:      map[string]struct{}{},
+		bidi:                 map[string]*bidiTracker{},
 		pendingLifetime:      routerPendingLifetime,
 		goneLifetime:         routerGoneLifetime,
 	}
@@ -71,6 +76,9 @@ func (r *Router) Register(paneID string, sink io.Writer) {
 		delete(r.gone, paneID)
 	}
 	r.sinks[paneID] = sink
+	if s, ok := sink.(*outputSink); ok {
+		s.bidi.Store(r.bidiLocked(paneID))
+	}
 	delete(r.excluded, paneID)
 	delete(r.excludeOnUnregister, paneID)
 	p := r.pending[paneID]
@@ -170,6 +178,7 @@ type ownedWriter interface {
 
 func (r *Router) Route(paneID string, data []byte) {
 	r.mu.Lock()
+	r.bidiLocked(paneID).feed(data)
 	sink, registered := r.sinks[paneID]
 	reason := ""
 	if registered {
@@ -212,6 +221,15 @@ func (r *Router) Route(paneID string, data []byte) {
 	if reason != "" {
 		logDrop(paneID, 1, reason)
 	}
+}
+
+func (r *Router) bidiLocked(paneID string) *bidiTracker {
+	t := r.bidi[paneID]
+	if t == nil {
+		t = &bidiTracker{}
+		r.bidi[paneID] = t
+	}
+	return t
 }
 
 func (r *Router) writeLocked(sink io.Writer, data []byte) {
