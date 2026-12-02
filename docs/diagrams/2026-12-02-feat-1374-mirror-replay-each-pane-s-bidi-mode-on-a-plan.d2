@@ -1,0 +1,12 @@
+direction: down
+host: host pane %output
+route: Router.Route {
+  tr: bidiTracker per pane (new)\nCSI 8 / ?2501, alt screen, RIS
+}
+sink: outputSink pump (FrameSeed)\nappends tracker state at end of seed (new)
+mirror: mirror pane: bidi on / off replayed
+host -> route
+route.tr -> sink: Register hands tracker (new)
+sink -> mirror
+route.tr.style.stroke: green
+sink.style.stroke: green
