@@ -6,8 +6,17 @@ match_commands = ["agy"]
 # "? for shortcuts" when the turn ends.
 state = "processing"
 priority = 100
-region = "last_lines:8"
+region = "last_lines:12"
 contains = ["esc to cancel"]
+not = [{ contains = ["run this command?", "no, cancel"] }]
+
+[[rules]]
+# Tool-approval dialog. The footer still reads "esc to cancel" while it is
+# open, so the processing rule above rejects it.
+state = "waiting"
+priority = 80
+region = "last_lines:12"
+contains = ["run this command?", "no, cancel"]
 
 [[rules]]
 state = "idle"

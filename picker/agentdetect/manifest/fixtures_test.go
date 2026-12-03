@@ -50,6 +50,7 @@ func TestFixtures(t *testing.T) {
 		{"grok_idle_yes_prose.txt", "grok", "idle"},
 		{"agy_processing.txt", "agy", "processing"},
 		{"agy_idle.txt", "agy", "idle"},
+		{"agy_waiting.txt", "agy", "waiting"},
 	}
 	for _, c := range cases {
 		t.Run(c.file, func(t *testing.T) {
