@@ -72,8 +72,9 @@ contains = ["→"]
 [[rules]]
 # Grok Build: the footer reads "Ctrl+c:cancel" only while a turn is in
 # flight. It is gone once the composer is idle. The folder-trust prompt
-# ("Do you trust the contents…") never shows it. Anchor on both button rows (the title can scroll out of the 8-line region), not
-# "Yes, proceed": assistant prose can say "Yes, proceeding".
+# ("Do you trust the contents…") never shows it. The trust rules match both
+# button rows: "Yes, proceed" alone also appears in assistant prose, and the
+# dialog title can scroll out of the 8-line region.
 state = "processing"
 priority = 100
 region = "last_lines:8"
