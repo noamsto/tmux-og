@@ -1,5 +1,5 @@
 id = "cursor"
-match_commands = ["cursor-agent"]
+match_commands = ["cursor-agent", "grok", "agent-host"]
 
 [[rules]]
 # Older TUI (≤2026.07.23): braille spinner line above the input bar.
@@ -68,3 +68,29 @@ state = "idle"
 priority = 10
 region = "last_lines:6"
 contains = ["→"]
+
+[[rules]]
+# Grok Build: the footer reads "Ctrl+c:cancel" only while a turn is in
+# flight. It is gone once the composer is idle. The folder-trust prompt
+# ("Yes, proceed") never shows it.
+state = "processing"
+priority = 100
+region = "last_lines:8"
+contains = ["ctrl+c:cancel"]
+not = [{ regex = 'yes, proceed' }]
+
+[[rules]]
+# Folder-trust prompt. Not Cursor's "Proceed (y)" line.
+state = "waiting"
+priority = 80
+region = "last_lines:8"
+regex = 'yes, proceed'
+
+[[rules]]
+# Composer arrow. The trust prompt has no ❯. A live turn still draws ❯,
+# but it also keeps "Ctrl+c:cancel", which this rule rejects.
+state = "idle"
+priority = 10
+region = "last_lines:6"
+contains = ["❯"]
+not = [{ regex = 'yes, proceed|ctrl\+c:cancel' }]

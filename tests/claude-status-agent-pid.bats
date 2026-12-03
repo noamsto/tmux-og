@@ -175,6 +175,13 @@ dead_pid() {
 	[ -n "$(pane_val 7 agent_pid)" ]
 }
 
+@test "agent_pid: versioned agent-host comm matches" {
+	printf '801 agent-host-2.0.|not-an-agent\n' >"$PS_TABLE"
+	run bash "$CSU" processing --pane %7
+	[ "$status" -eq 0 ]
+	[ -n "$(pane_val 7 agent_pid)" ]
+}
+
 @test "agent_pid: a full-path comm (darwin) and a truncated name match by basename" {
 	printf '801 /nix/store/abc-claude/bin/claude|x\n' >"$PS_TABLE"
 	run bash "$CSU" processing --pane %7

@@ -44,6 +44,11 @@ func TestFixtures(t *testing.T) {
 		{"cursor_reject_feedback.txt", "cursor-agent", "waiting"},
 		{"pi_working.txt", "pi", "processing"},
 		{"pi_idle.txt", "pi", "idle"},
+		{"grok_processing.txt", "grok", "processing"},
+		{"grok_waiting.txt", "grok", "waiting"},
+		{"grok_idle.txt", "grok", "idle"},
+		{"agy_processing.txt", "agy", "processing"},
+		{"agy_idle.txt", "agy", "idle"},
 	}
 	for _, c := range cases {
 		t.Run(c.file, func(t *testing.T) {

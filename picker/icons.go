@@ -19,6 +19,9 @@ func applyConfig() error {
 var iconMap = map[string]string{
 	// Custom / project-specific
 	"claude":          "🧠",
+	"grok":            "🧊",
+	"agent-host":      "🧊",
+	"agy":             "🛸",
 	"amp":             "⚡",
 	"nh":              "❄",
 	"process-compose": "⚙",

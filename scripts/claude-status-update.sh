@@ -90,12 +90,16 @@ normalize_wrapped_cmd() {
 }
 
 # is_agent_cmd NAME_OR_PATH — 0 when its basename, unwrapped, is an agent
-# command. comm may be a full path (darwin) or cut at 15 chars (linux). REPLY
-# is local: normalize_wrapped_cmd would otherwise clobber the caller's result.
+# command, or matches agent-host-* (the versioned agent-host binary). comm may
+# be a full path (darwin) or cut at 15 chars (linux). REPLY is local:
+# normalize_wrapped_cmd would otherwise clobber the caller's result.
 is_agent_cmd() {
 	local REPLY c="${1##*/}"
 	[[ -n $c ]] || return 1
 	normalize_wrapped_cmd "$c"
+	if [[ $REPLY == agent-host-* ]]; then
+		return 0
+	fi
 	case " $AGENT_COMMANDS " in
 	*" $REPLY "*) return 0 ;;
 	esac

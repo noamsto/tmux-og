@@ -1,0 +1,41 @@
+direction: down
+
+classes: {
+  new: {
+    style.stroke: green
+  }
+}
+
+match: Command match {
+  cursor: "cursor.toml\ncursor-agent, grok, agent-host"
+  fold: "agent-host-* → agent-host\nForCommand, procName, shell, icons"
+  agy: "agy.toml" {
+    class: new
+  }
+  cursor -> fold
+  agy -> fold
+}
+
+state: TUI state {
+  fixtures: "captured fixtures\nprocessing, waiting, idle"
+  rules: "rules taken from those frames" {
+    class: new
+  }
+  fixtures -> rules
+}
+
+icons: Icons {
+  ice: "grok and agent-host\nuse the cursor icon"
+  ufo: "agy uses 🛸" {
+    class: new
+  }
+}
+
+unchanged: Left as they are {
+  hooks: "cursor hooks.json\nalready covers grok"
+  paste: "paste and S-Enter\nstay cursor-less"
+  agyhook: "agy hooks wait\non hookyard#325"
+}
+
+match -> state -> icons
+icons -> unchanged

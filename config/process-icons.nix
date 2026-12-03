@@ -9,6 +9,9 @@
   claude = "🧠";
   codex = "🤖";
   "cursor-agent" = "🧊";
+  grok = "🧊";
+  "agent-host" = "🧊";
+  agy = "🛸";
   agent = "🧊"; # cursor-agent binary name
   pi = "🥧";
   opencode = "🧩";

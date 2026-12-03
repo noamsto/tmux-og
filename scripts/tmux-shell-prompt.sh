@@ -62,6 +62,10 @@ pcc="$REPLY"
 [[ -n $pcc ]] || exit 0
 
 # A nested prompt inside a live agent keeps the agent as the foreground command.
+# agent-host-* is the versioned agent-host binary, same as a listed command.
+if [[ $pcc == agent-host-* ]]; then
+	exit 0
+fi
 case " $AGENT_COMMANDS " in
 *" $pcc "*) exit 0 ;;
 *) : ;;
@@ -106,6 +110,10 @@ still_has_agent=""
 while IFS='|' read -r p_id p_cmd; do
 	[[ -n $p_id ]] || continue
 	normalize_wrapped_cmd "$p_cmd"
+	if [[ $REPLY == agent-host-* ]]; then
+		still_has_agent=1
+		break
+	fi
 	case " $AGENT_COMMANDS " in *" $REPLY "*)
 		still_has_agent=1
 		break

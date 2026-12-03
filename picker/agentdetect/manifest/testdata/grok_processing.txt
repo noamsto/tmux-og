@@ -1,0 +1,8 @@
+  /tmp/og-work-ohkzzJ                                                       0 / 256k │ [Dashboard]
+     ❯ Reply with the single word pong.                                                  9:43 PM
+   ⠦ Waiting for response… 0.3s                                                        0.3s [stop]
+                                                                Run /doctor for details and fixes
+  ╭──────────────────────────────────────────────────────────────────────────────────────────────╮
+  │ ❯                                                                                            │
+  ╰────────────────────────────────────────────────────────────── Grok 4.7 (high) · auto-review ─╯
+  Shift+Tab:mode  │  Ctrl+c:cancel  │  Ctrl+x:shortcuts                                  [unified]
