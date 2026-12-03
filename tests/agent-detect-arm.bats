@@ -13,7 +13,7 @@ setup() {
 	cat >"$FAKEBIN/tmux" <<-EOF
 		#!/bin/sh
 		case "\$*" in
-		*"list-panes"*) printf '%%3|codex|0\n%%5|fish|0\n%%7|.claude-wrapped|0\n%%9|.nvim-wrapped|0\n' ;;
+		*"list-panes"*) printf '%%3|codex|0\n%%5|fish|0\n%%7|.claude-wrapped|0\n%%9|.nvim-wrapped|0\n%%11|agent-host-2.0.9-linux-x86_64|0\n' ;;
 		*"pipe-pane"*) echo "\$@" >>"$BATS_TEST_TMPDIR/pipe.log" ;;
 		esac
 	EOF
@@ -63,7 +63,9 @@ setup() {
 @test "raw unsubstituted AGENT_COMMANDS placeholder matches no command" {
 	run bash -c 'unset AGENT_COMMANDS; source scripts/tmux-update-icons.sh; arm_agent_detect'
 	[ "$status" -eq 0 ]
-	[ ! -s "$BATS_TEST_TMPDIR/pipe.log" ]
+	# The versioned agent-host pane (%11) matches by prefix, not by the list.
+	run grep -qE 'pipe-pane.*%(3|5|7|9) ' "$BATS_TEST_TMPDIR/pipe.log"
+	[ "$status" -ne 0 ]
 }
 
 @test "throttle: sweep is skipped on a non-multiple-of-5 second" {
@@ -109,4 +111,10 @@ setup() {
 	# output redirect rather than asserting on $status.
 	run bash -c 'export CLAUDE_NOW=101; unset OG_TICK_SWEEP; source scripts/tmux-update-icons.sh; main --sweep >/dev/null 2>&1'
 	[ ! -s "$BATS_TEST_TMPDIR/pipe.log" ]
+}
+
+@test "arms pipe-pane for a versioned agent-host pane" {
+	run bash -c 'source scripts/tmux-update-icons.sh; arm_agent_detect'
+	[ "$status" -eq 0 ]
+	grep -q 'pipe-pane.*%11.*agent-detect 11' "$BATS_TEST_TMPDIR/pipe.log"
 }

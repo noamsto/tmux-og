@@ -72,19 +72,20 @@ contains = ["→"]
 [[rules]]
 # Grok Build: the footer reads "Ctrl+c:cancel" only while a turn is in
 # flight. It is gone once the composer is idle. The folder-trust prompt
-# ("Yes, proceed") never shows it.
+# ("Do you trust the contents…") never shows it. Anchor on that title, not
+# "Yes, proceed": assistant prose can say "Yes, proceeding".
 state = "processing"
 priority = 100
 region = "last_lines:8"
 contains = ["ctrl+c:cancel"]
-not = [{ regex = 'yes, proceed' }]
+not = [{ contains = ["trust the contents of this directory"] }]
 
 [[rules]]
 # Folder-trust prompt. Not Cursor's "Proceed (y)" line.
 state = "waiting"
 priority = 80
 region = "last_lines:8"
-regex = 'yes, proceed'
+contains = ["trust the contents of this directory"]
 
 [[rules]]
 # Composer arrow. The trust prompt has no ❯. A live turn still draws ❯,
@@ -93,4 +94,4 @@ state = "idle"
 priority = 10
 region = "last_lines:6"
 contains = ["❯"]
-not = [{ regex = 'yes, proceed|ctrl\+c:cancel' }]
+not = [{ regex = 'trust the contents of this directory|ctrl\+c:cancel' }]

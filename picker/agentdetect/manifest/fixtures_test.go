@@ -47,6 +47,7 @@ func TestFixtures(t *testing.T) {
 		{"grok_processing.txt", "grok", "processing"},
 		{"grok_waiting.txt", "grok", "waiting"},
 		{"grok_idle.txt", "grok", "idle"},
+		{"grok_idle_yes_prose.txt", "grok", "idle"},
 		{"agy_processing.txt", "agy", "processing"},
 		{"agy_idle.txt", "agy", "idle"},
 	}
