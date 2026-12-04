@@ -34,7 +34,7 @@ type listItem struct {
 	isHeader       bool   // session header row
 	isColumnHeader bool   // the session list's glyph column-label row
 	isZoxideHeader bool   // the "── New session ──" divider
-	isRemoteHeader bool   // the "── Remote ──" divider
+	isRemoteHeader bool   // a Remote-section divider: "Remote", or a host scope's "Not attached"
 	// headerLabel/headerIcon let renderList rebuild a section divider at the
 	// real popup width, which the collectors do not know.
 	headerLabel string
@@ -65,7 +65,7 @@ type listItem struct {
 	remoteTailscaleCheck     bool              // remote host row: a Tailscale ACL "check" blocked the probe — Enter must refuse to act, like remoteInert; og-remote-auth cannot clear this
 	remoteTailscaleURL       string            // remote host row: the login URL captured from the probe's stdout, if any — supplementary only, may be stale
 	remoteUnreachable        bool              // remote session row: cached rows of a host the probe just confirmed down — Enter still tries (unchanged), but markable refuses to mark it; also set on that host's row, where it withholds the zoxide section
-	remoteMirrorTarget       string            // remote session row: local mirror session name already open for this host+session (host/all scope only, synthesized by scopedItems from m.mirrors) — Enter switches here instead of opening a duplicate
+	remoteMirrorTarget       string            // remote session row: local mirror session name already open for this host+session (all-hosts scope only, synthesized by scopedItems from m.mirrors) — Enter switches here instead of opening a duplicate
 	remoteWindowID           string            // remote window row: tmux @N of the window on the remote
 	remoteWindowIndex        int               // remote window row: window index on the remote
 	remoteSessionID          string            // remote window row: tmux $N of the owning session; session row: the live probe's (or, for a mirror row, its host row's) $N — the kill targets it instead of the raw name, and a cached row has none
@@ -75,6 +75,11 @@ type listItem struct {
 	remoteWindowPane         string            // remote window row: the window's active pane id (%N) from the live probe; a cached row has none
 	remoteWindowName         string            // remote window row: render-safe window name (probekit.DisplayName)
 	remoteLive               bool              // remote window row: returned by this popup's probe, not read from the cache — only a live row may be killed
+	remoteNote               string            // remote host/session row: the dim trailing note, kept so a host scope can re-render the row flat
+	remoteDim                bool              // remote session row: the name is dimmed too (a cached row no probe just confirmed)
+	remoteHostOK             bool              // remote host row: the probe answered live — the row only repeats the scope, so a host scope drops it
+	nameW                    int               // column header: width of the session-name column, which a host scope aligns its remote rows to
+	hostW                    int               // column header: width of the Host column (0 when no mirror exists)
 }
 
 // scopeKind selects which sessions Tab's host scope shows.
@@ -2885,13 +2890,18 @@ func hostSet(hosts []string) map[string]bool {
 }
 
 // scopedItems builds the list for a host scope: the local sessions that mirror
-// a matching host, then the Remote section assembled one host block at a time.
-// The local zoxide rows never appear here — they create sessions on this
-// machine. A single-host scope in session mode ends with that host's own
-// remote zoxide dirs instead (remoteZoxideRows); all-hosts scope has none, a
-// merged list of every host's dirs being long and ambiguous. Window mode keeps
-// every local header (withFilter prunes the ones left childless) and skips the
-// "(mirrored)" synthesis: the mirror windows are already local rows.
+// a matching host, then that host's remote rows. All-hosts scope assembles the
+// Remote section one host block at a time and appends a "(mirrored)" row per
+// mirrored session — the action surface for a confirmed remote kill, which the
+// local mirror row cannot do. A single-host scope lays the host out flat
+// (flatHostRows) and skips the "(mirrored)" synthesis, the mirrors being the
+// local rows above. The local zoxide rows never appear here — they create
+// sessions on this machine. A single-host scope in session mode ends with that
+// host's own remote zoxide dirs (remoteZoxideRows); all-hosts scope has none,
+// a merged list of every host's dirs being long and ambiguous. Window mode
+// keeps every local header (withFilter prunes the ones left childless), the
+// verbatim host block, and no "(mirrored)" rows: the mirror windows are
+// already local rows.
 func (m tuiModel) scopedItems(hostMatches func(string) bool) []listItem {
 	out := []listItem{}
 	for _, item := range m.sessionItems {
@@ -2912,6 +2922,10 @@ func (m tuiModel) scopedItems(hostMatches func(string) bool) []listItem {
 		// didn't — and a mirror row without its host row above it would be an
 		// orphan, so the whole block is skipped.
 		if len(block) == 0 {
+			continue
+		}
+		if m.scope.kind == scopeHost && !m.windowMode {
+			out = append(out, m.flatHostRows(block)...)
 			continue
 		}
 		if !header {
@@ -2938,6 +2952,72 @@ func (m tuiModel) scopedItems(hostMatches func(string) bool) []listItem {
 	}
 	if m.scope.kind == scopeHost && !m.windowMode && m.emitPath == "" {
 		out = append(out, m.remoteZoxideRows(m.scope.host)...)
+	}
+	return out
+}
+
+// flatHostRows is a single host's remote rows in session mode, laid out under
+// the scope chip: one "Not attached" divider, then the host row only when its
+// probe did not answer live (it carries the state and the action Enter needs),
+// then the unmirrored sessions. The mirrored ones are the local rows above, so
+// they are not repeated, and the scope already names the host, so a healthy
+// host row is not either. The rows keep their targets and ids, so Enter, ^t
+// and ^x resolve exactly as in the tree layout.
+func (m tuiModel) flatHostRows(block []listItem) []listItem {
+	rows := block[1:]
+	if !block[0].remoteHostOK {
+		rows = block
+	}
+	if len(rows) == 0 {
+		return []listItem{}
+	}
+	nameW, hostW := 0, 0
+	for _, it := range m.sessionItems {
+		if it.isColumnHeader {
+			nameW, hostW = it.nameW, it.hostW
+			break
+		}
+	}
+	hostW = max(hostW, visibleWidth(block[0].remoteHost))
+	for _, it := range rows {
+		if it.remoteSess != "" {
+			nameW = max(nameW, visibleWidth(it.remoteSess))
+		}
+	}
+	hostColor := hostColorFunc(m.tmuxOpts)(block[0].remoteHost)
+	cDim := ansiFg(roleHex(m.tmuxOpts, palette.Primary))
+	reset := "\033[0m"
+
+	out := make([]listItem, 0, len(rows)+1)
+	out = append(out, remoteDividerItem(m.tmuxOpts, "Not attached"))
+	for _, it := range rows {
+		name, color := it.remoteHost, hostColor
+		cell, cellPlain := "", ""
+		if it.remoteSess != "" {
+			name = it.remoteSess
+			color = ""
+			if it.remoteDim {
+				color = cDim
+			}
+			pad := strings.Repeat(" ", max(0, hostW-visibleWidth(it.remoteHost)))
+			cell = "  " + hostColor + it.remoteHost + reset + pad
+			cellPlain = "  " + it.remoteHost + pad
+		}
+		note, notePlain := "", ""
+		if it.remoteNote != "" {
+			note = "  " + cDim + it.remoteNote + reset
+			notePlain = "  " + it.remoteNote
+		}
+		if it.remoteSess == "" {
+			it.display = hostColor + name + reset + note
+			it.plain = name + notePlain
+		} else {
+			pad := strings.Repeat(" ", max(0, nameW-visibleWidth(name)))
+			it.display = color + name + reset + pad + cell + note
+			it.plain = name + pad + cellPlain + notePlain
+		}
+		it.displayEnd, it.plainEnd = it.display, it.plain
+		out = append(out, it)
 	}
 	return out
 }
@@ -3296,6 +3376,8 @@ func buildSessionItems(tmuxOpts map[string]string, snap panesSnapshot, agentPane
 		display:        hdrDisplay,
 		plain:          hdrPlain,
 		isColumnHeader: true,
+		nameW:          maxName,
+		hostW:          hostCol,
 	})
 	for i, r := range rows {
 		pad := strings.Repeat(" ", max(0, maxName-visibleWidth(r.name)))

@@ -81,36 +81,42 @@ func TestWithHostBadgeAbsentLocally(t *testing.T) {
 	}
 }
 
-func TestWithScopeBadgeAbsentLocally(t *testing.T) {
+func searchRow(m tuiModel) string {
+	return stripANSI(strings.SplitN(m.renderSearch(), "\n", 2)[0])
+}
+
+func TestScopeChipAbsentLocally(t *testing.T) {
 	m := tuiModel{width: 40}
-	if got := m.withScopeBadge("  q"); got != "  q" {
-		t.Errorf("row = %q, want no badge in scopeLocal", got)
+	if got := searchRow(m); strings.Contains(got, "│") || visibleWidth(got) != 40 {
+		t.Errorf("row = %q, want the plain local search row", got)
 	}
 }
 
-func TestWithScopeBadgeHost(t *testing.T) {
+func TestScopeChipHostLeads(t *testing.T) {
 	m := tuiModel{width: 40, scope: hostScope{kind: scopeHost, host: "tp-g6"}}
-	row := stripANSI(m.withScopeBadge("  q"))
-	if !strings.HasSuffix(row, "tp-g6 ") {
-		t.Errorf("row = %q, want the host name right-aligned", row)
+	row := searchRow(m)
+	if !strings.Contains(row, "tp-g6 │ type to filter") {
+		t.Errorf("row = %q, want the host chip before the prompt", row)
+	}
+	if strings.HasSuffix(strings.TrimRight(row, " "), "tp-g6") {
+		t.Errorf("row = %q, must not right-align the scope", row)
 	}
 	if got := visibleWidth(row); got != 40 {
 		t.Errorf("visibleWidth = %d, want 40", got)
 	}
 }
 
-func TestWithScopeBadgeAll(t *testing.T) {
-	m := tuiModel{width: 40, scope: hostScope{kind: scopeAll}}
-	row := stripANSI(m.withScopeBadge("  q"))
-	if !strings.HasSuffix(row, "all hosts ") {
-		t.Errorf("row = %q, want the all-hosts label right-aligned", row)
+func TestScopeChipAll(t *testing.T) {
+	m := tuiModel{width: 40, scope: hostScope{kind: scopeAll}, query: "q"}
+	if row := searchRow(m); !strings.Contains(row, "all hosts │ q") {
+		t.Errorf("row = %q, want the all-hosts chip leading the query", row)
 	}
 }
 
-func TestWithScopeBadgeDroppedWhenNarrow(t *testing.T) {
-	m := tuiModel{width: 8, scope: hostScope{kind: scopeHost, host: "tp-g6"}}
-	if got := m.withScopeBadge("  query"); got != "  query" {
-		t.Errorf("row = %q, want the badge dropped rather than overflowing", got)
+func TestScopeChipDroppedWhenNarrow(t *testing.T) {
+	m := tuiModel{width: 12, scope: hostScope{kind: scopeHost, host: "tp-g6"}, query: "query"}
+	if row := searchRow(m); strings.Contains(row, "tp-g6") {
+		t.Errorf("row = %q, want the chip dropped rather than wrapping the row", row)
 	}
 }
 

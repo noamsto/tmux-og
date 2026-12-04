@@ -2731,7 +2731,7 @@ func TestCtrlXOnMirrorRowUsesHostRowID(t *testing.T) {
 			m := scopeModel()
 			m.remoteItems[1].remoteHostSessionIDs = tc.ids
 			m.remoteItems[1].remoteHostSessionCreated = tc.created
-			m.scope = hostScope{kind: scopeHost, host: "alpha"}
+			m.scope = hostScope{kind: scopeAll}
 			m = m.recombine().withFilter()
 			m.cursor = findVisible(t, m, func(it listItem) bool { return it.remoteMirrorTarget != "" })
 
@@ -2746,6 +2746,44 @@ func TestCtrlXOnMirrorRowUsesHostRowID(t *testing.T) {
 				t.Fatalf("killConfirm = %+v, want the mirror row with %s", mm.killConfirm, tc.want)
 			}
 		})
+	}
+}
+
+// An unmirrored session under the host scope's divider keeps every action the
+// tree row had: ^x stages the confirmed kill with its own probe id, ^t marks it.
+func TestHostScopeUnmirroredRowKeepsKillAndMark(t *testing.T) {
+	useRemoteCache(t)
+	m := scopeModel()
+	m.remoteItems[2].remoteSessionID = "$7"
+	m.remoteItems[2].remoteSessionCreated = "1700000007"
+	m.scope = hostScope{kind: scopeHost, host: "alpha"}
+	m = m.recombine().withFilter()
+	m.cursor = findVisible(t, m, func(it listItem) bool { return it.remoteSess == "live" })
+
+	mm := ctrlX(t, m)
+	if len(mm.killConfirm) != 1 || mm.killConfirm[0].remoteSessionID != "$7" || mm.killConfirm[0].remoteSessionCreated != "1700000007" {
+		t.Fatalf("killConfirm = %+v, want the live row with its probe id", mm.killConfirm)
+	}
+
+	next, _ := m.handleKey(wallKey("ctrl+t"))
+	if nm := next.(tuiModel); !nm.marked["remote:alpha:live"] {
+		t.Fatalf("^t did not mark the row: %v", nm.marked)
+	}
+}
+
+// Enter on an unmirrored session under the divider attaches that session.
+func TestHostScopeUnmirroredRowEnterAttaches(t *testing.T) {
+	useRemoteCache(t)
+	m := scopeModel()
+	m.scope = hostScope{kind: scopeHost, host: "alpha"}
+	m = m.recombine().withFilter()
+	m.cursor = findVisible(t, m, func(it listItem) bool { return it.remoteSess == "live" })
+	next, cmd := m.activateCurrent()
+	if cmd == nil {
+		t.Fatal("expected a Cmd starting the attach")
+	}
+	if nm := next.(tuiModel); nm.attach == nil || nm.attach.host != "alpha" || nm.attach.sess != "live" {
+		t.Fatalf("attach = %+v, want alpha/live", nm.attach)
 	}
 }
 

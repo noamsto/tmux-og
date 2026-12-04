@@ -149,23 +149,23 @@ func TestScopedItemsHostScopeRemoteZoxide(t *testing.T) {
 	m := zoxideHostModel("/home/u/proj", "/srv/api")
 	got := m.scopedItems(func(h string) bool { return h == "alpha" })
 	want := []string{
-		"alpha-build", "", "remote:alpha", "remote:alpha:live", "remote:alpha:build",
+		"alpha-build", "", "remote:alpha:live",
 		"", "remotedir:alpha:/home/u/proj", "remotedir:alpha:/srv/api",
 	}
 	if fmt.Sprint(scopedTargets(m)) != fmt.Sprint(want) {
 		t.Fatalf("rows = %q, want %q", scopedTargets(m), want)
 	}
-	if len(got) < 7 {
-		t.Fatalf("rows = %d, want at least 7", len(got))
+	if len(got) < 6 {
+		t.Fatalf("rows = %d, want at least 6", len(got))
 	}
-	div := got[5]
+	div := got[3]
 	if !div.isZoxideHeader || !div.isHeader || div.headerLabel != "New session" {
 		t.Fatalf("divider = %+v", div)
 	}
 	if !strings.HasPrefix(div.plain, "── New session ") {
 		t.Fatalf("divider plain = %q", div.plain)
 	}
-	row := got[6]
+	row := got[4]
 	if row.remoteDirHost != "alpha" || row.remoteDirPath != "/home/u/proj" || row.remoteDirName != "proj" {
 		t.Fatalf("row fields = %+v", row)
 	}
@@ -797,5 +797,20 @@ func TestFilterKeepsRemoteDirHeader(t *testing.T) {
 	}
 	if sessIdx >= divIdx || divIdx+1 != dirIdx {
 		t.Fatalf("want Remote block, then divider directly before the first dir row: %v", kinds)
+	}
+}
+
+// Only a live probe answer makes a host row droppable in a single-host scope:
+// the no-server and needs-auth rows are the ones Enter acts on there.
+func TestHostRowRemoteHostOKOnlyForLiveProbe(t *testing.T) {
+	opts := scopeOpts()
+	for state, want := range map[remoteProbeState]bool{
+		remoteProbeOK:        true,
+		remoteProbeNoServer:  false,
+		remoteProbeNeedsAuth: false,
+	} {
+		if got := remoteHostRowForState(opts, "alpha", state, "", true).remoteHostOK; got != want {
+			t.Errorf("state %v: remoteHostOK = %v, want %v", state, got, want)
+		}
 	}
 }

@@ -1,0 +1,10 @@
+direction: down
+chip: "render_list.go scopeChip: host leads the search row" {style.stroke: green}
+scopedItems: "tui.go scopedItems"
+local: "local mirror rows"
+flat: "flatHostRows: 'Not attached' divider, state row only if probe not OK, unmirrored sessions aligned to nameW/hostW" {style.stroke: green}
+all: "scopeAll: Remote blocks + '(mirrored)' rows (only confirmed remote kill)"
+scopedItems -> local
+scopedItems -> flat: "scopeHost"
+scopedItems -> all: "scopeAll"
+chip -> scopedItems: "scope named once, at left"
