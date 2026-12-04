@@ -575,6 +575,77 @@ side_panes() {
 	[[ $(dash_panes "$WIN") == %* ]] || skip "this tmux cannot create a floating pane"
 }
 
+@test "--side --detached in a window too narrow opens nothing and reports" {
+	tmux resize-window -t "$WIN" -x 120
+	tmux select-pane -t "$TILE"
+	local before
+	before="$(pane_count "$WIN")"
+	run crew_dash --side --detached "$TILE"
+	[ "$status" -eq 0 ]
+	[ -z "$(side_panes)" ]
+	[ -z "$(dash_panes "$WIN")" ]
+	[ "$(pane_count "$WIN")" -eq "$before" ]
+	[ "$(active_pane "$WIN")" = "$TILE" ]
+	messages | grep -q 'window too narrow for a side dash, opened no side dash'
+}
+
+@test "--side --detached in a crew grid window opens nothing and reports" {
+	tmux set-option -w -t "$WIN" @crew_grid 1
+	tmux select-pane -t "$TILE"
+	local before
+	before="$(pane_count "$WIN")"
+	run crew_dash --side --detached "$TILE"
+	[ "$status" -eq 0 ]
+	[ -z "$(side_panes)" ]
+	[ -z "$(dash_panes "$WIN")" ]
+	[ "$(pane_count "$WIN")" -eq "$before" ]
+	[ "$(active_pane "$WIN")" = "$TILE" ]
+	messages | grep -q 'grid window re-tiles every pane, opened no side dash'
+}
+
+@test "--side --detached in a zoomed window opens nothing and reports" {
+	tmux resize-pane -Z -t "$TILE"
+	tmux select-pane -t "$TILE"
+	local before
+	before="$(pane_count "$WIN")"
+	run crew_dash --side --detached "$TILE"
+	[ "$status" -eq 0 ]
+	[ -z "$(side_panes)" ]
+	[ -z "$(dash_panes "$WIN")" ]
+	[ "$(pane_count "$WIN")" -eq "$before" ]
+	[ "$(active_pane "$WIN")" = "$TILE" ]
+	messages | grep -q 'window is zoomed, opened no side dash'
+}
+
+@test "--side --detached on a floating target opens nothing and reports" {
+	local f before
+	f="$(first_dash)"
+	tmux select-pane -t "$TILE"
+	before="$(pane_count "$WIN")"
+	run crew_dash --side --detached "$f"
+	[ "$status" -eq 0 ]
+	[ -z "$(side_panes)" ]
+	[ "$(dash_panes "$WIN")" = "$f" ]
+	[ "$(pane_count "$WIN")" -eq "$before" ]
+	[ "$(active_pane "$WIN")" = "$TILE" ]
+	messages | grep -q 'target is a floating pane, opened no side dash'
+}
+
+@test "a detached --side too narrow opens the split once the window fits" {
+	tmux resize-window -t "$WIN" -x 120
+	run crew_dash --side --detached "$TILE"
+	[ "$status" -eq 0 ]
+	[ -z "$(side_panes)" ]
+	[ -z "$(dash_panes "$WIN")" ]
+	messages | grep -q 'window too narrow for a side dash, opened no side dash'
+
+	tmux resize-window -t "$WIN" -x 200
+	run crew_dash --side --detached "$TILE"
+	[ "$status" -eq 0 ]
+	[[ $(side_panes) == %* ]]
+	[ "$(side_panes | wc -l)" -eq 1 ]
+}
+
 @test "a press hides the float that --side fell back to in a zoomed window" {
 	tmux resize-pane -Z -t "$TILE"
 	run crew_dash --side "$TILE"

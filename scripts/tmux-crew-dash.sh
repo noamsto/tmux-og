@@ -35,7 +35,10 @@
 # a dispatcher that wants it persistent beside the agent. The split takes 32% of
 # the window clamped to 50..80 columns and leaves the target at least 80; a window
 # too narrow for that, or a @crew_grid window (tmux-grid-refit re-tiles every
-# tiled pane there), falls back to the float below with a notification. A float
+# tiled pane there), falls back to the float below with a notification. Under
+# --detached (the dispatcher's automatic open) a call that cannot fit opens
+# nothing and leaves a notice instead, so it never covers the user's pane; only a
+# plain --side press keeps the float fallback. A float
 # and a side dash coexist; --side never touches the float. `--side --toggle` closes a
 # visible side pane and leaves the float alone; a plain press toggles the float only. A mirror window sends the
 # `crew-dash-side` tool, so the REMOTE side gets the split too; a daemon older than
@@ -146,28 +149,45 @@ open_side() {
 		return 0
 	}
 
+	# A no-fit --side call (the dispatcher's automatic --side --detached) opens
+	# nothing and leaves a notice, so it never covers the user's pane; only an
+	# explicit press keeps the float fallback. Returns 0 when detached-handled, 1
+	# to fall through to the float below.
+	no_side() { # reason
+		if ((detached)); then
+			notify "$1, opened no side dash (prefix+h opens the float)"
+			return 0
+		fi
+		notify "$1, opened the crew dash float instead"
+		return 1
+	}
+
 	IFS='|' read -r grid ww pw pfl zoom <<<"$(tmux display-message -p -t "$pane" '#{@crew_grid}|#{window_width}|#{pane_width}|#{pane_floating_flag}|#{window_zoomed_flag}' 2>/dev/null)"
-	[[ $ww =~ ^[0-9]+$ && $pw =~ ^[0-9]+$ ]] || return 1
+	if [[ ! $ww =~ ^[0-9]+$ || ! $pw =~ ^[0-9]+$ ]]; then
+		((detached)) || return 1
+		notify "could not read the window size, opened no side dash"
+		return 0
+	fi
 	# Splitting a float halves it into two floats, never a tiled pane.
 	if [[ $pfl == 1 ]]; then
-		notify "target is a floating pane, opened the crew dash float instead"
-		return 1
+		no_side "target is a floating pane"
+		return $?
 	fi
 	if [[ $grid == 1 ]]; then
-		notify "grid window re-tiles every pane, opened the crew dash float instead"
-		return 1
+		no_side "grid window re-tiles every pane"
+		return $?
 	fi
 	# pane_width reads the zoomed pane's full-window width, but split-window unzooms first and splits the real cell.
 	if [[ $zoom == 1 ]]; then
-		notify "window is zoomed, opened the crew dash float instead"
-		return 1
+		no_side "window is zoomed"
+		return $?
 	fi
 	w=$((ww * SIDE_PCT / 100))
 	((w < SIDE_MIN)) && w=$SIDE_MIN
 	((w > SIDE_MAX)) && w=$SIDE_MAX
 	if ((pw - w - 1 < SIDE_KEEP)); then
-		notify "window too narrow for a side dash, opened the crew dash float instead"
-		return 1
+		no_side "window too narrow for a side dash"
+		return $?
 	fi
 
 	[[ $(crew dash --help </dev/null 2>&1) == *--narrow* ]] && narrow=" --narrow"
