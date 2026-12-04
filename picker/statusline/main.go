@@ -329,6 +329,10 @@ func paneCmdDisplay(cmd, bridgeProc string) string {
 	if m := wrappedRe.FindStringSubmatch(cmd); m != nil {
 		cmd = m[1]
 	}
+	// agent-host-<version>-<os>-<arch> is the versioned agent-host binary.
+	if strings.HasPrefix(cmd, "agent-host-") {
+		cmd = "agent-host"
+	}
 	if short, ok := cmdAliases[cmd]; ok {
 		return short
 	}
@@ -341,6 +345,7 @@ var cmdAliases = map[string]string{
 	"cursor-agent":    "cursor",
 	"opencode":        "ocode",
 	"process-compose": "pcomp",
+	"agent-host":      "grok",
 }
 
 // paneSlotKeep/paneSlotPad pin the trailing "<icon> <command>" unit to a fixed

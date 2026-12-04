@@ -1,0 +1,15 @@
+  /tmp/og-work-ohkzzJ
+                                           ⠀⠀⠀⠀⢀⣠⣴⣦⣄⡀⠀⠀⠀⠀
+                                           ⠀⣀⣤⣶⣿⣿⣿⣿⣿⣿⣶⣤⣀⠀
+                                           ⠀⣿⣶⣤⣀⠀⠀⠀⠀⠀⠀⢠⣿⠀
+                                           ⠀⣿⣿⣿⣿⣷⣦⠀⠀⠀⣰⣿⣿⠀
+                                           ⠀⣿⣿⣿⣿⣿⣿⠀⠀⣰⣿⣿⣿⠀
+                                           ⠀⠉⠛⠿⣿⣿⣿⠀⣼⣿⠿⠛⠉⠀
+                                           ⠀⠀⠀⠀⠈⠙⠻⠞⠋⠁⠀⠀⠀⠀
+                            Do you trust the contents of this directory?
+                                         /tmp/og-work-ohkzzJ
+                      Grok Build may run or modify contents in this directory,
+                                       posing security risks.
+                                   Yes, proceed                 y
+                                   No, quit                     n
+                                                                       Grok Build  2.0.9 [unified]

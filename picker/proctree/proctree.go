@@ -64,7 +64,10 @@ var wrappedRe = regexp.MustCompile(`^\.(.*)-wrapped$`)
 func procName(comm string) string {
 	name := filepath.Base(strings.TrimSpace(comm))
 	if m := wrappedRe.FindStringSubmatch(name); m != nil {
-		return m[1]
+		name = m[1]
+	}
+	if strings.HasPrefix(name, "agent-host-") {
+		name = "agent-host"
 	}
 	return name
 }

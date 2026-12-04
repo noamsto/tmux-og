@@ -32,11 +32,15 @@ viewer="${AEYE_BIN:-@carousel_aeye@}"
 AGENT_COMMANDS="${AGENT_COMMANDS:-@AGENT_COMMANDS@}"
 
 # is_agent_cmd CMD -> 0 if CMD, after stripping nix makeWrapper's
-# `.foo-wrapped` decoration, is one of AGENT_COMMANDS.
+# `.foo-wrapped` decoration, is one of AGENT_COMMANDS, or matches agent-host-*
+# (the versioned agent-host binary).
 is_agent_cmd() {
 	local base=${1##*/}
 	base=${base#.}
 	base=${base%-wrapped}
+	if [[ $base == agent-host-* ]]; then
+		return 0
+	fi
 	case " $AGENT_COMMANDS " in
 	*" $base "*) return 0 ;;
 	*) return 1 ;;

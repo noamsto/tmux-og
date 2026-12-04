@@ -40,6 +40,12 @@ func TestForCommandNormalizesNixWrapped(t *testing.T) {
 		{"bare claude still matches", "claude", "claude", true},
 		{"bare codex still matches", "codex", "codex", true},
 		{"bare cursor-agent still matches", "cursor-agent", "cursor", true},
+		{"bare grok matches cursor", "grok", "cursor", true},
+		{"bare agent-host matches cursor", "agent-host", "cursor", true},
+		{"versioned agent-host matches cursor", "agent-host-2.0.9-linux-x86_64", "cursor", true},
+		{"dotted agent-host matches cursor", "agent-host-2.0.", "cursor", true},
+		{"bare agy matches", "agy", "agy", true},
+		{"wrapped agy matches", ".agy-wrapped", "agy", true},
 		{"bare unknown still matches nothing", "nvim", "", false},
 	}
 

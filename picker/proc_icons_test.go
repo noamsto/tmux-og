@@ -15,6 +15,10 @@ func TestBuildProcIconsNormalizesWrapped(t *testing.T) {
 	if !ok {
 		t.Fatal("iconMap has no entry for \"claude\"")
 	}
+	agentHostIcon, ok := iconMap["agent-host"]
+	if !ok {
+		t.Fatal("iconMap has no entry for \"agent-host\"")
+	}
 	unknownProc := "definitely-not-a-known-proc-name"
 	if _, ok := iconMap[unknownProc]; ok {
 		t.Fatalf("iconMap unexpectedly has an entry for %q", unknownProc)
@@ -27,6 +31,7 @@ func TestBuildProcIconsNormalizesWrapped(t *testing.T) {
 	}{
 		{"plain claude", "claude", claudeIcon},
 		{"nix-wrapped claude", ".claude-wrapped", claudeIcon},
+		{"versioned agent-host binary", "agent-host-2.0.9-linux-x86_64", agentHostIcon},
 		{"unknown proc with empty fallback yields nothing", unknownProc, fallbackIcon},
 		{"leading dot without -wrapped suffix is left unchanged", "." + unknownProc, fallbackIcon},
 		{"trailing -wrapped without leading dot is left unchanged", unknownProc + "-wrapped", fallbackIcon},

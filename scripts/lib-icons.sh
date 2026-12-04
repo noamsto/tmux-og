@@ -75,6 +75,8 @@ build_proc_icons() {
 		# nix makeWrapper exposes the real binary as `.foo-wrapped` (what
 		# pane_current_command reports on macOS); map it back for the lookup.
 		[[ $proc == .*-wrapped ]] && proc="${proc#.}" && proc="${proc%-wrapped}"
+		# agent-host-<version>-<os>-<arch> is the versioned agent-host binary.
+		[[ $proc == agent-host-* ]] && proc="agent-host"
 		local icon="${ICON_MAP[$proc]:-$FALLBACK_ICON}"
 		[[ -z $icon || -n ${written[$icon]:-} ]] && continue
 		written[$icon]=1

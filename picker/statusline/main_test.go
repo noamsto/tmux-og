@@ -564,11 +564,15 @@ func TestPaneSlotWidthIndependentOfCommand(t *testing.T) {
 
 func TestPaneCmdDisplayAliases(t *testing.T) {
 	for cmd, want := range map[string]string{
-		"cursor-agent":      "cursor",
-		"opencode":          "ocode",
-		"process-compose":   "pcomp",
-		".opencode-wrapped": "ocode",
-		"claude":            "claude",
+		"cursor-agent":                  "cursor",
+		"opencode":                      "ocode",
+		"process-compose":               "pcomp",
+		".opencode-wrapped":             "ocode",
+		"claude":                        "claude",
+		"agent-host":                    "grok",
+		"agent-host-2.0.9-linux-x86_64": "grok",
+		"grok":                          "grok",
+		"agy":                           "agy",
 	} {
 		if got := paneCmdDisplay(cmd, ""); got != want {
 			t.Errorf("paneCmdDisplay(%q) = %q, want %q", cmd, got, want)

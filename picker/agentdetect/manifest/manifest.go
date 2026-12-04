@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strings"
 
 	"github.com/BurntSushi/toml"
 )
@@ -75,6 +76,9 @@ func Load() ([]Manifest, error) {
 func ForCommand(ms []Manifest, cmd string) (Manifest, bool) {
 	if m := wrappedRe.FindStringSubmatch(cmd); m != nil {
 		cmd = m[1]
+	}
+	if strings.HasPrefix(cmd, "agent-host-") {
+		cmd = "agent-host"
 	}
 	for _, m := range ms {
 		if slices.Contains(m.MatchCommands, cmd) {

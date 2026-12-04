@@ -1351,6 +1351,10 @@ func buildProcIcons(procs []string, maxCount int) (string, int) {
 		if m := wrappedProcRe.FindStringSubmatch(proc); m != nil {
 			proc = m[1]
 		}
+		// agent-host-<version>-<os>-<arch> is the versioned agent-host binary.
+		if strings.HasPrefix(proc, "agent-host-") {
+			proc = "agent-host"
+		}
 		icon, ok := iconMap[proc]
 		if !ok {
 			icon = fallbackIcon

@@ -303,6 +303,13 @@ shell_prompt() {
 	[ "$status" -ne 0 ]
 }
 
+@test "shell-prompt: a sibling versioned agent-host pane keeps the window's naming" {
+	printf '%%7|bash\n%%8|agent-host-2.0.9-linux-x86_64\n' >"$PANES_T"
+	shell_prompt %7 bash sess @3 1 0
+	run grep -q '@window_naming_dirty' "$TLOG"
+	[ "$status" -ne 0 ]
+}
+
 @test "shell-prompt: no hosted pane and no agent resets the window as before" {
 	printf '%%7|bash\n%%8|bash\n' >"$PANES_T"
 	shell_prompt %7 bash sess @3 1 0

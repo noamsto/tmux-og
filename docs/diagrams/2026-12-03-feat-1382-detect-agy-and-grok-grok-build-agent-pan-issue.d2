@@ -1,0 +1,34 @@
+direction: down
+
+classes: {
+  missing: {
+    style.stroke: crimson
+  }
+}
+
+current: Current agent match {
+  manifests: "manifests/*.toml\nmatch_commands"
+  forcommand: "ForCommand\nexact name"
+  lists: "AGENT_COMMANDS\nicons, aliases"
+  manifests -> forcommand -> lists
+}
+
+gap: "grok and agy\nare not in that set" {
+  class: missing
+}
+
+names: Names a pane actually shows {
+  grok: "grok"
+  legacy: "cursor-agent"
+  host: "agent-host"
+  versioned: "agent-host-*\ncomm truncates"
+  agy: "agy"
+}
+
+hooks: What does not scrape {
+  cursorhooks: "~/.cursor/hooks.json\nalready loaded by grok"
+  agyhooks: "agy hooks\nwait on hookyard#325"
+}
+
+current -> gap -> names
+gap -> hooks

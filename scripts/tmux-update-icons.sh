@@ -173,34 +173,41 @@ arm_agent_detect() {
 			win_task[$wid]="$task"
 		fi
 		normalize_wrapped_cmd "$cmd"
-		case " $AGENT_COMMANDS " in
-		*" $REPLY "*) ;;
-		*)
-			# Launcher-hosted agent (#1091): the pane reports its launcher shell,
-			# but a live hook-written agent_pid says an agent runs under it. It
-			# counts as occupancy and gets the live/ presence stamp only — no
-			# pipe-pane (agent-detect resolves its manifest from
-			# pane_current_command, so on this pane it would exit at once and
-			# every sweep would re-fork it), and no birth repaint or grace.
-			if ((hosted_ok)) && [[ $bridge != 1 ]] && claude_pane_hosts_agent "$pid" "$srv"; then
-				[[ $wid =~ ^@[0-9]+$ ]] && win_has[$wid]=1
-				((stamp)) && printf '%s\n' "$CLAUDE_NOW" >"$CLAUDE_LIVE_DIR/${pid#%}"
-				continue
-			fi
-			# Sweep only: a stamped pane seen running a non-agent command for
-			# BIRTH_GRACE_SWEEPS sweeps loses its stamp, so an agent started late
-			# in an old, resized pane is not nudged.
-			if [[ -n ${1:-} && -n $birth && $bridge != 1 ]]; then
-				[[ $seen =~ ^[0-9]+$ ]] || seen=0
-				if ((seen + 1 >= BIRTH_GRACE_SWEEPS)); then
-					tmux set -pu -t "$pid" @og_birth_size \; set -pu -t "$pid" @og_birth_seen
-				else
-					tmux set -p -t "$pid" @og_birth_seen $((seen + 1))
+		# agent-host-* is the versioned agent-host binary: same occupancy hit
+		# as membership in AGENT_COMMANDS. The hosted-agent fallback below is
+		# only for a name that is neither.
+		if [[ $REPLY == agent-host-* ]]; then
+			:
+		else
+			case " $AGENT_COMMANDS " in
+			*" $REPLY "*) ;;
+			*)
+				# Launcher-hosted agent (#1091): the pane reports its launcher shell,
+				# but a live hook-written agent_pid says an agent runs under it. It
+				# counts as occupancy and gets the live/ presence stamp only — no
+				# pipe-pane (agent-detect resolves its manifest from
+				# pane_current_command, so on this pane it would exit at once and
+				# every sweep would re-fork it), and no birth repaint or grace.
+				if ((hosted_ok)) && [[ $bridge != 1 ]] && claude_pane_hosts_agent "$pid" "$srv"; then
+					[[ $wid =~ ^@[0-9]+$ ]] && win_has[$wid]=1
+					((stamp)) && printf '%s\n' "$CLAUDE_NOW" >"$CLAUDE_LIVE_DIR/${pid#%}"
+					continue
 				fi
-			fi
-			continue
-			;;
-		esac
+				# Sweep only: a stamped pane seen running a non-agent command for
+				# BIRTH_GRACE_SWEEPS sweeps loses its stamp, so an agent started late
+				# in an old, resized pane is not nudged.
+				if [[ -n ${1:-} && -n $birth && $bridge != 1 ]]; then
+					[[ $seen =~ ^[0-9]+$ ]] || seen=0
+					if ((seen + 1 >= BIRTH_GRACE_SWEEPS)); then
+						tmux set -pu -t "$pid" @og_birth_size \; set -pu -t "$pid" @og_birth_seen
+					else
+						tmux set -p -t "$pid" @og_birth_seen $((seen + 1))
+					fi
+				fi
+				continue
+				;;
+			esac
+		fi
 		[[ $wid =~ ^@[0-9]+$ ]] && win_has[$wid]=1
 		# Sweep caller only: the per-tick caller runs once per attached client in
 		# the same second and would race itself. The claim is one command list
@@ -713,6 +720,10 @@ main() {
 			# shellcheck disable=SC2086  # win_procs is a space-joined string; word-split intentionally
 			for p in ${win_procs[$wkey]:-}; do
 				normalize_wrapped_cmd "$p"
+				if [[ $REPLY == agent-host-* ]]; then
+					has_agent=1
+					break
+				fi
 				case " $AGENT_COMMANDS " in *" $REPLY "*)
 					has_agent=1
 					break
@@ -950,6 +961,8 @@ main() {
 		proc="${sess_active_proc[$s]:-}"
 		normalize_wrapped_cmd "$proc"
 		proc="$REPLY"
+		# agent-host-<version>-<os>-<arch> is the versioned agent-host binary.
+		[[ $proc == agent-host-* ]] && proc="agent-host"
 		[[ -n $proc ]] && active_icon="${ICON_MAP[$proc]:-}"
 		if [[ $active_icon != "${sess_cur_active_icon[$s]:-}" ]]; then
 			tmux_cmds+="set -q -t '$s' @active_pane_icon '$active_icon'"$'\n'
