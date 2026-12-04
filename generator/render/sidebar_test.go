@@ -796,7 +796,9 @@ func TestSideStatusRowBridgedKeepsChip(t *testing.T) {
 	}
 	// Deliberate: host tag + crew name + issue id + age + chip overflow the
 	// 34-cell inner width at the default width 40 (mirror users raise the width),
-	// so tmux clips the chip's tail. Pin the measured size so a further cut fails;
+	// so the pad is negative and the card's right border is the cell tmux clips
+	// (the 42-cell mirror row in the README is what loses its chip tail). Pin the
+	// measured size so a further cut fails;
 	// the chip's icon-number space made it one over (it was 34).
 	if n := utf8.RuneCountInString(got); n != innerWidth+1 {
 		t.Errorf("bridged row is %d cells, want %d (inner width %d): %q", n, innerWidth+1, innerWidth, got)

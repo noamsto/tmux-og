@@ -109,8 +109,8 @@ func newSideRowPieces(base string) sideRowPieces {
 // list=on closes its bottom border, so the current window's whole card stays in
 // view.
 //
-// A row is a margin cell, the box and the cell tmux keeps for the separator
-// (side-status-width - 1 cells in all). The box is "│ ", the content padded to
+// A row is a margin cell and the box, side-status-width - 1 cells; tmux keeps
+// the last cell for the separator. The box is "│ ", the content padded to
 // the inner width I = side-status-width - 6 (a repeated space, sized by the
 // measured #{w:} of the content, which ignores #[…] styles), and " │".
 //
