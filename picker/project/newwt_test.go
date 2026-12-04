@@ -298,6 +298,27 @@ func TestNewFetchFailureRefusesAndNamesHost(t *testing.T) {
 	}
 }
 
+func TestNewCreateFailureRefusesAndNamesHost(t *testing.T) {
+	x := newNewFixture(t, newLabProbe("trunk"))
+	x.opt.Host = "lab"
+	x.onCreate("err|create-failed\n")
+	x.f.on([]string{openRO}, "", fakeOut(""))
+	x.f.on([]string{"ssh"}, leafScriptMark, fakeOut("created|@1|%1\n"))
+	if code := x.run(); code != 1 {
+		t.Fatalf("exit %d, want 1; stderr %q", code, x.stderr.String())
+	}
+	if want := "wt switch failed on lab"; !strings.Contains(x.stderr.String(), want) {
+		t.Errorf("stderr %q lacks %q", x.stderr.String(), want)
+	}
+	if !strings.Contains(x.stderr.String(), "wt config approvals add") {
+		t.Errorf("stderr %q lacks the project-hook approval hint", x.stderr.String())
+	}
+	x.f.assertCount(t, 0, openRO)
+	if x.scriptCount(leafScriptMark) != 0 {
+		t.Error("the leaf was opened after the wt switch failed")
+	}
+}
+
 func TestNewRefusesABranchCheckedOutElsewhere(t *testing.T) {
 	x := newNewFixture(t, openLab(), newLocalProbe("trunk"))
 	x.opt.Host = LocalHost

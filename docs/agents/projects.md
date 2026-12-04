@@ -132,7 +132,7 @@ worktree is never rolled back (design 7). The target host defaults to `local`;
 current session's `@og_project`, else the cwd's origin).
 
 - **Creation is one remote script** (`newwt.go` `newWorktreeScript`,
-  `newScriptTimeout` 60 s; `ssh … sh -s` on a remote, `sh -s` locally). It
+  `newScriptTimeout` 10 min; `ssh … sh -s` on a remote, `sh -s` locally). It
   resolves the default branch *inside the script*
   (`d=$(git symbolic-ref --short refs/remotes/origin/HEAD)`, `origin/` stripped,
   fallback `main`), validates it before any fetch (`[A-Za-z0-9._/-]` plus
@@ -148,27 +148,33 @@ current session's `@og_project`, else the cwd's origin).
   (D5): absent from `PATH` and from `/etc/profiles/per-user/<user>/bin`, reports
   `wt not found on <host>` and creates nothing; there is no `git worktree add`
   fallback (it could not honour the host's template). Creation runs before
-  `openRoute` takes the lock, so the 60 s create budget is never held under it.
+  `openRoute` takes the lock, so the 10 min create budget is never held under it.
 - **The default branch is untrusted.** A hostile `symbolic-ref` value is refused
   inside the script *before* the fetch, and no remote value is echoed into an
   error: the script prints a fixed reason (`bad-default-branch`, `fetch-failed`,
   `wt-not-found`, `create-failed`, `repo-missing`) and Go renders
   `wt not found on <host>`, `git fetch failed on <host>`,
   `refusing to create on <host>: its default branch is not a safe name`,
-  `wt switch failed on <host>`, or `the checkout is gone on <host>`; an
+  `wt switch failed on <host>` (plus a `wt config approvals add` hint when the
+  repo has unapproved project hooks), or `the checkout is gone on <host>`; an
   unrecognised reason renders `wt failed on <host>`.
 - **Hooks run.** Neither `--no-hooks` nor `--yes` is passed: the host's user
   post-switch/post-start hooks run (zoxide entry, devshell materialized, e.g.
   `.pre-commit-config.yaml`), so a worktree from `og project new` is as ready as
-  one from `wt switch -c`. `TMUX`/`TMUX_PANE` are unset before wt, so a tmux
-  post-switch hook whose guard is `[ -z "$TMUX" ]` (the default worktrunk tmux
-  hook) does nothing and `openRoute` stays the only window creator; a user tmux
-  hook without that guard opens a second window. A repo's project hooks run only
-  when already approved, and an approved `wt step copy-ignored
-  --require-include` copies the gitignored paths named in `.worktreeinclude`. wt
-  cannot prompt for approval here (the script is non-interactive), so an
-  unapproved project hook makes wt exit nonzero and no worktree is created;
-  approve it once with `wt config approvals add` or create one interactively.
+  one from `wt switch -c`. `TMUX`/`TMUX_PANE` are unset before wt, and wt reads
+  `/dev/null` on stdin, so a user's tmux post-switch hook must guard on `$TMUX`
+  (`[ -z "$TMUX" ] && exit 0`, the guard the `programs.tmux-og.worktrunk` module
+  writes when enabled) or it opens a second window; with the guard, `openRoute`
+  stays the only window creator. `pre-switch`/`pre-start` hooks block and share
+  the create budget (`newScriptTimeout`); `post-*` hooks are detached and may
+  still be running when the window opens, so the devshell may not be materialized
+  the instant the window appears. A repo's project hooks run only when already
+  approved, and an approved `wt step copy-ignored --require-include` copies the
+  gitignored paths named in `.worktreeinclude`. wt cannot prompt for approval
+  here (the script is non-interactive), so an unapproved project hook makes wt
+  exit nonzero and no worktree is created; approve it first on the target host,
+  in that checkout (`wt config approvals add`), or create one worktree
+  interactively there.
 - **Same-branch refusal.** The branch passes `SafeBranch` before any runner
   call. It is refused when any host's snapshot has it as a worktree:
   `<branch> is already checked out on <hosts>` (hosts joined by ` and `).

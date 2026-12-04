@@ -11,9 +11,10 @@ import (
 	"time"
 )
 
-// newScriptTimeout bounds the create script: it fetches over the network, so it gets far more time
-// than the routing scripts' remoteScriptTimeout.
-const newScriptTimeout = 60 * time.Second
+// newScriptTimeout bounds the create script: it fetches over the network and runs the host's
+// blocking worktrunk hooks (pre-switch/pre-start), so it gets far more time than the routing
+// scripts' remoteScriptTimeout. The fetch keeps its own 60 s cap inside the script.
+const newScriptTimeout = 10 * time.Minute
 
 // NewOptions selects the branch New creates a worktree for, on which host, and carries its seams.
 type NewOptions struct {
@@ -173,7 +174,7 @@ GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=true SSH_ASKPASS=true SSH_ASKPASS_REQUIRE=neve
 # openRoute owns the window. wt cannot prompt to approve an unapproved project hook here, so a repo
 # with one must be approved beforehand; an approved project hook runs.
 unset TMUX TMUX_PANE
-"$wt_bin" switch -c "$branch" --base "origin/$d" --no-cd >/dev/null 2>&1 || { echo "err|create-failed"; exit 0; }
+"$wt_bin" switch -c "$branch" --base "origin/$d" --no-cd >/dev/null 2>&1 </dev/null || { echo "err|create-failed"; exit 0; }
 git worktree list --porcelain 2>/dev/null
 `, nil
 }
@@ -192,7 +193,7 @@ func parseNewWorktree(out, branch, host string) (string, error) {
 			case "fetch-failed":
 				return "", fmt.Errorf("git fetch failed on %s", host)
 			case "create-failed":
-				return "", fmt.Errorf("wt switch failed on %s", host)
+				return "", fmt.Errorf("wt switch failed on %s (a repo with unapproved project hooks needs 'wt config approvals add' on that host)", host)
 			case "repo-missing":
 				return "", fmt.Errorf("the checkout is gone on %s", host)
 			default:
