@@ -1,0 +1,13 @@
+direction: down
+scopedItems: "tui.go scopedItems (scopeHost)"
+local: "local mirror rows (sessionItems, bridgeHost = halo)"
+block: "remoteHostBlock: Remote header + host row + tree children"
+synth: "m.mirrors loop: '(mirrored)' rows"
+badge: "render_list.go withScopeBadge: host right-aligned on search row"
+dup: "list repeats halo: Remote section, host group, mirrored duplicates" {style.stroke: red}
+scopedItems -> local
+scopedItems -> block
+scopedItems -> synth
+synth -> dup: "duplicates local"
+block -> dup
+badge -> dup: "scope far right"
