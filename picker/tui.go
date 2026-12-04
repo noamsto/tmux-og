@@ -1087,10 +1087,14 @@ func (m tuiModel) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.scope = nextScope(m.scope, hosts)
 		// A mirror row's mark is a kill-only mark that exists in host scope alone:
 		// left behind it would still draw but no longer toggle or kill.
-		for _, item := range m.sessionItems {
-			if item.bridgeHost != "" {
-				delete(m.marked, item.target)
+		if len(m.marked) > 0 {
+			keep := make(map[string]bool, len(m.marked))
+			for _, item := range m.remoteItems {
+				if m.marked[item.target] {
+					keep[item.target] = true
+				}
 			}
+			m.marked = keep
 		}
 		m = m.recombine().withFilter()
 		m.cursor = m.firstSelectable(0)
