@@ -278,6 +278,9 @@ exit 0
 	if strings.Contains(string(wlog), "--yes") {
 		t.Errorf("wt log %q still carries --yes", wlog)
 	}
+	if !strings.Contains(script, "--no-cd >/dev/null 2>&1 </dev/null") {
+		t.Errorf("the wt call does not redirect stdin from /dev/null: %q", script)
+	}
 }
 
 func TestNewFetchFailureRefusesAndNamesHost(t *testing.T) {
@@ -380,12 +383,17 @@ func TestNewCreatesThenOpensTheCreatedWorktree(t *testing.T) {
 	x.scan(fakeOut(""), fakeOut(openScanRow(openHubID, leafMirrorWindow, "%30", "lab", openLeaf, "%1", created)))
 	x.f.on([]string{"ssh"}, leafScriptMark, fakeOut("created|@1|%1\n"))
 	x.f.on([]string{openRO}, "", fakeOut(""))
+	start := time.Now()
 	if code := x.run(); code != 0 {
 		t.Fatalf("exit %d; stderr %q", code, x.stderr.String())
 	}
 	create, leaf := x.scriptIndex("git worktree list --porcelain"), x.scriptIndex(leafScriptMark)
 	if create < 0 || leaf < 0 || create > leaf {
 		t.Fatalf("create at %d, leaf at %d; want create before leaf", create, leaf)
+	}
+	if dl := x.f.log()[create].Deadline; dl.IsZero() ||
+		dl.Before(start.Add(10*time.Minute-time.Minute)) || dl.After(start.Add(10*time.Minute+time.Second)) {
+		t.Errorf("create deadline %v, want about 10m after start", dl)
 	}
 	s := x.f.log()[leaf].Script
 	if !strings.Contains(s, "new-session") || !strings.Contains(s, created) {

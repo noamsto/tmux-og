@@ -13,7 +13,8 @@ import (
 
 // newScriptTimeout bounds the create script: it fetches over the network and runs the host's
 // blocking worktrunk hooks (pre-switch/pre-start), so it gets far more time than the routing
-// scripts' remoteScriptTimeout. The fetch keeps its own 60 s cap inside the script.
+// scripts' remoteScriptTimeout. The fetch keeps its own 60 s cap inside the script where timeout(1)
+// is present.
 const newScriptTimeout = 10 * time.Minute
 
 // NewOptions selects the branch New creates a worktree for, on which host, and carries its seams.
