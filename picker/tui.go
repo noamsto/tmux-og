@@ -1085,6 +1085,13 @@ func (m tuiModel) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.scope = nextScope(m.scope, hosts)
+		// A mirror row's mark is a kill-only mark that exists in host scope alone:
+		// left behind it would still draw but no longer toggle or kill.
+		for _, item := range m.sessionItems {
+			if item.bridgeHost != "" {
+				delete(m.marked, item.target)
+			}
+		}
 		m = m.recombine().withFilter()
 		m.cursor = m.firstSelectable(0)
 		if m.wantsRemoteZoxide() {
@@ -1645,9 +1652,10 @@ func (m tuiModel) isSelectable(item listItem) bool {
 }
 
 // markable reports whether item can hold a ^t mark: a resolvable Remote-
-// section session row on a host the probe hasn't ruled out. Host rows,
-// local sessions and zoxide rows are never markable — none of them set
-// remoteSess — and neither are window rows: opening N windows means N mirrors.
+// section session row on a host the probe hasn't ruled out, or, in single-host
+// session scope, a local mirror row of that host (a kill-only mark; Tab drops
+// it). Host rows, other local sessions and zoxide rows are never markable, and
+// neither are window rows: opening N windows means N mirrors.
 func (m tuiModel) markable(item listItem) bool {
 	if _, ok := m.mirrorKillTarget(item); ok {
 		return true

@@ -12,6 +12,9 @@ import (
 // non-mirror fallback is a real tmux kill-session.
 func hostScopeMirrorModel(t *testing.T, ids, created map[string]string) tuiModel {
 	t.Helper()
+	// A regression that fell through to the local kill-session must hit no live server.
+	t.Setenv("TMUX", "")
+	t.Setenv("TMUX_TMPDIR", t.TempDir())
 	useRemoteCache(t)
 	m := scopeModel()
 	m.width = 200
@@ -134,5 +137,16 @@ func TestHostScopeMirrorFooterSaysKillRemote(t *testing.T) {
 	ids, created := buildProbe()
 	if h := hostScopeMirrorModel(t, ids, created).renderHints(); !strings.Contains(h, "kill remote") {
 		t.Errorf("footer = %q, want ^x:kill remote", h)
+	}
+}
+
+func TestTabDropsMirrorMarks(t *testing.T) {
+	ids, created := buildProbe()
+	m := hostScopeMirrorModel(t, ids, created)
+	m.marked = map[string]bool{"alpha-build": true, "remote:alpha:live": true}
+	next, _ := m.handleKey(tea.KeyPressMsg{Code: tea.KeyTab})
+	nm := next.(tuiModel)
+	if nm.marked["alpha-build"] || !nm.marked["remote:alpha:live"] {
+		t.Fatalf("marks after Tab = %v, want only the remote row kept", nm.marked)
 	}
 }
