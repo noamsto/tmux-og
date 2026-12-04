@@ -2969,7 +2969,7 @@ func (m tuiModel) flatHostRows(block []listItem) []listItem {
 		rows = block
 	}
 	if len(rows) == 0 {
-		return nil
+		return []listItem{}
 	}
 	nameW, hostW := 0, 0
 	for _, it := range m.sessionItems {
