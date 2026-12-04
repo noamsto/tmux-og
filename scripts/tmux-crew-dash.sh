@@ -149,10 +149,8 @@ open_side() {
 		return 0
 	}
 
-	# A no-fit --side call (the dispatcher's automatic --side --detached) opens
-	# nothing and leaves a notice, so it never covers the user's pane; a
-	# non-detached --side call keeps the float fallback. Returns 0 when
-	# detached-handled, 1 to fall through to the float below.
+	# Returns 0 when handled (detached: notify, open nothing); 1 to fall through
+	# to the float below.
 	no_side() { # reason
 		if ((detached)); then
 			notify "$1, opened no side dash (prefix+h opens the float)"
