@@ -37,8 +37,8 @@
 # too narrow for that, or a @crew_grid window (tmux-grid-refit re-tiles every
 # tiled pane there), falls back to the float below with a notification. Under
 # --detached (the dispatcher's automatic open) a call that cannot fit opens
-# nothing and leaves a notice instead, so it never covers the user's pane; only a
-# plain --side press keeps the float fallback. A float
+# nothing and leaves a notice instead, so a local automatic open never covers the
+# user's pane; a non-detached --side call keeps the float fallback. A float
 # and a side dash coexist; --side never touches the float. `--side --toggle` closes a
 # visible side pane and leaves the float alone; a plain press toggles the float only. A mirror window sends the
 # `crew-dash-side` tool, so the REMOTE side gets the split too; a daemon older than
@@ -150,9 +150,9 @@ open_side() {
 	}
 
 	# A no-fit --side call (the dispatcher's automatic --side --detached) opens
-	# nothing and leaves a notice, so it never covers the user's pane; only an
-	# explicit press keeps the float fallback. Returns 0 when detached-handled, 1
-	# to fall through to the float below.
+	# nothing and leaves a notice, so it never covers the user's pane; a
+	# non-detached --side call keeps the float fallback. Returns 0 when
+	# detached-handled, 1 to fall through to the float below.
 	no_side() { # reason
 		if ((detached)); then
 			notify "$1, opened no side dash (prefix+h opens the float)"

@@ -61,6 +61,10 @@ STUB
 if [[ ${1:-} == display-message && ${2:-} != -p ]] || [[ ${1:-} == new-pane ]]; then
 	printf '%s\n' "$*" >>"$OG_SHIM_LOG"
 fi
+# OG_PROBE_FAIL=1 makes tmux-crew-dash's window-size probe fail (no output, exit 1).
+if [[ ${OG_PROBE_FAIL:-} == 1 && $* == *window_width* ]]; then
+	exit 1
+fi
 exec "$REAL_TMUX" "$@"
 EOF
 	chmod +x "$SHIM_DIR/tmux"
@@ -629,6 +633,28 @@ side_panes() {
 	[ "$(pane_count "$WIN")" -eq "$before" ]
 	[ "$(active_pane "$WIN")" = "$TILE" ]
 	messages | grep -q 'target is a floating pane, opened no side dash'
+}
+
+@test "--side --detached with an unreadable window size opens nothing and reports" {
+	tmux resize-window -t "$WIN" -x 120
+	tmux select-pane -t "$TILE"
+	local before
+	before="$(pane_count "$WIN")"
+	run env OG_PROBE_FAIL=1 bash scripts/tmux-crew-dash.sh --side --detached "$TILE"
+	[ "$status" -eq 0 ]
+	[ -z "$(side_panes)" ]
+	[ -z "$(dash_panes "$WIN")" ]
+	[ "$(pane_count "$WIN")" -eq "$before" ]
+	[ "$(active_pane "$WIN")" = "$TILE" ]
+	messages | grep -q 'could not read the window size, opened no side dash'
+}
+
+@test "--side with an unreadable window size still falls back to the float" {
+	tmux resize-window -t "$WIN" -x 120
+	run env OG_PROBE_FAIL=1 bash scripts/tmux-crew-dash.sh --side "$TILE"
+	[ "$status" -eq 0 ]
+	[ -z "$(side_panes)" ]
+	[[ $(dash_panes "$WIN") == %* ]] || skip "this tmux cannot create a floating pane"
 }
 
 @test "a detached --side too narrow opens the split once the window fits" {
