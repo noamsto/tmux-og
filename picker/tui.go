@@ -34,7 +34,7 @@ type listItem struct {
 	isHeader       bool   // session header row
 	isColumnHeader bool   // the session list's glyph column-label row
 	isZoxideHeader bool   // the "── New session ──" divider
-	isRemoteHeader bool   // the "── Remote ──" divider
+	isRemoteHeader bool   // a Remote-section divider: "Remote", or a host scope's "Not attached"
 	// headerLabel/headerIcon let renderList rebuild a section divider at the
 	// real popup width, which the collectors do not know.
 	headerLabel string

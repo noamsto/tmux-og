@@ -799,3 +799,18 @@ func TestFilterKeepsRemoteDirHeader(t *testing.T) {
 		t.Fatalf("want Remote block, then divider directly before the first dir row: %v", kinds)
 	}
 }
+
+// Only a live probe answer makes a host row droppable in a single-host scope:
+// the no-server and needs-auth rows are the ones Enter acts on there.
+func TestHostRowRemoteHostOKOnlyForLiveProbe(t *testing.T) {
+	opts := scopeOpts()
+	for state, want := range map[remoteProbeState]bool{
+		remoteProbeOK:        true,
+		remoteProbeNoServer:  false,
+		remoteProbeNeedsAuth: false,
+	} {
+		if got := remoteHostRowForState(opts, "alpha", state, "", true).remoteHostOK; got != want {
+			t.Errorf("state %v: remoteHostOK = %v, want %v", state, got, want)
+		}
+	}
+}
