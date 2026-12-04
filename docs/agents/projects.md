@@ -136,7 +136,11 @@ current session's `@og_project`, else the cwd's origin).
   resolves the default branch *inside the script*
   (`d=$(git symbolic-ref --short refs/remotes/origin/HEAD)`, `origin/` stripped,
   fallback `main`), validates it before any fetch (`[A-Za-z0-9._/-]` plus
-  `git check-ref-format --branch`), then `git fetch origin "$d"` and
+  `git check-ref-format --branch`), then
+  `git fetch origin "+refs/heads/$d:refs/remotes/origin/$d"` with every
+  credential prompt refused (`GIT_TERMINAL_PROMPT=0` `GIT_ASKPASS=true`
+  `SSH_ASKPASS=true` `SSH_ASKPASS_REQUIRE=never` `GCM_INTERACTIVE=never`) and
+  stdin from `/dev/null` (the script arrives on stdin), and
   `wt switch -c <branch> --base "origin/$d" --no-cd --no-hooks --yes`. The
   created path is read from `git worktree list --porcelain`, never computed: the
   host's worktree-path template decides it (P0 finding 1). `wt` is **required**
