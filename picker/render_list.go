@@ -230,6 +230,7 @@ func (m tuiModel) scopeChip() string {
 		return hostColorFunc(m.tmuxOpts)(m.scope.host) + m.scope.host + "\033[0m"
 	case scopeAll:
 		return lipgloss.NewStyle().Foreground(m.thmColor(palette.Highlight)).Render("all hosts")
+	case scopeLocal:
 	}
 	return ""
 }
