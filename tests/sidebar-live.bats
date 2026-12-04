@@ -44,7 +44,7 @@ t() {
 		sleep 0.1
 	done
 	[ "$(t show -gv @og_side_status)" = left ]
-	[ "$(t show -gv side-status-width)" = 35 ]
+	[ "$(t show -gv side-status-width)" = 40 ]
 	[ "$(t show -gv side-status-style)" = 'fg=#{@thm_mauve},bg=#{@thm_bg}' ]
 	[[ $(t show -gv side-status-format) == *'#{W:'*'@window_label_id'* ]]
 
@@ -341,11 +341,18 @@ window_opt() { t show-options -wv -t "s:$1" "$2" 2>/dev/null; }
 
 	local fmt row n re='range=window[|]([0-9]+)'
 	local -A rows line1 line2
-	fmt=$(t display-message -p -t s: "$(t show -gv side-status-format)")
+	# E: expands the option in place: the format is too long for a client argument.
+	fmt=$(t display-message -p -t s: '#{E:side-status-format[0]}')
 	while IFS= read -r row; do
 		[[ $row =~ $re ]] || continue
 		n=${BASH_REMATCH[1]}
 		strip_styles "$row"
+		# A card's border and gap rows hold no content; its content rows are
+		# framed " │ <content><pad> │".
+		[[ $REPLY == ' │ '*' │' ]] || continue
+		REPLY=${REPLY#' │ '}
+		REPLY=${REPLY%' │'}
+		REPLY=${REPLY%"${REPLY##*[! ]}"}
 		rows[$n]=$((${rows[$n]:-0} + 1))
 		if [ "${rows[$n]}" = 1 ]; then line1[$n]=$REPLY; else line2[$n]=$REPLY; fi
 	done <<<"${fmt//'#[nl]'/$'\n'}"

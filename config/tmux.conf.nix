@@ -97,7 +97,7 @@
   # (10..200). Serialized to [window_list] in config.toml.
   windowListPlacement ? "side",
   windowListSide ? "left",
-  windowListWidth ? 35,
+  windowListWidth ? 40,
   # Resume Claude sessions on tmux-remux restore (threaded from the module).
   # When on, tmux-update-icons stamps each Claude pane's @remux_relaunch override
   # so restore relaunches `claude --resume <uuid>` instead of a bare shell.

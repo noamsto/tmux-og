@@ -1,0 +1,12 @@
+direction: down
+fmt: generator/render/sidebar.go {
+  row: sideRow(current)
+  st: sideStatusRow
+  row -> st: one entry per window
+}
+tmux: "tmux side-status-format[0]" {
+  w: "#{W:other,current}"
+}
+fmt.st -> tmux.w
+rows: "tight text rows\nno frame, no gap, title budget W-2" {style.stroke-dash: 3}
+tmux.w -> rows

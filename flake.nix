@@ -1525,7 +1525,7 @@
                     remoteAuthPersistSeconds = 3600;
                     prefix = "a";
                     claudeStatusAssumeDeadAfter = 30;
-                    windowListWidth = 40;
+                    windowListWidth = 45;
                     extraProcessIcons.claude = "C";
                   };
                   # The entry asserts nothing if its values happen to render the
@@ -1546,7 +1546,7 @@
                   name = "15-side-right";
                   args = {
                     windowListSide = "right";
-                    windowListWidth = 40;
+                    windowListWidth = 45;
                   };
                 }
               ];

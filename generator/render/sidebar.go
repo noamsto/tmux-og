@@ -92,8 +92,9 @@ func newSideRowPieces(base string) sideRowPieces {
 	}
 }
 
-// sideRow is one window's entry. A window with no line-1 metadata (codename,
-// repo tag, host tag, issue id, age, PR chip) takes one row, "N: <icon> title",
+// sideRow is one window's card: a rounded frame around its rows and a blank row
+// below. A window with no line-1 metadata (codename,
+// repo tag, host tag, issue id, age, PR chip) takes one content row, "N: <icon> title",
 // the icon only when it is set. Any metadata gives it two: line 1 is the
 // identity and status (index, codename, repo, host, issue id, icon, zoom, age,
 // PR chip) and line 2 the title, indented to start under line 1's text. The choice is a function of the window's stamps
@@ -103,31 +104,36 @@ func newSideRowPieces(base string) sideRowPieces {
 // budget instead. The icon is not metadata either: it never changes the row
 // count, so a window whose foreground process gains or loses one keeps its shape.
 //
-// Every row carries its own range so a click on any of them selects the window;
-// list=focus opens the entry's first row and list=on closes its last, so the
-// current window's whole entry stays in view.
+// Every row of the card (borders, content, gap) carries its own range so a click
+// on any of them selects the window; list=focus opens the card's top border and
+// list=on closes its bottom border, so the current window's whole card stays in
+// view.
 //
-// The title is the elastic part: its budget is the sidebar width less the
-// indent (the cells of "N: ", measured) and one cell of margin and one for the
-// ellipsis (#{=/N/…:} appends the marker after N cells, measured). A budget under
+// A row is a margin cell and the box, side-status-width - 1 cells; tmux keeps
+// the last cell for the separator. The box is "│ ", the content padded to
+// the inner width I = side-status-width - 6 (a repeated space, sized by the
+// measured #{w:} of the content, which ignores #[…] styles), and " │".
+//
+// The title is the elastic part: its budget is the inner width less the indent
+// (the cells of "N: ", measured) and one cell for the ellipsis (#{=/N/…:}
+// appends the marker after N cells, measured). A budget under
 // 2 hides it: a 0 limit means "no clip", a negative one keeps the tail, and 1
 // cell is only the ellipsis. Line 1 drops the repo tag when its segments alone
-// overflow the margin and another segment remains, so the right end (age, PR
+// overflow the inner width and another segment remains, so the right end (age, PR
 // chip) is never what tmux cuts and the repo tag is never the lone casualty
 // that would leave a bare index. Only the always-kept segments (index, codename,
 // host, issue id, icon, age, chip, and a repo tag that is line 1's only segment)
-// can still overflow, on a sidebar narrower than they are.
+// can still overflow, on a sidebar narrower than they are; the pad then draws
+// nothing and the right border shifts out.
 func sideRow(current bool) string {
-	open := "#[range=window|#{window_index}]#[nobold]"
-	open2 := open
-	base, end, idStyle := sideStyleOther, "#[norange]", "#[bold]"
-	end2 := end
-	tail := "#[nobold]"
+	rangeOpen := "#[range=window|#{window_index}]"
+	topOpen, bottomEnd := rangeOpen, "#[norange]"
+	base, idStyle, tail := sideStyleOther, "#[bold]", "#[nobold]"
+	border := "#[fg=#{@og_c_dim}#,bg=#{@thm_bg}#,nobold]"
 	if current {
-		open = "#[range=window|#{window_index} list=focus]"
-		open2 = "#[range=window|#{window_index}]"
-		base, end, idStyle, tail = sideStyleCurrent, "#[norange]", "#[bold]", ""
-		end2 = "#[norange list=on]"
+		topOpen, bottomEnd = "#[range=window|#{window_index} list=focus]", "#[norange list=on]"
+		base, idStyle, tail = sideStyleCurrent, "#[bold]", ""
+		border = "#[fg=#{@thm_mauve}#,bg=#{@thm_bg}#,nobold]"
 	}
 	p := newSideRowPieces(base)
 
@@ -146,13 +152,16 @@ func sideRow(current bool) string {
 	otherMeta := p.codenamePlain + p.hostPlain + id + "#{@window_icon_display}" + suffixMeta
 	meta := p.codenamePlain + p.repoPlain + p.hostPlain + id + suffixMeta
 
+	inner := "#{e|-:#{side-status-width},6}"
 	used := "#{e|+:#{w:#{window_index}: " + p.codenamePlain + p.repoPlain + p.hostPlain + id + "}," +
 		"#{w:" + suffixPlain + "}}"
-	repo := "#{?#{&&:#{e|>:" + used + ",#{e|-:#{side-status-width},1}},#{!=:" + otherMeta + ",}},," + p.repo + "}"
+	repoOf := func(tag string) string {
+		return "#{?#{&&:#{e|>:" + used + "," + inner + "},#{!=:" + otherMeta + ",}},," + tag + "}"
+	}
 
 	// The title's leading space (reflow's rest after an issue id) is trimmed so
 	// the indent alone positions it.
-	budget2 := "#{e|-:#{e|-:#{side-status-width},2},#{w:#{window_index}: }}"
+	budget2 := "#{e|-:#{e|-:#{side-status-width},7},#{w:#{window_index}: }}"
 	// The one-row icon sits right after "N: " and its cell and following space are
 	// charged to the title. The probe is the icon without its colour restore, which
 	// has no width.
@@ -164,11 +173,28 @@ func sideRow(current bool) string {
 	}
 	pad := "#{s/./ /:#{window_index}: }"
 
-	one := open + base + "#{window_index}: " + iconDrawn + titleOf(budget1) + sideZoom + end2 + "#[nl]"
-	line1 := open + base + "#{window_index}: " + p.codename + repo + p.host +
-		idStyle + id + tail + suffix + end + "#[nl]"
-	line2 := open2 + base + pad + titleOf(budget2) + end2 + "#[nl]"
-	return "#{?#{==:" + meta + ",}," + one + "," + line1 + line2 + "}"
+	// A rule row spans the box: the margin cell, two corners and the dashes between.
+	rule := func(open, l, r, end string) string {
+		return open + border + " " + l + "#{R:─,#{e|-:#{side-status-width},4}}" + r + end + "#[nl]"
+	}
+	// probe is the same content without styles, which have no width: it keeps the
+	// pad's measure from repeating the colour chains.
+	content := func(c, probe string) string {
+		return rangeOpen + border + " │ " + c + "#{R: ,#{e|-:" + inner + ",#{w:" + probe + "}}}" +
+			border + " │#[norange]#[nl]"
+	}
+	title1, title2 := titleOf(budget1), titleOf(budget2)
+	one := base + "#{window_index}: " + iconDrawn + title1 + sideZoom
+	oneProbe := "#{window_index}: " + iconProbe + title1 + sideZoom
+	line1 := base + "#{window_index}: " + p.codename + repoOf(p.repo) + p.host + idStyle + id + tail + suffix
+	line1Probe := "#{window_index}: " + p.codenamePlain + repoOf(p.repoPlain) + p.hostPlain + id + suffixPlain
+	line2 := base + pad + title2
+	line2Probe := pad + title2
+	gap := rangeOpen + "#[norange]#[nl]"
+	return rule(topOpen, "╭", "╮", "#[norange]") +
+		"#{?#{==:" + meta + ",}," + content(one, oneProbe) + "," +
+		content(line1, line1Probe) + content(line2, line2Probe) + "}" +
+		rule(rangeOpen, "╰", "╯", bottomEnd) + gap
 }
 
 // sideStatusRow is the side-status-format[0] value: a blank pad row, tmux's list
