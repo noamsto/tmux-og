@@ -170,10 +170,9 @@ case "$d" in *[!A-Za-z0-9._/-]*) echo "err|bad-default-branch"; exit 0;; esac
 git check-ref-format --branch "$d" >/dev/null 2>&1 || { echo "err|bad-default-branch"; exit 0; }
 t=; command -v timeout >/dev/null 2>&1 && t="timeout 60"
 GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=true SSH_ASKPASS=true SSH_ASKPASS_REQUIRE=never GCM_INTERACTIVE=never $t git fetch origin "+refs/heads/$d:refs/remotes/origin/$d" >/dev/null 2>&1 </dev/null || { echo "err|fetch-failed"; exit 0; }
-# Run the user's hooks so the worktree is ready like one from 'wt switch -c'. TMUX/TMUX_PANE are
-# unset so a tmux post-switch hook guarded by '[ -z "$TMUX" ]' stays out of the way — the routing's
-# openRoute owns the window. wt cannot prompt to approve an unapproved project hook here, so a repo
-# with one must be approved beforehand; an approved project hook runs.
+# TMUX/TMUX_PANE are unset so a tmux post-switch hook guarded by '[ -z "$TMUX" ]' stays out of the
+# way — the routing's openRoute owns the window. wt cannot prompt to approve an unapproved project
+# hook here, so a repo with one must be approved beforehand; an approved project hook runs.
 unset TMUX TMUX_PANE
 "$wt_bin" switch -c "$branch" --base "origin/$d" --no-cd >/dev/null 2>&1 </dev/null || { echo "err|create-failed"; exit 0; }
 git worktree list --porcelain 2>/dev/null
