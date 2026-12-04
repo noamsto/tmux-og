@@ -134,6 +134,7 @@ setup() {
 	cat >"$FAKEBIN/wt" <<-'EOF'
 		#!/bin/sh
 		printf '%s\n' "$*" >>"$WT_LOG"
+		printf 'TMUX=%s|PANE=%s\n' "${TMUX:-}" "${TMUX_PANE:-}" >>"$WT_ENV_LOG"
 		[ "$1" = switch ] || exit 1
 		shift
 		branch= base=
@@ -154,6 +155,8 @@ setup() {
 
 	export WT_LOG=$D/wt.log
 	: >"$WT_LOG"
+	export WT_ENV_LOG=$D/wt-env.log
+	: >"$WT_ENV_LOG"
 	# origin has tip2; the host's clone is at tip1 (local main and origin/main stale).
 	git init -q --bare -b main "$D/origin.git"
 	git init -q -b main "$D/seed"
@@ -263,4 +266,15 @@ wait_hub_mirrors() {
 	hub=$(hub_ids)
 	[ -n "$hub" ]
 	wait_hub_mirrors "$hub"
+}
+
+@test "new runs wt hooks with TMUX unset and without --no-hooks" {
+	TMUX=/tmp/host-tmux TMUX_PANE=%7 run bash "$SHIM" new feat/hooked --project demo --host lab
+	[ "$status" -eq 0 ]
+	# the caller had TMUX set, but the create script unset it before wt
+	grep -qx 'TMUX=|PANE=' "$WT_ENV_LOG"
+	# hooks are no longer skipped
+	run ! grep -q -- '--no-hooks' "$WT_LOG"
+	run ! grep -q -- '--yes' "$WT_LOG"
+	grep -q -- '--base origin/main' "$WT_LOG"
 }

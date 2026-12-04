@@ -259,6 +259,25 @@ exit 0
 	if !strings.Contains(string(wlog), "switch -c feat/x --base origin/main") {
 		t.Errorf("wt log %q lacks the switch from origin/main", wlog)
 	}
+	// Hooks must run (no --no-hooks), but TMUX/TMUX_PANE are cleared before wt so a tmux
+	// post-switch hook stays out of the way.
+	unset := strings.Index(script, "unset TMUX TMUX_PANE")
+	switchAt := strings.Index(script, `"$wt_bin" switch`)
+	if unset < 0 || switchAt < 0 || unset > switchAt {
+		t.Errorf("script unset at %d, wt switch at %d; want the unset before the switch", unset, switchAt)
+	}
+	if strings.Contains(script, "--no-hooks") {
+		t.Errorf("script still skips hooks: %q", script)
+	}
+	if strings.Contains(string(wlog), "--no-hooks") {
+		t.Errorf("wt log %q still carries --no-hooks", wlog)
+	}
+	if strings.Contains(script, "--yes") {
+		t.Errorf("script still auto-approves hooks: %q", script)
+	}
+	if strings.Contains(string(wlog), "--yes") {
+		t.Errorf("wt log %q still carries --yes", wlog)
+	}
 }
 
 func TestNewFetchFailureRefusesAndNamesHost(t *testing.T) {

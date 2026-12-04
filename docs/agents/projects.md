@@ -140,8 +140,9 @@ current session's `@og_project`, else the cwd's origin).
   `git fetch origin "+refs/heads/$d:refs/remotes/origin/$d"` with every
   credential prompt refused (`GIT_TERMINAL_PROMPT=0` `GIT_ASKPASS=true`
   `SSH_ASKPASS=true` `SSH_ASKPASS_REQUIRE=never` `GCM_INTERACTIVE=never`) and
-  stdin from `/dev/null` (the script arrives on stdin), and
-  `wt switch -c <branch> --base "origin/$d" --no-cd --no-hooks --yes`. The
+  stdin from `/dev/null` (the script arrives on stdin), then
+  `unset TMUX TMUX_PANE` and
+  `wt switch -c <branch> --base "origin/$d" --no-cd`. The
   created path is read from `git worktree list --porcelain`, never computed: the
   host's worktree-path template decides it (P0 finding 1). `wt` is **required**
   (D5): absent from `PATH` and from `/etc/profiles/per-user/<user>/bin`, reports
@@ -156,6 +157,18 @@ current session's `@og_project`, else the cwd's origin).
   `refusing to create on <host>: its default branch is not a safe name`,
   `wt switch failed on <host>`, or `the checkout is gone on <host>`; an
   unrecognised reason renders `wt failed on <host>`.
+- **Hooks run.** Neither `--no-hooks` nor `--yes` is passed: the host's user
+  post-switch/post-start hooks run (zoxide entry, devshell materialized, e.g.
+  `.pre-commit-config.yaml`), so a worktree from `og project new` is as ready as
+  one from `wt switch -c`. `TMUX`/`TMUX_PANE` are unset before wt, so a tmux
+  post-switch hook whose guard is `[ -z "$TMUX" ]` (the default worktrunk tmux
+  hook) does nothing and `openRoute` stays the only window creator; a user tmux
+  hook without that guard opens a second window. A repo's project hooks run only
+  when already approved, and an approved `wt step copy-ignored
+  --require-include` copies the gitignored paths named in `.worktreeinclude`. wt
+  cannot prompt for approval here (the script is non-interactive), so an
+  unapproved project hook makes wt exit nonzero and no worktree is created;
+  approve it once with `wt config approvals add` or create one interactively.
 - **Same-branch refusal.** The branch passes `SafeBranch` before any runner
   call. It is refused when any host's snapshot has it as a worktree:
   `<branch> is already checked out on <hosts>` (hosts joined by ` and `).

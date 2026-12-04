@@ -150,8 +150,9 @@ func (o *opener) createWorktree(ctx context.Context, host, repoPath string) (str
 	return path, nil
 }
 
-// newWorktreeScript creates branch from the host's freshly fetched origin/<default branch>. The
-// remote symbolic-ref output is validated inside the script before any fetch, and only ever
+// newWorktreeScript creates branch from the host's freshly fetched origin/<default branch> and runs
+// the host's worktrunk hooks (TMUX/TMUX_PANE unset so a tmux post-switch hook stays out of the way).
+// The remote symbolic-ref output is validated inside the script before any fetch, and only ever
 // expanded as "$d"; the branch passed SafeBranch in Go and is quoted here.
 func newWorktreeScript(repo, branch string) (string, error) {
 	if !SafePath(repo) || !SafeBranch(branch) {
@@ -167,7 +168,12 @@ case "$d" in *[!A-Za-z0-9._/-]*) echo "err|bad-default-branch"; exit 0;; esac
 git check-ref-format --branch "$d" >/dev/null 2>&1 || { echo "err|bad-default-branch"; exit 0; }
 t=; command -v timeout >/dev/null 2>&1 && t="timeout 60"
 GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=true SSH_ASKPASS=true SSH_ASKPASS_REQUIRE=never GCM_INTERACTIVE=never $t git fetch origin "+refs/heads/$d:refs/remotes/origin/$d" >/dev/null 2>&1 </dev/null || { echo "err|fetch-failed"; exit 0; }
-"$wt_bin" switch -c "$branch" --base "origin/$d" --no-cd --no-hooks --yes >/dev/null 2>&1 || { echo "err|create-failed"; exit 0; }
+# Run the user's hooks so the worktree is ready like one from 'wt switch -c'. TMUX/TMUX_PANE are
+# unset so a tmux post-switch hook guarded by '[ -z "$TMUX" ]' stays out of the way — the routing's
+# openRoute owns the window. wt cannot prompt to approve an unapproved project hook here, so a repo
+# with one must be approved beforehand; an approved project hook runs.
+unset TMUX TMUX_PANE
+"$wt_bin" switch -c "$branch" --base "origin/$d" --no-cd >/dev/null 2>&1 || { echo "err|create-failed"; exit 0; }
 git worktree list --porcelain 2>/dev/null
 `, nil
 }
