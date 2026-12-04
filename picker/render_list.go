@@ -186,12 +186,21 @@ func (m tuiModel) renderSearch() string {
 		queryStr = dim.Render("type to filter...") + " "
 	}
 
+	// Dropped, never truncated, when the row is too narrow for it: the query
+	// being typed outranks it.
+	row := icon + queryStr
+	if chip := m.scopeChip(); chip != "" {
+		if led := icon + chip + dim.Render(" │ ") + queryStr; visibleWidth(led) <= m.width {
+			row = led
+		}
+	}
+
 	return lipgloss.NewStyle().
 		Width(m.width).
 		BorderStyle(lipgloss.NormalBorder()).
 		BorderBottom(true).
 		BorderForeground(m.thmColor(palette.Rule)).
-		Render(m.withHostBadge(m.withScopeBadge(icon + queryStr)))
+		Render(m.withHostBadge(row))
 }
 
 // withHostBadge right-aligns the remote host on the search row, so a picker
@@ -212,27 +221,17 @@ func (m tuiModel) withHostBadge(row string) string {
 	return row + strings.Repeat(" ", gap) + badge
 }
 
-// withScopeBadge right-aligns the active Tab host scope on the search row, so
-// a host/all-hosts view says whose sessions it lists. scopeLocal renders
-// nothing — today's exact search row. Dropped, never truncated, when the row
-// is too narrow: the query being typed outranks it.
-func (m tuiModel) withScopeBadge(row string) string {
-	var badge string
+// scopeChip is the active Tab host scope, led at the left of the search row so
+// a host/all-hosts view says whose sessions it lists before the query does.
+// scopeLocal has none.
+func (m tuiModel) scopeChip() string {
 	switch m.scope.kind {
-	case scopeLocal:
-		return row
 	case scopeHost:
-		cHost := hostColorFunc(m.tmuxOpts)(m.scope.host)
-		badge = " " + cHost + m.scope.host + "\033[0m" + " "
+		return hostColorFunc(m.tmuxOpts)(m.scope.host) + m.scope.host + "\033[0m"
 	case scopeAll:
-		highlight := lipgloss.NewStyle().Foreground(m.thmColor(palette.Highlight))
-		badge = " " + highlight.Render("all hosts") + " "
+		return lipgloss.NewStyle().Foreground(m.thmColor(palette.Highlight)).Render("all hosts")
 	}
-	gap := m.width - visibleWidth(row) - visibleWidth(badge)
-	if gap < 1 {
-		return row
-	}
-	return row + strings.Repeat(" ", gap) + badge
+	return ""
 }
 
 func (m tuiModel) renderHints() string {

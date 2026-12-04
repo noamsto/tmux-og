@@ -1,7 +1,9 @@
 package main
 
 import (
+	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -31,8 +33,8 @@ func TestScopedItemsExcludesZoxideRows(t *testing.T) {
 	if last.remoteDirPath != "/srv/api" || !got[len(got)-2].isZoxideHeader {
 		t.Fatalf("host scope must end with the New session divider and alpha's dir row, got %+v / %+v", got[len(got)-2], last)
 	}
-	if got[len(got)-3].remoteMirrorTarget == "" {
-		t.Fatalf("dir section must follow the (mirrored) rows: %+v", got[len(got)-3])
+	if got[len(got)-3].remoteSess != "live" {
+		t.Fatalf("dir section must follow the unmirrored rows: %+v", got[len(got)-3])
 	}
 
 	m.scope = hostScope{}
@@ -55,9 +57,9 @@ func TestActivateCurrentSwitchesToMirrorTarget(t *testing.T) {
 	defer func() { switchClient = orig }()
 
 	m := scopeModel()
-	m.scope = hostScope{kind: scopeHost, host: "alpha"}
+	m.scope = hostScope{kind: scopeAll}
 	m = m.recombine().withFilter()
-	m.cursor = findVisible(t, m, func(it listItem) bool { return it.remoteMirrorTarget != "" })
+	m.cursor = findVisible(t, m, func(it listItem) bool { return it.remoteMirrorTarget == "alpha-build" })
 
 	_, cmd := m.activateCurrent()
 	if cmd == nil {
@@ -206,10 +208,11 @@ func TestMarksSurviveScopeCycle(t *testing.T) {
 	}
 }
 
-// A synthesized mirror row is never markable, in host or all scope.
+// A synthesized mirror row is never markable. They exist in all-hosts scope
+// only: host scope shows the mirrors as the local rows above.
 func TestMirroredRowNeverMarkableInScope(t *testing.T) {
 	m := scopeModel()
-	m.scope = hostScope{kind: scopeHost, host: "alpha"}
+	m.scope = hostScope{kind: scopeAll}
 	m = m.recombine().withFilter()
 	m.cursor = findVisible(t, m, func(it listItem) bool { return it.remoteMirrorTarget != "" })
 
@@ -395,6 +398,14 @@ func scopeOpts() map[string]string {
 
 // scopeModel has one plain local session, one mirror of alpha, alpha's remote
 // tree with a live child, and beta's tree with no children (needs-auth).
+// liveHostRow is a host row whose probe answered live, as collectRemoteItems
+// emits it for a reachable host with a server.
+func liveHostRow(opts map[string]string, host string) listItem {
+	row := remoteHostRowItem(opts, host, "")
+	row.remoteHostOK = true
+	return row
+}
+
 func scopeModel() tuiModel {
 	opts := scopeOpts()
 	return tuiModel{
@@ -405,7 +416,7 @@ func scopeModel() tuiModel {
 		},
 		remoteItems: []listItem{
 			remoteHeaderItem(opts),
-			remoteHostRowItem(opts, "alpha", ""),
+			liveHostRow(opts, "alpha"),
 			remoteSessionRowItem("alpha", "live", "", "", "", false),
 			remoteHostRowItem(opts, "beta", "(auth needed — Enter to connect)"),
 		},
@@ -418,26 +429,111 @@ func scopeModel() tuiModel {
 
 func TestScopedItemsHostScope(t *testing.T) {
 	m := scopeModel()
+	m.scope = hostScope{kind: scopeHost, host: "alpha"}
 	got := m.scopedItems(func(h string) bool { return h == "alpha" })
 
 	var targets []string
 	for _, it := range got {
 		targets = append(targets, it.target)
 	}
-	want := []string{"alpha-build", "", "remote:alpha", "remote:alpha:live", "remote:alpha:build"}
-	if len(targets) != len(want) {
+	// No host row (alpha answered live), no (mirrored) row: alpha-build is the
+	// local row above.
+	want := []string{"alpha-build", "", "remote:alpha:live"}
+	if fmt.Sprint(targets) != fmt.Sprint(want) {
 		t.Fatalf("rows = %v, want %v", targets, want)
 	}
-	for i := range want {
-		if targets[i] != want[i] {
-			t.Fatalf("rows = %v, want %v", targets, want)
+	if !got[1].isRemoteHeader || got[1].headerLabel != "Not attached" {
+		t.Fatalf("row 1 is not the Not attached divider: %+v", got[1])
+	}
+	for _, it := range got {
+		if it.remoteMirrorTarget != "" || it.headerLabel == "Remote" {
+			t.Fatalf("host scope repeated the host: %+v", it)
 		}
 	}
-	if !got[1].isRemoteHeader {
-		t.Fatalf("row 1 is not the Remote header: %+v", got[1])
+}
+
+// A healthy host with nothing but mirrored sessions has nothing to divide.
+func TestScopedItemsHostScopeAllMirroredHasNoDivider(t *testing.T) {
+	m := scopeModel()
+	m.scope = hostScope{kind: scopeHost, host: "alpha"}
+	m.remoteItems = []listItem{remoteHeaderItem(m.tmuxOpts), liveHostRow(m.tmuxOpts, "alpha")}
+	for _, it := range m.scopedItems(func(h string) bool { return h == "alpha" }) {
+		if it.isHeader {
+			t.Fatalf("unexpected divider: %+v", it)
+		}
 	}
-	if got[4].remoteMirrorTarget != "alpha-build" {
-		t.Fatalf("mirror row target = %q, want alpha-build", got[4].remoteMirrorTarget)
+}
+
+// A host whose probe did not answer live keeps a selectable host row under the
+// divider, carrying the state Enter acts on.
+func TestScopedItemsHostScopeKeepsStateRow(t *testing.T) {
+	m := scopeModel()
+	m.scope = hostScope{kind: scopeHost, host: "beta"}
+	got := m.scopedItems(func(h string) bool { return h == "beta" })
+	if len(got) != 2 || !got[0].isRemoteHeader || got[1].target != "remote:beta" || !got[1].remoteNeedsAuth && got[1].remoteNote == "" {
+		t.Fatalf("rows = %+v", got)
+	}
+	if !strings.Contains(got[1].plain, "(auth needed") {
+		t.Fatalf("state row lost its note: %q", got[1].plain)
+	}
+}
+
+// The remote rows line up with the local rows: name column, then the Host
+// column, and none of them carries a tree glyph back in.
+func TestHostScopeFlatRowsAlignAndStayFlat(t *testing.T) {
+	m := scopeModel()
+	m.scope = hostScope{kind: scopeHost, host: "alpha"}
+	m.sessionItems = append([]listItem{{isColumnHeader: true, nameW: 8, hostW: 5}}, m.sessionItems...)
+	m.remoteItems = append(m.remoteItems[:3:3],
+		remoteSessionRowItem("alpha", "second", "(cached 2h)", "", "", true), m.remoteItems[3])
+	m = m.recombine().withFilter()
+	var rows []string
+	for _, it := range m.visible {
+		if it.remoteSess == "" {
+			continue
+		}
+		if strings.ContainsAny(it.plain, "├╰") {
+			t.Fatalf("tree glyph in flat row: %q", it.plain)
+		}
+		rows = append(rows, it.plain)
+	}
+	want := []string{"live      alpha", "second    alpha  (cached 2h)"}
+	if fmt.Sprint(rows) != fmt.Sprint(want) {
+		t.Fatalf("rows = %q, want %q", rows, want)
+	}
+}
+
+// Golden frame of a host-scoped list: scope chip on the search row, local
+// mirror, one divider, unmirrored rows aligned with it, New session section.
+func TestHostScopeGoldenFrame(t *testing.T) {
+	m := zoxideHostModel("/srv/api")
+	m.width, m.height = 60, 14
+	m.sessionItems = append([]listItem{{isColumnHeader: true, nameW: 5, hostW: 5}}, m.sessionItems...)
+	m = m.recombine().withFilter()
+	var lines []string
+	for _, it := range m.visible {
+		if it.headerLabel != "" {
+			lines = append(lines, "-- "+it.headerLabel)
+			continue
+		}
+		lines = append(lines, it.plain)
+	}
+	want := []string{
+		"alpha-build",
+		"-- Not attached",
+		"live   alpha",
+		"-- New session",
+	}
+	if len(lines) != len(want)+1 {
+		t.Fatalf("lines = %q", lines)
+	}
+	for i, w := range want {
+		if !strings.HasPrefix(lines[i], w) {
+			t.Fatalf("line %d = %q, want prefix %q (all: %q)", i, lines[i], w, lines)
+		}
+	}
+	if row := searchRow(m); !strings.Contains(row, "alpha │ ") || strings.HasSuffix(strings.TrimRight(row, " "), "alpha") {
+		t.Fatalf("search row = %q", row)
 	}
 }
 

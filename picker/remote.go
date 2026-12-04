@@ -775,15 +775,21 @@ func lastNonEmptyLine(s string) string {
 // synchronous pending render (Task 2) and the probed result so both agree on
 // layout — a pending header must look identical to a resolved one.
 func remoteHeaderItem(tmuxOpts map[string]string) listItem {
+	return remoteDividerItem(tmuxOpts, "Remote")
+}
+
+// remoteDividerItem is a Remote-section divider under another label, so a host
+// scope's "Not attached" divider is the same item the Remote one is.
+func remoteDividerItem(tmuxOpts map[string]string, label string) listItem {
 	cDim := ansiFg(roleHex(tmuxOpts, palette.Primary))
 	reset := "\033[0m"
-	rule := "── Remote " + strings.Repeat("─", 220)
+	rule := "── " + label + " " + strings.Repeat("─", 220)
 	return listItem{
 		display:        cDim + rule + reset,
 		plain:          rule,
 		isHeader:       true,
 		isRemoteHeader: true,
-		headerLabel:    "Remote",
+		headerLabel:    label,
 		headerIcon:     envOrMap("PICKER_ICON_REMOTE", tmuxOpts, "@icon_remote", iconRemote),
 	}
 }
@@ -872,6 +878,7 @@ func remoteHostRowItem(tmuxOpts map[string]string, host, note string) listItem {
 		isRemoteRow: true,
 		target:      "remote:" + host,
 		remoteHost:  host,
+		remoteNote:  note,
 		display:     display,
 		plain:       plain,
 		searchText:  host,
@@ -929,6 +936,8 @@ func remoteSessionRowItem(host, sess, note, cHost, cDim string, dim bool) listIt
 		target:      "remote:" + host + ":" + sess,
 		remoteHost:  host,
 		remoteSess:  sess,
+		remoteNote:  note,
+		remoteDim:   dim,
 		display:     cHost + remoteTreeMid + reset + " " + label,
 		displayEnd:  cHost + remoteTreeEnd + reset + " " + label,
 		plain:       remoteTreeMid + " " + plain,
@@ -1002,7 +1011,9 @@ func remoteHostRowForState(tmuxOpts map[string]string, host string, state remote
 		row.remoteTailscaleURL = tailscaleURL
 	case remoteProbeUnreachable:
 		row.remoteUnreachable = true
-	case remoteProbeOK, remoteProbeNoServer:
+	case remoteProbeOK:
+		row.remoteHostOK = true
+	case remoteProbeNoServer:
 	}
 	return row
 }

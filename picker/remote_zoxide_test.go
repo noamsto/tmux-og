@@ -149,23 +149,23 @@ func TestScopedItemsHostScopeRemoteZoxide(t *testing.T) {
 	m := zoxideHostModel("/home/u/proj", "/srv/api")
 	got := m.scopedItems(func(h string) bool { return h == "alpha" })
 	want := []string{
-		"alpha-build", "", "remote:alpha", "remote:alpha:live", "remote:alpha:build",
+		"alpha-build", "", "remote:alpha:live",
 		"", "remotedir:alpha:/home/u/proj", "remotedir:alpha:/srv/api",
 	}
 	if fmt.Sprint(scopedTargets(m)) != fmt.Sprint(want) {
 		t.Fatalf("rows = %q, want %q", scopedTargets(m), want)
 	}
-	if len(got) < 7 {
-		t.Fatalf("rows = %d, want at least 7", len(got))
+	if len(got) < 6 {
+		t.Fatalf("rows = %d, want at least 6", len(got))
 	}
-	div := got[5]
+	div := got[3]
 	if !div.isZoxideHeader || !div.isHeader || div.headerLabel != "New session" {
 		t.Fatalf("divider = %+v", div)
 	}
 	if !strings.HasPrefix(div.plain, "── New session ") {
 		t.Fatalf("divider plain = %q", div.plain)
 	}
-	row := got[6]
+	row := got[4]
 	if row.remoteDirHost != "alpha" || row.remoteDirPath != "/home/u/proj" || row.remoteDirName != "proj" {
 		t.Fatalf("row fields = %+v", row)
 	}
