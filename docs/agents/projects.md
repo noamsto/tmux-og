@@ -2,7 +2,7 @@
 
 A project is one git repository, identified by its normalized `origin` URL, possibly checked out on several hosts (#1180). Design: `docs/superpowers/specs/2026-11-18-multi-host-projects-design.md`; phases: `docs/superpowers/plans/2026-11-18-multi-host-projects.md`. The code is `picker/project` (package `project`, binary `og-project-bin`), `scripts/og-project.sh` (the shim), `programs.tmux-og.projects` (the option).
 
-**Scope shipped: read-only plus the snapshot cache (P1a, P2a).** The subcommands are `og project status [<project>]` and `og project refresh [--host H] [--tick]`. `open`, `attach`, `detach` and `new` arrive in later phases. The snapshot cache (`$XDG_CACHE_HOME/tmux-og/projects/`), the `@og-project-tick` monitor hook and the session picker's `Hosts` column ship; see "Snapshot cache and tick (P2a)". `--remote-open <path>` is parsed and stored by `cmd/project` for P1b's `open` and unused today.
+**Scope shipped: `status`/`refresh` (P1a, P2a), routing `open`/`attach`/`detach` (P1b) and `new` (P1c).** The subcommands are `og project status [<project>]`, `og project refresh [--host H] [--tick]`, `og project open|attach|detach`, and `og project new [--project <p>] [--host <h>] [--force] <branch>`. The snapshot cache (`$XDG_CACHE_HOME/tmux-og/projects/`), the `@og-project-tick` monitor hook and the session picker's `Hosts` column ship; see "Snapshot cache and tick (P2a)". The shim pins `--remote-open <path>` for `open`/`attach`/`detach`/`new`.
 
 **No config means almost no behaviour change.** No `#()` and no standing cache write, probe or `tailscale` exec happens in the background without a `programs.tmux-og.projects` entry or an `@og_project` session (a user-run `og project status` still probes the local and bridge hosts). The one standing cost is the 60 s `-B` hook `@og-project-tick`: with no declared project and no `@og_project` session it is a near no-op, yet each tick still spawns the `run-shell` shell, the `og-project` shim, `og-project-bin` and one `tmux list-sessions`. That is a recorded trade-off against spec 5.1's "pays nothing" (it lets a discovery-only hub work), priced in `performance.md`. Any later background driver must stay a no-op when there is neither a project entry nor an `@og_project` session.
 
@@ -121,6 +121,46 @@ Code: `picker/project/cache.go`, `refresh.go`, `cmd/project/refresh.go`; the rea
 - **Selector-kind check not added (deviation from design 3.2).** A general "refuse the opposite selector kind on one triple" would need a stamp-less rule for unstamped sessions, changing behaviour for users with no project, which the design's "v1 acceptance" forbids; the project path cannot produce the mixed case (a leaf admits only the placed `--project` open, which forbids `--window`; a hub only `--window @N`). Raised to the dispatcher; do not add it to `leafGuard` without revisiting that.
 - **Hidden rows.** `remoteSessionRowsFormat` (`picker/remote.go`) and `remoteWindowRowsFormat` (`picker/remote_wins.go`) are wrapped in `#{?#{@og_project_leaf},M|,#{?#{@og_project},M|,<existing>}}`; an unset option expands empty, so a plain remote renders byte for byte as before. Cosmetic: the guard is the enforcement.
 - **Args.** `ParseArgs` strips one trailing internal pair before its positional checks: `--project <key>` (placed, no `--window`) or `--expect-root <path>` (placed, `--window @N` only; absolute, `validRemotePath`). Every existing argv keeps its error text.
+
+## New worktree (`new`, P1c)
+
+`og project new <branch> [--project <p>] [--host <H>] [--force]` creates a
+fresh worktree for a new branch on the chosen host and then opens it through
+the same route as `open`: creation order is `create` then `open`, and a created
+worktree is never rolled back (design 7). The target host defaults to `local`;
+`--host` names another. The project resolves like `open` (`--project`, else the
+current session's `@og_project`, else the cwd's origin).
+
+- **Creation is one remote script** (`newwt.go` `newWorktreeScript`,
+  `newScriptTimeout` 60 s; `ssh … sh -s` on a remote, `sh -s` locally). It
+  resolves the default branch *inside the script*
+  (`d=$(git symbolic-ref --short refs/remotes/origin/HEAD)`, `origin/` stripped,
+  fallback `main`), validates it before any fetch (`[A-Za-z0-9._/-]` plus
+  `git check-ref-format --branch`), then `git fetch origin "$d"` and
+  `wt switch -c <branch> --base "origin/$d" --no-cd --no-hooks --yes`. The
+  created path is read from `git worktree list --porcelain`, never computed: the
+  host's worktree-path template decides it (P0 finding 1). `wt` is **required**
+  (D5): absent, or off the per-user profile path, reports
+  `wt not found on <host>` and creates nothing; there is no `git worktree add`
+  fallback (it could not honour the host's template).
+- **The default branch is untrusted.** A hostile `symbolic-ref` value is refused
+  inside the script *before* the fetch, and no remote value is echoed into an
+  error: the script prints a fixed reason (`bad-default-branch`, `fetch-failed`,
+  `wt-not-found`, `create-failed`) and Go renders `wt not found on <host>`,
+  `git fetch failed on <host>`,
+  `refusing to create on <host>: its default branch is not a safe name`, or
+  `wt switch failed on <host>`.
+- **Same-branch refusal.** The branch passes `SafeBranch` before any runner
+  call. It is refused when any host's snapshot has it as a worktree:
+  `<branch> is already checked out on <hosts>` (hosts joined by ` and `).
+  `--force` overrides the refusal. Detection probes every configured host (the
+  union), independent of `--host`; a `--host` outside the configured list is
+  still probed. A `--host` with no reachable checkout is
+  `no checkout of <key> on <host>`.
+- **After creation** the new path is opened with `openRoute` (the `open` path):
+  ensure the hub, then the leaf (absent -> create the leaf with the worktree as
+  its first window, then pick up; present -> pick up, then `new-window`), wait
+  for the mirror, `ensureHostVisible`, select.
 
 ## What a remote needs
 

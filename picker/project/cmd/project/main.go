@@ -44,6 +44,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return refresh(args[1:], opts, stdout, stderr)
 	case "open":
 		return open(args[1:], opts, stdout, stderr)
+	case "new":
+		return newBranch(args[1:], opts, stdout, stderr)
 	case "attach":
 		return attachDetach(args[1:], opts, stdout, stderr, project.Attach)
 	case "detach":
@@ -127,6 +129,36 @@ func open(args []string, opts options, stdout, stderr io.Writer) int {
 	}
 	return project.Open(context.Background(), stdout, stderr, cfg, project.ExecRunner{}, project.OpenOptions{
 		Branch: branch, Project: projectQuery, Host: host, RemoteOpen: opts.remoteOpen,
+	})
+}
+
+func parseNewArgs(args []string) (branch, projectQuery, host string, force bool, err error) {
+	fs := flag.NewFlagSet("new", flag.ContinueOnError)
+	fs.StringVar(&projectQuery, "project", "", "")
+	fs.StringVar(&host, "host", "", "")
+	fs.BoolVar(&force, "force", false, "")
+	positionals, err := parseInterspersed(fs, args)
+	if err != nil {
+		return "", "", "", false, err
+	}
+	if len(positionals) != 1 {
+		return "", "", "", false, fmt.Errorf("new takes exactly one branch, got %d", len(positionals))
+	}
+	return positionals[0], projectQuery, host, force, nil
+}
+
+func newBranch(args []string, opts options, stdout, stderr io.Writer) int {
+	branch, projectQuery, host, force, err := parseNewArgs(args)
+	if err != nil {
+		return usageFailure(err, stdout, stderr)
+	}
+	cfg, err := project.LoadConfig()
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "og project: %v\n", err)
+		return 1
+	}
+	return project.New(context.Background(), stdout, stderr, cfg, project.ExecRunner{}, project.NewOptions{
+		Branch: branch, Project: projectQuery, Host: host, Force: force, RemoteOpen: opts.remoteOpen,
 	})
 }
 

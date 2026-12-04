@@ -95,10 +95,37 @@ func TestParseOpenArgs(t *testing.T) {
 	}
 }
 
+func TestParseNewArgs(t *testing.T) {
+	for _, args := range [][]string{
+		{"feat/x", "--project", "demo", "--host", "lab", "--force"},
+		{"--host", "lab", "--force", "feat/x", "--project", "demo"},
+		{"--project=demo", "--force", "feat/x", "--host=lab"},
+	} {
+		branch, proj, host, force, err := parseNewArgs(args)
+		if err != nil || branch != "feat/x" || proj != "demo" || host != "lab" || !force {
+			t.Errorf("%q: got %q %q %q %v, err %v", args, branch, proj, host, force, err)
+		}
+	}
+	if _, _, _, force, err := parseNewArgs([]string{"feat/x"}); err != nil || force {
+		t.Errorf("no --force: got force %v, err %v", force, err)
+	}
+	for name, args := range map[string][]string{
+		"two positionals": {"a", "b"},
+		"none":            {"--project", "demo"},
+		"unknown flag":    {"--bogus", "a"},
+	} {
+		if _, _, _, _, err := parseNewArgs(args); err == nil {
+			t.Errorf("%s: no error", name)
+		}
+	}
+}
+
 func TestRunVerbUsage(t *testing.T) {
 	for name, args := range map[string][]string{
 		"open no branch":    {"open"},
 		"open two branches": {"open", "a", "b"},
+		"new no branch":     {"new"},
+		"new two branches":  {"new", "a", "b"},
 		"attach one arg":    {"attach", "demo"},
 		"detach three args": {"detach", "demo", "lab", "x"},
 	} {
@@ -107,7 +134,7 @@ func TestRunVerbUsage(t *testing.T) {
 			t.Errorf("%s: code %d, stdout %q, stderr %q", name, code, out, errOut)
 		}
 	}
-	for _, args := range [][]string{{"open", "--help"}, {"attach", "-h"}, {"detach", "--help"}} {
+	for _, args := range [][]string{{"open", "--help"}, {"new", "--help"}, {"attach", "-h"}, {"detach", "--help"}} {
 		code, out, errOut := runArgs(args...)
 		if code != 0 || out != project.Usage || errOut != "" {
 			t.Errorf("%q: code %d, stdout %q, stderr %q", args, code, out, errOut)

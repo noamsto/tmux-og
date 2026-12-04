@@ -12,6 +12,10 @@ Subcommands:
   open [--project <p>] [--host <h>] <branch>
                        Open <branch> of a project as a window, routed to the
                        host that has it (or --host), mirrored into the hub.
+  new [--project <p>] [--host <h>] [--force] <branch>
+                       Create <branch>'s worktree on a host from the fresh
+                       origin/<default> and open it; refuses a branch already
+                       checked out elsewhere unless --force.
   attach <project> <host>
                        Pick up the project's existing leaf session on <host>
                        as a mirror, without creating a window or session.

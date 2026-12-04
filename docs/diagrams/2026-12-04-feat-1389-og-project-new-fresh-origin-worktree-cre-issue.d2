@@ -1,0 +1,19 @@
+direction: down
+
+classes: {
+  gap: {
+    style.stroke-dash: 4
+    style.stroke: red
+  }
+}
+
+user: "user\nog project <verb>"
+cli: "og project\nstatus | open | attach | detach"
+new: "new: no worktree-creation verb" {class: gap}
+host: "target host checkout\nlocal main = whatever was last checked out"
+origin: "origin/<default>"
+
+user -> cli: "wants a new\nworktree on a host"
+cli -> new: "cannot"
+new -> host: "manual ssh + wt switch -c\nbranches from"
+host -> origin: "stale: the host's\nlast fetch"

@@ -3468,6 +3468,24 @@
                 touch $out
               '';
 
+            # og project new end to end: the same scratch local/remote servers and
+            # fake ssh as og-project-open-tests, but the host's checkout is a real
+            # throwaway repo whose origin is a local bare repo, so the case proves
+            # the worktree came from the freshly fetched origin/main, offline.
+            og-project-new-tests =
+              pkgs.runCommand "og-project-new-tests" {
+                nativeBuildInputs = [pkgs.bats pkgs.coreutils pkgs.gnugrep pkgs.gnused pkgs.bash pkgs.git pkgs.util-linux (mkTmux pkgs)];
+                OG_PROJECT_BIN = "${pickerChecked}/bin/og-project-bin";
+                OG_REMOTE_LAUNCHER = "${pickerChecked}/bin/og-remote-launcher";
+              } ''
+                cp -r ${scriptsSrc ["og-project.sh" "og-remote-open.sh"]} scripts
+                cp -r ${testsSrc ["og-project-new.bats"]} tests
+                export HOME=$TMPDIR/home
+                mkdir -p "$HOME"
+                bats tests/og-project-new.bats
+                touch $out
+              '';
+
             remote-bridge-integration-tests =
               pkgs.runCommand "remote-bridge-integration-tests" {
                 # tmux: same private, config-less server pattern as the other
