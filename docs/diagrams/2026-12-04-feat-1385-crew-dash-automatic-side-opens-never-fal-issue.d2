@@ -1,0 +1,20 @@
+direction: down
+
+launcher: "dispatcher launcher\ncommand -v tmux-crew-dash" {
+  call: "tmux-crew-dash --side --detached <pane>\nat launch and after every dispatch/resume"
+}
+
+side: "open_side()\nscripts/tmux-crew-dash.sh" {
+  existing: "already-open side pane\n-> focus, return 0"
+  nofit: "four no-fit branches\nfloating target | grid | zoomed | too narrow" {class: warn}
+  probe: "window size probe fails" {class: warn}
+}
+
+fallthrough: "((side)) && open_side\n... || float path below" {class: warn}
+
+float: "float path\n96%x94% crew-dash float\ncovers the user's pane" {class: warn}
+
+launcher.call -> side
+side.nofit -> fallthrough: "notify + return 1"
+side.probe -> fallthrough: "return 1"
+fallthrough -> float: "silently opens\nfull-screen float"
