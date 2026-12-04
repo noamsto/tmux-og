@@ -112,7 +112,7 @@ func (o *opener) open(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	projects, unreachable, err := o.discover(ctx, routeHosts(o.cfg, o.opt.Host), o.opt.Host)
+	projects, _, unreachable, err := o.discover(ctx, routeHosts(o.cfg, o.opt.Host), o.opt.Host)
 	if err != nil {
 		return err
 	}
@@ -188,22 +188,30 @@ func (o *opener) checkEnv() error {
 	return nil
 }
 
-// discover probes hosts and merges them into projects. A failed probe of failFast fails the whole
-// command with its state text; any other failed probe only lands in unreachable.
-func (o *opener) discover(ctx context.Context, hosts []string, failFast string) (projects []Project, unreachable []string, err error) {
+// discover probes hosts, merges them into projects, and returns the host asked resolves to: the
+// probe whose Host is asked, or the probe whose Aliases contains it (a folded machine). A failed
+// probe of asked fails the whole command with its state text; any other failed probe only lands in
+// unreachable.
+func (o *opener) discover(ctx context.Context, hosts []string, asked string) (projects []Project, resolved string, unreachable []string, err error) {
 	probes, unreachable := o.opt.Probe(ctx, o.cfg, o.r, hosts)
-	if failFast != "" {
+	resolved = asked
+	if asked != "" {
 		for _, p := range probes {
-			if p.Host == failFast && p.Err != nil {
-				return nil, nil, fmt.Errorf("%s: %s", p.Host, probeState(p))
+			if p.Host != asked && !slices.Contains(p.Aliases, asked) {
+				continue
 			}
+			if p.Err != nil {
+				return nil, "", nil, fmt.Errorf("%s: %s", asked, probeState(p))
+			}
+			resolved = p.Host
+			break
 		}
 	}
 	projects, errs := Merge(o.cfg, probes)
 	for _, err := range errs {
 		_, _ = fmt.Fprintf(o.stderr, "og project: %s\n", clean(err.Error()))
 	}
-	return projects, unreachable, nil
+	return projects, resolved, unreachable, nil
 }
 
 // lock takes the project's per-key lock and returns an idempotent release; the caller defers it

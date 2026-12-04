@@ -53,13 +53,6 @@ func (o *opener) new(ctx context.Context) error {
 	if err := o.checkEnv(); err != nil {
 		return err
 	}
-	host := o.opt.Host
-	if host == "" {
-		host = LocalHost
-	}
-	if !validHostAlias(host) {
-		return usageError{"invalid host alias " + strconv.Quote(host)}
-	}
 	query, _, err := o.callerContext(ctx)
 	if err != nil {
 		return err
@@ -68,9 +61,16 @@ func (o *opener) new(ctx context.Context) error {
 	if o.opt.Host != "" && !slices.Contains(hosts, o.opt.Host) {
 		hosts = append(hosts, o.opt.Host)
 	}
-	projects, _, err := o.discover(ctx, hosts, o.opt.Host)
+	projects, resolved, unreachable, err := o.discover(ctx, hosts, o.opt.Host)
 	if err != nil {
 		return err
+	}
+	host := resolved
+	if host == "" {
+		host = LocalHost
+	}
+	if !validHostAlias(host) {
+		return usageError{"invalid host alias " + strconv.Quote(host)}
 	}
 	i := slices.IndexFunc(projects, func(p Project) bool { return p.Matches(query) })
 	if i < 0 {
@@ -93,6 +93,9 @@ func (o *opener) new(ctx context.Context) error {
 		if len(checkedOut) > 0 {
 			return fmt.Errorf("%s is already checked out on %s — pass --force to create it anyway", o.opt.Branch, strings.Join(checkedOut, " and "))
 		}
+	}
+	if len(unreachable) > 0 {
+		_, _ = fmt.Fprintf(o.stderr, "og project: warning: could not check %s for %s; it may be checked out there\n", strings.Join(unreachable, ", "), o.opt.Branch)
 	}
 	repoPath := ""
 	for _, s := range p.Hosts {
@@ -163,9 +166,7 @@ d=$(git symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null); d=${d#origin
 case "$d" in *[!A-Za-z0-9._/-]*) echo "err|bad-default-branch"; exit 0;; esac
 git check-ref-format --branch "$d" >/dev/null 2>&1 || { echo "err|bad-default-branch"; exit 0; }
 t=; command -v timeout >/dev/null 2>&1 && t="timeout 60"
-GIT_TERMINAL_PROMPT=0
-export GIT_TERMINAL_PROMPT
-$t git fetch origin "$d" >/dev/null 2>&1 || { echo "err|fetch-failed"; exit 0; }
+GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=true SSH_ASKPASS=true SSH_ASKPASS_REQUIRE=never GCM_INTERACTIVE=never $t git fetch origin "+refs/heads/$d:refs/remotes/origin/$d" >/dev/null 2>&1 </dev/null || { echo "err|fetch-failed"; exit 0; }
 "$wt_bin" switch -c "$branch" --base "origin/$d" --no-cd --no-hooks --yes >/dev/null 2>&1 || { echo "err|create-failed"; exit 0; }
 git worktree list --porcelain 2>/dev/null
 `, nil

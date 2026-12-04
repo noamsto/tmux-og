@@ -111,7 +111,7 @@ Code: `picker/project/cache.go`, `refresh.go`, `cmd/project/refresh.go`; the rea
 - **Route rule** (`ResolveHost`): the branch on one host, that host; on several, `currentHost` (`#{@bridge_host}` of the invoking window when it is a mirror, else `local`) if among them, else `ErrAmbiguous` (the CLI says `pass --host`); on none `ErrNoBranch`, naming unreachable hosts since the branch may live there. A worktree with a native window in a session other than the leaf sets `Route.Native`: routing mirrors that window (`--window @N`) and never creates a second one. Routing probes the project's hosts live, once per invocation, in parallel; there is no snapshot cache yet (P2a).
 - **Identity stamp: no tmux-og needed on the remote.** `@git_root` is written by the remote's own tmux-og scripts, so a plain remote has none. `og project` stamps window-scoped `@git_root=<path>` itself on every window it creates (same `sh -s` script, addressed by the printed `@W`), and the leaf inspect matches a window by `@git_root`, falling back to the first pane's `pane_current_path`. Same value the remote's scripts would write, so no two-writer race. A local mirror is matched by window-scoped `@bridge_dir`, never by session alone.
 - **Remote scripts.** Every remote step is one `ssh -o BatchMode=yes -o ConnectTimeout=2 -T <host> -- sh -s` with the script on stdin (fish never parses it). Mutations never use `probekit.RemoteTmuxCmd`: its `/run/user/<uid>` then `/tmp` legs would retry a failed mutation on the second server. The socket dir is resolved once per script (`OG_REMOTE_TMPDIR`, else Darwin `/tmp`, else `/run/user/$(id -u)`). Each tmux call in the script is `t() { ... "$@" </dev/null; }`: tmux must not read the stdin `sh -s` is still consuming. Each script is bounded by an 8 s timeout (`remoteScriptTimeout`), so a wedged ssh cannot hold the lock. Validation (`SafeBranch`, `SafePath`, host alias, leaf/key charsets) runs before any runner call.
-- **Lock** (`lock.go`). `flock(2)` on `og-project-<first 16 hex of sha256(key)>.lock` in the first non-empty of `$TMUX_TMPDIR`, `$XDG_RUNTIME_DIR`, `/tmp`; opened `O_CLOEXEC` (so `og-remote-open` and the daemon never inherit it) and `O_NOFOLLOW`, and refused unless a regular file owned by the caller (the dir may be the shared `/tmp`); polled every 100 ms for at most 90 s (the launcher's placed budget: probe 15 s + listen 60 s + slack), then `another og project command for <key> is still running`. Scope is per key, not per (host, leaf): it also covers hub creation. `open`, `attach` and `detach` all take it, so a detach cannot race an open's reuse. The kernel releases it on any exit; there is no stale-owner logic.
+- **Lock** (`lock.go`). `flock(2)` on `og-project-<first 16 hex of sha256(key)>.lock` in the first non-empty of `$TMUX_TMPDIR`, `$XDG_RUNTIME_DIR`, `/tmp`; opened `O_CLOEXEC` (so `og-remote-open` and the daemon never inherit it) and `O_NOFOLLOW`, and refused unless a regular file owned by the caller (the dir may be the shared `/tmp`); polled every 100 ms for at most 90 s (the launcher's placed budget: probe 15 s + listen 60 s + slack), then `another og project command for <key> is still running`. Scope is per key, not per (host, leaf): it also covers hub creation. `open`, `attach`, `detach` and `new` all take it, so a detach cannot race an open's reuse. The kernel releases it on any exit; there is no stale-owner logic.
 - **Bounded wait.** After the pickup, `open` waits `mirrorWait` = 5 s (100 ms poll) for a local pane with `@bridge_host == H`, `@bridge_session` equal to the picked-up session (the leaf, or the native window's session) and `@bridge_pane` among that window's pane ids (never "any mirror of the session": an earlier mirror of another window would match). Timeout: `<what>, but its mirror did not appear within 5s — re-run og project open`, `<what>` being `window @W created on H`, `window @W is on H` (a leaf window that already existed) or `window @N is open on H` (native). The remote window and worktree are left (design 7: no rollback).
 - **Pickup** is always `og-remote-open <H> <leaf> --into <hub name> --project <key>` (the launcher's socket-key dedup makes a live daemon a no-op with no ssh), or `--window @N --expect-root <path>` for a native window; one filtered daemon per such window. `--into` takes a *name*: `og project` resolves the hub by id and reads its current name right before the exec; the daemon stays pinned to the hub's `$N`. The daemon is always started into the hub, never another session (host-view seam). Between the wait and `select-window` `open` calls `OpenOptions.HostVisible(host)`, a no-op seam until P5.
 - **Detach scope.** With no hub it prints `no hub for <key>` and exits 0 without scanning; the any-session scan (`localscan.go`, so a mirror moved out of the hub is still found) runs only once a hub exists. It stops mirror windows of `(H, leaf)` in any session **and** every placed mirror in the hub with `@bridge_host == H`, including windows a user placed by hand (#1106 Enter-places, design 3.6), so a detached host leaves nothing of itself in the hub. Per distinct window-scoped `@bridge_sock`: SIGTERM the pid in `<sock>.pid` (digits only, above 1), wait up to 2 s for no window to carry that sock, then `kill-window` each remaining one (the `og-remote-detach` placed rule, reimplemented in Go). A `@bridge_sock` that is not an absolute `<dir>/og-into-<digits>.sock` is refused (exit 1) and never signalled or killed for; a mirror with no sock is `kill-window`ed. Never `kill-session`, never a remote call: the leaf and its processes keep running. No match: `nothing of <key> is mirrored from <H>`, exit 0.
@@ -140,16 +140,18 @@ current session's `@og_project`, else the cwd's origin).
   `wt switch -c <branch> --base "origin/$d" --no-cd --no-hooks --yes`. The
   created path is read from `git worktree list --porcelain`, never computed: the
   host's worktree-path template decides it (P0 finding 1). `wt` is **required**
-  (D5): absent, or off the per-user profile path, reports
+  (D5): absent from `PATH` and from `/etc/profiles/per-user/<user>/bin`, reports
   `wt not found on <host>` and creates nothing; there is no `git worktree add`
-  fallback (it could not honour the host's template).
+  fallback (it could not honour the host's template). Creation runs before
+  `openRoute` takes the lock, so the 60 s create budget is never held under it.
 - **The default branch is untrusted.** A hostile `symbolic-ref` value is refused
   inside the script *before* the fetch, and no remote value is echoed into an
   error: the script prints a fixed reason (`bad-default-branch`, `fetch-failed`,
-  `wt-not-found`, `create-failed`) and Go renders `wt not found on <host>`,
-  `git fetch failed on <host>`,
-  `refusing to create on <host>: its default branch is not a safe name`, or
-  `wt switch failed on <host>`.
+  `wt-not-found`, `create-failed`, `repo-missing`) and Go renders
+  `wt not found on <host>`, `git fetch failed on <host>`,
+  `refusing to create on <host>: its default branch is not a safe name`,
+  `wt switch failed on <host>`, or `the checkout is gone on <host>`; an
+  unrecognised reason renders `wt failed on <host>`.
 - **Same-branch refusal.** The branch passes `SafeBranch` before any runner
   call. It is refused when any host's snapshot has it as a worktree:
   `<branch> is already checked out on <hosts>` (hosts joined by ` and `).
@@ -157,10 +159,12 @@ current session's `@og_project`, else the cwd's origin).
   union), independent of `--host`; a `--host` outside the configured list is
   still probed. A `--host` with no reachable checkout is
   `no checkout of <key> on <host>`.
-- **After creation** the new path is opened with `openRoute` (the `open` path):
-  ensure the hub, then the leaf (absent -> create the leaf with the worktree as
-  its first window, then pick up; present -> pick up, then `new-window`), wait
-  for the mirror, `ensureHostVisible`, select.
+- **After creation** the new path is opened with `openRoute` (the `open` path).
+  On `local` it creates a window in the hub at the new path, stamps `@git_root`
+  and focuses it (no leaf, no pickup, no mirror). On `--host H` it ensures the
+  hub, then the leaf (absent -> create the leaf with the worktree as its first
+  window, then pick up; present -> pick up, then `new-window`), waits for the
+  mirror, calls `OpenOptions.HostVisible(host)`, and selects.
 
 ## What a remote needs
 

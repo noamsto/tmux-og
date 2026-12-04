@@ -2,6 +2,7 @@ package project
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"slices"
@@ -169,6 +170,7 @@ func TestNewWorktreeScriptRefusesHostileDefaultBranch(t *testing.T) {
 		"semicolon": "origin/a;b",
 		"backtick":  "origin/`evil`",
 		"brace":     "origin/{evil}",
+		"newline":   "origin/main\nevil",
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := newScriptEnv(t)
@@ -244,8 +246,8 @@ exit 0
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(glog), "fetch origin main") {
-		t.Errorf("git log %q lacks `fetch origin main`", glog)
+	if !strings.Contains(string(glog), "fetch origin +refs/heads/main:refs/remotes/origin/main") {
+		t.Errorf("git log %q lacks the explicit fetch refspec", glog)
 	}
 	if strings.Contains(string(glog), "origin/origin/main") {
 		t.Errorf("git log %q doubled the origin/ prefix", glog)
@@ -361,5 +363,45 @@ func TestNewCreatesThenOpensTheCreatedWorktree(t *testing.T) {
 	}
 	if got := x.lastCall(); !slices.Equal(got, []string{"tmux", "select-window", "-t", leafMirrorWindow}) {
 		t.Errorf("last call = %q, want select-window of the mirror", got)
+	}
+}
+
+// --host may name an alias of a folded machine: the lookup, create and pickup must use the machine
+// host the probe folded it into, not the alias string.
+func TestNewResolvesHostAliasToFoldedMachine(t *testing.T) {
+	const created = "/srv/wt/created-wt"
+	lab := newLabProbe("trunk")
+	lab.Aliases = []string{"lab-ts"}
+	x := newNewFixture(t, lab)
+	x.opt.Host = "lab-ts"
+	x.onCreate(newPorcelain(created, "feat/x"))
+	x.hub()
+	x.focusOK()
+	x.scan(fakeOut(""), fakeOut(openScanRow(openHubID, leafMirrorWindow, "%30", "lab", openLeaf, "%1", created)))
+	x.f.on([]string{"ssh"}, leafScriptMark, fakeOut("created|@1|%1\n"))
+	x.f.on([]string{openRO}, "", fakeOut(""))
+	if code := x.run(); code != 0 {
+		t.Fatalf("exit %d; stderr %q", code, x.stderr.String())
+	}
+	want := []string{openRO, "lab", openLeaf, "--into", "tmux-og", "--project", openKey}
+	if got := x.remoteOpenArgv(); !slices.Equal(got, want) {
+		t.Errorf("remote-open argv = %q, want %q", got, want)
+	}
+}
+
+func TestNewWarnsWhenAHostIsUnreachable(t *testing.T) {
+	x := newNewFixture(t, newLocalProbe("trunk"), HostProbe{Host: "lab", Err: errors.New("ssh: connect to host lab: timed out")})
+	x.opt.Host = LocalHost
+	x.onCreateLocal(newPorcelain("/srv/wt/created-wt", "feat/x"))
+	x.hub()
+	x.focusOK()
+	x.f.on([]string{"tmux", "list-windows", "-a"}, "", fakeOut(""))
+	x.f.on([]string{"tmux", "new-window"}, "", fakeOut("@21\n"))
+	x.f.on([]string{"tmux", "set-option", "-w"}, "", fakeOut(""))
+	if code := x.run(); code != 0 {
+		t.Fatalf("exit %d; stderr %q", code, x.stderr.String())
+	}
+	if !strings.Contains(x.stderr.String(), "could not check lab") {
+		t.Errorf("stderr %q lacks the unreachable-host warning", x.stderr.String())
 	}
 }

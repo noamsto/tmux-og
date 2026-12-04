@@ -69,7 +69,7 @@ func (o *opener) attach(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	projects, _, err := o.discover(ctx, routeHosts(o.cfg, o.opt.Host), o.opt.Host)
+	projects, _, _, err := o.discover(ctx, routeHosts(o.cfg, o.opt.Host), o.opt.Host)
 	if err != nil {
 		return err
 	}
