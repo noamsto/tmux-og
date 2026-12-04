@@ -1,0 +1,12 @@
+direction: down
+fmt: generator/render/sidebar.go {
+  row: "sideRow(current)\nframe(top, content rows, bottom, gap)" {style.bold: true}
+  pad: "pad = #{R: ,I - #{w:content}}\nI = W-6" {style.bold: true}
+  row -> pad
+}
+tmux: "tmux side-status-format[0]" {
+  w: "#{W:other,current}"
+}
+fmt.row -> tmux.w
+cards: "rounded cards\nmauve current, @og_c_dim others\nrange per row, list=focus top, list=on bottom" {style.bold: true}
+tmux.w -> cards
