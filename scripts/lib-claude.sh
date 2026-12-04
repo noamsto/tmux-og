@@ -947,7 +947,7 @@ claude_colored_icon() {
 # Must call setup_claude_colors first.
 claude_bg_badge() {
 	if (($1 > 0)); then
-		REPLY="#[fg=${H_K}]${CLAUDE_ICON_BG}${1}${C_R} "
+		REPLY="#[fg=${H_K}]${CLAUDE_ICON_BG} ${1}${C_R} "
 	else
 		REPLY=""
 	fi

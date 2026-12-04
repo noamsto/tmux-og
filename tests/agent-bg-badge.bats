@@ -41,7 +41,7 @@ screen_bg() { printf 'state=%s\ntimestamp=%s\nbg=%s\n' "$2" "$3" "$4" >"$CLAUDE_
 	claude_bg_badge 0
 	[ -z "$REPLY" ]
 	claude_bg_badge 3
-	[[ $REPLY == *3* ]]
+	[[ $REPLY == *"$CLAUDE_ICON_BG 3"* ]]
 }
 
 @test "bg never enters the state priority" {

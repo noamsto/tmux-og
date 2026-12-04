@@ -1304,8 +1304,8 @@ func appendAgentIcon(icons string, dw int, cc agentCounts, theme, dim, reset str
 		if hex, ok := claudeColors[theme]["compacting"]; ok {
 			bgColor = ansiFg(hex)
 		}
-		icons += bgColor + claudeIconBG + count + reset + " "
-		dw += 2 + len(count)
+		icons += bgColor + claudeIconBG + " " + count + reset + " "
+		dw += 3 + len(count)
 	}
 	return icons, dw
 }
