@@ -431,9 +431,6 @@ func TestSideStatusRowIndexOnlyWithPrefix(t *testing.T) {
 			}
 			for _, raw := range e.raw {
 				r := []rune(plain(raw))
-				if len(r) == 0 {
-					continue // no row is blank now, but skip one defensively
-				}
 				w.cells = append(w.cells, len(r))
 				w.last = append(w.last, r[len(r)-1])
 			}
