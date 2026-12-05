@@ -130,9 +130,8 @@ setup() {
 	done
 
 	# Stub `wt`: answers the approvals pre-check from $WT_APPROVAL_JSON (logged to
-	# WT_CFG_LOG, so WT_LOG holds only switch calls), records its argv and creates
-	# the branch from --base through git worktree add. ${branch##*/} keeps the
-	# worktree path flat.
+	# WT_CFG_LOG, so WT_LOG holds only switch calls), and creates the branch from
+	# --base through git worktree add. ${branch##*/} keeps the worktree path flat.
 	cat >"$FAKEBIN/wt" <<-'EOF'
 		#!/bin/sh
 		if [ "$1 $2 $3" = "config approvals list" ]; then

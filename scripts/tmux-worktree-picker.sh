@@ -39,15 +39,13 @@ HOST_WINDOW=""
 [[ -n $CLIENT ]] && HOST_WINDOW=${IDS%%|*}
 SESSION_ID=${IDS#*|}
 [[ $SESSION_ID == "$IDS" ]] && SESSION_ID=""
-# `og pick worktrees` passes no --current: the session the launcher runs in is
-# the current project's.
+# `og pick worktrees` passes no --current; the launcher's own session stands in.
 [[ -z $CURRENT && $SESSION_ID =~ ^\$[0-9]+$ ]] && CURRENT=$SESSION_ID
 POPUP_CLIENT=()
 [[ -n $CLIENT ]] && POPUP_CLIENT=(-c "$CLIENT" -t "$CLIENT:")
-# $CURRENT is a session id ($N), so the picker's `show-options -t` cannot read
-# a numeric session name as a pane index. The registry and og-remote-open are
-# pinned by store path: the tmux server's PATH is frozen until a restart, so a
-# bare og-remote-open could be a stale launcher without --window/--expect-root.
+# The registry and og-remote-open are pinned by store path: the tmux server's
+# PATH is frozen until a restart, so a bare og-remote-open could be a stale
+# launcher without --window/--expect-root.
 POPUP_ENV=()
 [[ -n $CURRENT ]] && POPUP_ENV+=(-e "OG_PICKER_CURRENT_SESSION=$CURRENT")
 [[ -n $CLIENT ]] && POPUP_ENV+=(-e "OG_PICKER_CLIENT=$CLIENT")

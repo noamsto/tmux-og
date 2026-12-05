@@ -1,9 +1,9 @@
 package main
 
 // The worktree picker's supervised run (#1397): one background job at a time
-// (open a worktree, later create one) with phase progress, cancel and a bounded
-// stop on exit. It is shaped like the attach run in attach.go, minus the fork:
-// the job is a Go function, so cancel is a context and not a signal.
+// with phase progress, cancel and a bounded stop on exit. It is shaped like the
+// attach run in attach.go, minus the fork: the job is a Go function, so cancel
+// is a context and not a signal.
 
 import (
 	"context"
@@ -46,10 +46,9 @@ type wtJob func(ctx context.Context, phase func(string), stdout, stderr io.Write
 
 type wtResult struct {
 	err error
-	// openWarn is the sanitized last warning the job reported after its "open"
-	// phase: the window exists but a step around it failed. It is recorded as
-	// the job emits it, since the lossy phase channel may drop it or deliver it
-	// after done.
+	// openWarn is the last sanitized warning after the "open" phase. It is
+	// recorded as the job emits it: the lossy phase channel may drop it or
+	// deliver it after done.
 	openWarn string
 	// cancelled is a failure of a run whose context was cancelled. The error
 	// alone cannot tell: a group-killed command returns "signal: killed", not
@@ -208,12 +207,10 @@ func (m wtModel) startRun(label string, job wtJob) (wtModel, tea.Cmd) {
 	return m, tea.Batch(func() tea.Msg { return r.exec(job) }, waitRunCmd(r), wtTickCmd(r.id))
 }
 
-// wtDown reports whether a section is a host that is not answering.
 func wtDown(sec wtSection) bool {
 	return sec.dim && (sec.word == "unreachable" || sec.word == "offline")
 }
 
-// activate opens the selected worktree row.
 func (m wtModel) activate() (tea.Model, tea.Cmd) {
 	refs := m.refs()
 	if m.cursor >= len(refs) {
@@ -252,8 +249,7 @@ func (m wtModel) cachedAge(host string) string {
 	return ""
 }
 
-// handleRunKey is the key gate while a run is in flight: esc cancels, a second
-// ctrl+c quits, everything else is ignored.
+// handleRunKey: esc cancels, a second ctrl+c quits, everything else is ignored.
 func (m wtModel) handleRunKey(key string) (tea.Model, tea.Cmd) {
 	r := m.run
 	if key != "esc" && key != "ctrl+c" {

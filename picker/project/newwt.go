@@ -11,13 +11,10 @@ import (
 	"time"
 )
 
-// newScriptTimeout bounds each of the prep and create scripts: the prep fetches over the network and
-// the create runs the host's blocking worktrunk hooks (pre-switch/pre-start), so each gets far more
-// time than the routing scripts' remoteScriptTimeout. The fetch keeps its own 60 s cap inside the
-// prep where timeout(1) is present.
+// newScriptTimeout is far above remoteScriptTimeout: the prep fetches over the network and the
+// create runs the host's blocking worktrunk hooks (pre-switch/pre-start).
 const newScriptTimeout = 10 * time.Minute
 
-// ErrApprovalNeeded matches an *ApprovalNeededError under errors.Is.
 var ErrApprovalNeeded = errors.New("unapproved worktrunk project hooks")
 
 // ApprovalNeededError reports a checkout whose worktrunk project hooks are unapproved on its host,
@@ -30,8 +27,8 @@ func (e *ApprovalNeededError) Error() string {
 
 func (*ApprovalNeededError) Unwrap() error { return ErrApprovalNeeded }
 
-// CreatedError is an open that failed after New created the worktree at Path on Host: the worktree
-// stays (design 7), so a caller can say where it is. Its text is the open failure's own.
+// CreatedError is an open that failed after New created the worktree at Path on Host. The worktree
+// stays, so a caller can say where it is.
 type CreatedError struct {
 	Host, Path string
 	Err        error
@@ -41,9 +38,8 @@ func (e *CreatedError) Error() string { return e.Err.Error() }
 
 func (e *CreatedError) Unwrap() error { return e.Err }
 
-// CreateUnknownError is a failure once the create script had started: the runner, its timeout or
-// the parse of its output failed while wt switch may have created Branch's worktree on Host anyway,
-// so a caller must not offer a blind retry. Its text is the failure's own.
+// CreateUnknownError is a failure once the create script had started: wt switch may have created
+// Branch's worktree on Host anyway, so a caller must not offer a blind retry.
 type CreateUnknownError struct {
 	Host, Branch string
 	Err          error
@@ -69,7 +65,7 @@ type NewOptions struct {
 }
 
 // New creates branch's worktree on a host from that host's fresh origin/<default branch> and opens
-// it. Every tmux, ssh and og-remote-open call goes through r.
+// it.
 func New(ctx context.Context, stdout, stderr io.Writer, cfg Config, r ScriptRunner, opt NewOptions) int {
 	return exitCode(stderr, RunNew(ctx, stdout, stderr, cfg, r, opt))
 }
@@ -143,8 +139,7 @@ func (o *opener) new(ctx context.Context) error {
 		}
 	}
 	if len(unreachable) > 0 {
-		o.opt.Phase("warn|could not check " + strings.Join(unreachable, ", ") + " for " + o.opt.Branch + "; it may be checked out there")
-		_, _ = fmt.Fprintf(o.stderr, "og project: warning: could not check %s for %s; it may be checked out there\n", strings.Join(unreachable, ", "), o.opt.Branch)
+		o.warn(fmt.Sprintf("could not check %s for %s; it may be checked out there", strings.Join(unreachable, ", "), o.opt.Branch))
 	}
 	repoPath := ""
 	for _, s := range p.Hosts {
@@ -176,9 +171,8 @@ func (o *opener) new(ctx context.Context) error {
 	return nil
 }
 
-// createWorktree runs the prep script then the create script on host and returns the worktree path
-// git reports. A created worktree is never rolled back: creation order is create then open (design
-// 7).
+// createWorktree runs the prep then the create script on host and returns the worktree path git
+// reports.
 func (o *opener) createWorktree(ctx context.Context, host, repoPath string) (string, error) {
 	prep, err := newPrepScript(repoPath)
 	if err != nil {
@@ -229,9 +223,8 @@ func (o *opener) runNewScript(ctx context.Context, host string, argv []string, s
 	return out, nil
 }
 
-// newScriptPreamble enters $repo, finds wt and resolves the host's default branch into d. The
-// remote symbolic-ref output is validated here, before any fetch or wt call, and only ever expanded
-// as "$d".
+// newScriptPreamble enters $repo, finds wt and resolves the host's default branch into d, validated
+// before any fetch or wt call because it comes from the remote.
 const newScriptPreamble = `cd "$repo" 2>/dev/null || { echo "err|repo-missing"; exit 0; }
 wt_bin=$(command -v wt 2>/dev/null || echo /etc/profiles/per-user/$(id -un)/bin/wt)
 [ -x "$wt_bin" ] || { echo "err|wt-not-found"; exit 0; }
@@ -241,10 +234,10 @@ git check-ref-format --branch "$d" >/dev/null 2>&1 || { echo "err|bad-default-br
 `
 
 // newPrepScript is the cancellable half of creation: it refuses a repo with unapproved worktrunk
-// project hooks, which a non-interactive wt switch cannot prompt for, then fetches the host's
-// origin/<default branch> with every credential prompt refused. The approval match is on the state
-// field itself: a template quoting that text carries its quotes escaped as \" in the JSON, and an
-// older wt without --format prints nothing that matches.
+// project hooks, which a non-interactive wt switch cannot prompt for, then fetches origin/<default
+// branch> with every credential prompt refused. The approval match is on the state field itself: a
+// template quoting that text carries its quotes escaped as \" in the JSON, and an older wt without
+// --format prints nothing that matches.
 func newPrepScript(repo string) (string, error) {
 	if !SafePath(repo) {
 		return "", errors.New("unsafe worktree script argument")
@@ -262,7 +255,6 @@ echo "ok|fetched"
 // host's worktrunk hooks. Hangup and a broken pipe are ignored (and inherited by wt), so a caller
 // that goes away mid-create never cuts wt switch short. TMUX/TMUX_PANE are unset so a tmux
 // post-switch hook guarded by '[ -z "$TMUX" ]' stays out of the way: openRoute owns the window.
-// The branch passed SafeBranch in Go and is quoted here.
 func newCreateScript(repo, branch string) (string, error) {
 	if !SafePath(repo) || !SafeBranch(branch) {
 		return "", errors.New("unsafe worktree script argument")
@@ -275,8 +267,7 @@ git worktree list --porcelain 2>/dev/null
 `, nil
 }
 
-// parsePrep maps the prep script's output to nil once it fetched, or to a fixed error naming host;
-// an unknown remote value is never echoed back.
+// parsePrep and parseNewWorktree never echo a remote value back in an error.
 func parsePrep(out, host, repoPath string) error {
 	for line := range strings.SplitSeq(out, "\n") {
 		if line == "ok|fetched" {
@@ -294,7 +285,6 @@ func parsePrep(out, host, repoPath string) error {
 	return fmt.Errorf("wt failed on %s", host)
 }
 
-// newScriptError renders a new-worktree script's fixed err| reason.
 func newScriptError(msg, host string) error {
 	switch msg {
 	case "wt-not-found":
@@ -312,8 +302,7 @@ func newScriptError(msg, host string) error {
 	}
 }
 
-// parseNewWorktree maps the create script's output to the created worktree path, or to a fixed
-// error naming host; an unknown remote value is never echoed back.
+// parseNewWorktree returns the path of the worktree checked out on branch.
 func parseNewWorktree(out, branch, host string) (string, error) {
 	candidate := ""
 	for line := range strings.SplitSeq(out, "\n") {

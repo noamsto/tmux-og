@@ -14,12 +14,10 @@ import (
 // approvalTemplateMax is the raw template size, in bytes, the approval list can show in full.
 const approvalTemplateMax = 4096
 
-// approvalUnreviewable replaces a template that approvalTemplateReviewable refuses.
 const approvalUnreviewable = "(contains control, non-ASCII or trailing-whitespace characters — review on the host)"
 
-// approvalDigestFunc defines dg, the digest both approval scripts take of the listed JSON. The tool
-// is chosen once, so PendingApprovals and ApproveHooks on one host always agree. A host without
-// SHA-256 refuses: a checksum such as cksum's CRC32 can be forged to match an edited list.
+// approvalDigestFunc defines dg, the digest both approval scripts take of the listed JSON. A host
+// without SHA-256 refuses: a checksum such as cksum's CRC32 can be forged to match an edited list.
 const approvalDigestFunc = `if command -v sha256sum >/dev/null 2>&1; then dg() { sha256sum | cut -d" " -f1; }
 elif command -v shasum >/dev/null 2>&1; then dg() { shasum -a 256 | cut -d" " -f1; }
 else echo "err|no-digest"; exit 0
@@ -28,8 +26,6 @@ fi
 
 var approvalDigestRE = regexp.MustCompile(`^[0-9A-Za-z ]{1,80}$`)
 
-// ErrApprovalsChanged is the sentinel of an ApproveHooks whose digest no longer matches the host's
-// pending hooks.
 var ErrApprovalsChanged = errors.New("pending hooks changed")
 
 // ApprovalCommand is one pending worktrunk hook command. Phase and Name are sanitized for display;
@@ -57,8 +53,6 @@ type approvalsList struct {
 	} `json:"commands"`
 }
 
-// PendingApprovals lists the unapproved worktrunk project hook commands of the checkout at repoPath
-// on host.
 func PendingApprovals(ctx context.Context, r ScriptRunner, host, repoPath string) (Approvals, error) {
 	if !validHostAlias(host) || !SafePath(repoPath) {
 		return Approvals{}, errors.New("unsafe approvals argument")
@@ -112,8 +106,6 @@ wt_bin=$(command -v wt 2>/dev/null || echo /etc/profiles/per-user/$(id -un)/bin/
 `
 }
 
-// runApprovalScript runs script under sh on host (locally for LocalHost), for at most
-// remoteScriptTimeout.
 func runApprovalScript(ctx context.Context, r ScriptRunner, host, script string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, remoteScriptTimeout)
 	defer cancel()
@@ -128,7 +120,7 @@ func runApprovalScript(ctx context.Context, r ScriptRunner, host, script string)
 	return out, nil
 }
 
-// approvalsScriptError maps the prelude's fixed error tokens; any other token is nil.
+// approvalsScriptError returns nil for a token that is not one of the prelude's fixed ones.
 func approvalsScriptError(token, host string) error {
 	switch token {
 	case "repo-missing":
@@ -141,9 +133,7 @@ func approvalsScriptError(token, host string) error {
 	return nil
 }
 
-// parseApprovals maps PendingApprovals' output to the pending commands. No remote byte reaches an
-// error; a kept template is shown verbatim only when reviewable, and the other fields pass the
-// sanitizer.
+// parseApprovals keeps remote bytes out of every error it returns.
 func parseApprovals(out, host, repoPath string) (Approvals, error) {
 	unreadable := fmt.Errorf("could not read pending hooks on %s", host)
 	var doc, digest []string
@@ -197,7 +187,7 @@ func parseApprovals(out, host, repoPath string) (Approvals, error) {
 // approvalReviewable reports whether s is printable ASCII, tab and newline only. Any other rune can
 // render invisibly (a combining mark, a variation selector, a blank-glyph letter) or as a lookalike
 // (a Cyrillic і), so the list would read differently from what `add --yes` approves. Checking bytes
-// also refuses invalid UTF-8, and the U+FFFD json.Unmarshal puts in its place.
+// also refuses invalid UTF-8 and the U+FFFD json.Unmarshal puts in its place.
 func approvalReviewable(s string) bool {
 	for i := 0; i < len(s); i++ {
 		if c := s[i]; (c < 0x20 || c > 0x7e) && c != '\t' && c != '\n' {

@@ -427,8 +427,8 @@ func (o *opener) warnStamp(host, win string) {
 	o.warn(fmt.Sprintf("could not stamp @git_root on %s window %s; it is matched by its pane path", host, win))
 }
 
-// warn reports a step that failed around an opened window: on stderr for the CLI, and as a warn
-// phase for the picker, whose stderr also carries every host's declaration errors.
+// warn reports on stderr for the CLI and as a warn phase for the picker, whose stderr also carries
+// every host's declaration errors.
 func (o *opener) warn(msg string) {
 	o.opt.Phase("warn|" + msg)
 	_, _ = fmt.Fprintf(o.stderr, "og project: warning: %s\n", msg)

@@ -925,9 +925,8 @@
                 OG_PROJECT = "${tmuxConfig.script.og-project}/bin/og-project";
                 WORKTREE_PICKER = "${tmuxConfig.script.tmux-worktree-picker}/bin/tmux-worktree-picker";
               } ''
-                # The worktree picker bind passes the session id, and its launcher's
-                # three build placeholders must all be substituted: the bats suite
-                # seds them itself, so a name drift would test green.
+                # The bats suite seds the launcher's placeholders itself, so a
+                # placeholder missing from the build would still test green.
                 [ "$(grep -Ec "^bind -N 'Open worktree picker' P run-shell .*tmux-worktree-picker .*--current #\{q:session_id\}" "$CONF")" -eq 1 ]
                 for ph in @picker_generate@ @projects_config@ @remote_open@; do
                   if grep -qF "$ph" "$WORKTREE_PICKER"; then

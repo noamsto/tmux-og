@@ -37,7 +37,6 @@ const (
 	wtDupCap    = 28
 )
 
-// wtLocalRead is the one local tmux read behind a worktree row's open state.
 var wtLocalRead = func() string {
 	out, err := exec.Command("tmux", worktreeLocalArgv()...).Output() //nolint:gosec // G204: fixed binary, argv passed without a shell
 	if err != nil {
@@ -46,14 +45,12 @@ var wtLocalRead = func() string {
 	return string(out)
 }
 
-// wtRefresh re-probes the known hosts so rows catch up with the cache.
 var wtRefresh = func(cfg project.Config) {
 	ctx, cancel := context.WithTimeout(context.Background(), wtRefreshTimeout)
 	defer cancel()
 	project.Refresh(ctx, io.Discard, io.Discard, cfg, project.ExecRunner{}, project.RefreshOptions{Tick: true})
 }
 
-// wtShowProject reads the invoking session's @og_project.
 var wtShowProject = func(sid string) string {
 	out, err := exec.Command("tmux", "show-options", "-qv", "-t", sid, "@og_project").Output() //nolint:gosec // G204: fixed binary, argv passed without a shell
 	if err != nil {
@@ -105,10 +102,8 @@ type wtModel struct {
 	nw *wtNew // the ^n flow, nil outside it
 }
 
-// wtRef addresses one selectable row in m.sections.
 type wtRef struct{ sec, row int }
 
-// RunWorktrees launches the worktree picker for OG_PICKER_CURRENT_SESSION.
 func RunWorktrees() error {
 	m := wtModelFromEnv()
 	m.now = time.Now
@@ -130,7 +125,6 @@ func RunWorktrees() error {
 	return err
 }
 
-// wtModelFromEnv builds the cache-only model from the popup's environment.
 func wtModelFromEnv() wtModel {
 	opts := readTmuxOpts()
 	status := ""
@@ -235,7 +229,6 @@ func (m wtModel) matches(sec wtSection, row wtRow) bool {
 	return strings.Contains(hay, strings.ToLower(m.query))
 }
 
-// refs lists the selectable rows after scope and query, in display order.
 func (m wtModel) refs() []wtRef {
 	var out []wtRef
 	for si, sec := range m.sections {
@@ -268,7 +261,6 @@ func (m wtModel) count() int {
 	return len(m.refs())
 }
 
-// tabHosts are the non-local section hosts in section order.
 func (m wtModel) tabHosts() []string {
 	var out []string
 	for _, sec := range m.sections {

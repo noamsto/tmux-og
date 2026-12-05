@@ -65,7 +65,6 @@ type wtNew struct {
 	err       string
 }
 
-// openNew enters the branch prompt with the host list taken from the cache.
 func (m wtModel) openNew() wtModel {
 	nw := &wtNew{hosts: m.newHosts()}
 	nw.hostCursor = slices.IndexFunc(nw.hosts, func(h wtNewHost) bool { return h.rawHost == project.LocalHost && !h.disabled })
@@ -89,7 +88,6 @@ func (m wtModel) newHosts() []wtNewHost {
 	return out
 }
 
-// alreadyOn names the cached hosts, of any scope, with a worktree on branch.
 func (m wtModel) alreadyOn(branch string) []string {
 	var out []string
 	for _, sec := range m.sections {
@@ -200,7 +198,6 @@ func (m wtModel) approveFits() bool {
 	return listH >= 1 && m.width >= wtApproveMinWidth
 }
 
-// markSeen latches seenEnd once the list's last line is drawn on screen.
 func (m *wtModel) markSeen() {
 	if m.nw == nil || m.nw.stage != nwApprove || !m.approveFits() {
 		return
@@ -228,7 +225,6 @@ func (m wtModel) newHost() wtNewHost {
 	return m.nw.hosts[m.nw.hostCursor]
 }
 
-// startCreate runs New from scratch for the chosen branch and host.
 func (m wtModel) startCreate() (wtModel, tea.Cmd) {
 	h := m.newHost()
 	opt := project.NewOptions{
