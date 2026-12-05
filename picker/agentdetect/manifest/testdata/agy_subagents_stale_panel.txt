@@ -13,7 +13,7 @@
   Test Runner passed (go vet, golangci-lint, go test -race, and scope check). Waiting for Go Reviewer.
 
 ────────────────────────────────────────────────────────────────────────────────────────────────────
-  ● Agent(research: Go Reviewer) · Gemini 4 Hydrogen  Unresolved namespace stripping causes fallback states for subagents. Re-evaluating stage ... · 6m23s
+  ● Agent(research: Go Reviewer) · Gemini 4 Hydrogen  Unresolved namespace stripping causes fallback states for subagent(s). Re-evaluating stage ... · 6m23s
 > Auto mode: edits & safe commands auto-approved (shift+tab to cycle)
 ────────────────────────────────────────────────────────────────────────────────────────────────────
 -- INSERT -- ? for shortcuts                                           auto · Gemini 4 Neon · medium

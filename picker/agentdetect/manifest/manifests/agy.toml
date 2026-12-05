@@ -19,24 +19,22 @@ region = "last_lines:12"
 contains = ["run this command?", "no, cancel"]
 
 [[rules]]
-# Waiting on subagents: the turn is still in flight, but agy drops
-# "esc to cancel" from the footer and falls back to "? for shortcuts" while it
-# awaits the subagents it spawned. Two markers survive that fallback, and the
-# rule requires BOTH in the region: the footer's right side counts the running
-# subagents ("2 subagent(s)"), and the panel above the footer carries one
-# "● Agent(…)" row per running subagent. Requiring both is the narrowed
-# contract: a leftover "● Agent(…)" row in scrollback, or transcript prose
-# carrying "subagent(s)", matches only one marker and must not keep an idle
-# pane at processing. Both markers disappear when the batch finishes, and the
-# collapsed transcript line "● Spawned 3 subagents" matches neither (no "(s)"
-# in "subagents", no "● Agent(" row), so a finished batch still reads idle.
+# Waiting on subagents: agy drops "esc to cancel" from the footer and falls
+# back to "? for shortcuts" while the main agent awaits the subagents it
+# spawned, but the footer's right side keeps a live count of the running ones
+# ("2 subagent(s)"). That count is agy-owned chrome on the footer row, so this
+# rule reads the last non-empty row of the screen alone: a leftover "● Agent(…)"
+# panel row — and any "subagent(s)" inside its free-text summary or the
+# transcript — cannot pin an idle pane to processing. A footer that is not the
+# bottom-most non-empty row (chrome drawn below it, a wrapped footer in a narrow
+# pane) is a miss: the pane reads idle while the batch runs, the safe direction.
 # Priority sits under the approval dialog (80), so a pending tool approval still
-# wins, and above idle (10). The 8-line region is the last 8 non-empty screen
-# rows (footer first), covering the footer and its agent rows.
+# wins, and above idle (10). The collapsed transcript line "● Spawned 3
+# subagents" carries no count at all.
 state = "processing"
 priority = 20
-region = "last_lines:8"
-contains = ["subagent(s)", "● agent("]
+region = "last_lines:1"
+contains = ["subagent(s)"]
 
 [[rules]]
 state = "idle"
