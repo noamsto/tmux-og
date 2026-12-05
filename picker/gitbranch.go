@@ -52,7 +52,7 @@ func headBranch(dir string) (string, bool) {
 	}
 	var startDev any
 	for d := filepath.Clean(dir); ; d = filepath.Dir(d) {
-		st, err := os.Stat(d)
+		st, err := os.Stat(d) //nolint:gosec // G703: d is a validated absolute dir (EvalSymlinks == Clean) walked by filepath.Dir
 		if err != nil {
 			return "", false
 		}
@@ -64,7 +64,7 @@ func headBranch(dir string) (string, bool) {
 			return "", true
 		}
 		dotGit := filepath.Join(d, ".git")
-		fi, err := os.Lstat(dotGit)
+		fi, err := os.Lstat(dotGit) //nolint:gosec // G703: dotGit is filepath.Join of the validated dir with ".git"
 		if err == nil {
 			// git's ownership check covers the work tree as well as the gitdir.
 			if !ownedByMe(st) {
@@ -80,7 +80,7 @@ func headBranch(dir string) (string, bool) {
 			return "", false
 		}
 		// git also accepts a bare repository as the directory itself.
-		if _, err := os.Lstat(filepath.Join(d, "HEAD")); !errors.Is(err, fs.ErrNotExist) {
+		if _, err := os.Lstat(filepath.Join(d, "HEAD")); !errors.Is(err, fs.ErrNotExist) { //nolint:gosec // G703: HEAD is filepath.Join of the validated dir
 			return "", false
 		}
 		if parent := filepath.Dir(d); parent == d {
