@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -381,6 +382,11 @@ func collectRemoteWindowItems(tmuxOpts map[string]string, bridges map[string]boo
 		}(i, h)
 	}
 	wg.Wait()
+	// Same grouping as the session collector: usable hosts first, unreachable
+	// hosts last, config order preserved within each group (#1399).
+	sort.SliceStable(results, func(i, j int) bool {
+		return remoteProbeGroup(results[i].state) < remoteProbeGroup(results[j].state)
+	})
 
 	items := make([]listItem, 0, len(hosts)+1)
 	hasHosts := false
@@ -392,7 +398,9 @@ func collectRemoteWindowItems(tmuxOpts map[string]string, bridges map[string]boo
 			items = append(items, remoteHeaderItem(tmuxOpts))
 			hasHosts = true
 		}
-		items = append(items, remoteHostRowForState(tmuxOpts, r.host, r.state, r.tailscaleURL, len(r.windows) > 0))
+		hostRow := remoteHostRowForState(tmuxOpts, r.host, r.state, r.tailscaleURL, len(r.windows) > 0)
+		hostRow.remoteCachedCount = len(r.cached)
+		items = append(items, hostRow)
 		cH := hostColor(r.host)
 		for _, w := range r.windows {
 			row := remoteWindowRowItem(r.host, w, "", cH, cDim, false)

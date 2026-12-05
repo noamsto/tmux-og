@@ -11,6 +11,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -433,6 +434,20 @@ func probeStateOf(err error) remoteProbeState {
 		return remoteProbeTailscaleCheck
 	}
 	return remoteProbeUnreachable
+}
+
+// remoteProbeGroup buckets host probe states for the Remote section's display
+// order: OK and NoServer are usable now, auth/tailscale/host-key need an
+// interactive step, and Unreachable is last.
+func remoteProbeGroup(state remoteProbeState) int {
+	switch state {
+	case remoteProbeOK, remoteProbeNoServer:
+		return 0
+	case remoteProbeNeedsAuth, remoteProbeTailscaleCheck, remoteProbeHostKeyChanged:
+		return 1
+	default:
+		return 2
+	}
 }
 
 // remoteSessionsForHost probes one host for live tmux session names. On
@@ -1018,6 +1033,18 @@ func remoteHostRowForState(tmuxOpts map[string]string, host string, state remote
 	return row
 }
 
+// collapsedRemoteHostRow rebuilds an unreachable host's row to name how many
+// cached children its collapsed state hides.
+func collapsedRemoteHostRow(tmuxOpts map[string]string, host string, n int, ids, created map[string]string) listItem {
+	row := remoteHostRowItem(tmuxOpts, host, fmt.Sprintf("(unreachable — %d cached, → expand)", n))
+	row.remoteUnreachable = true
+	row.remoteCollapsed = true
+	row.remoteCachedCount = n
+	row.remoteHostSessionIDs = ids
+	row.remoteHostSessionCreated = created
+	return row
+}
+
 // collectRemoteItems builds the "Remote" suggestion rows (header + hosts /
 // sessions) by probing every configured host over ssh. Runs off the
 // first-paint path; the result merges via remoteMsg, replacing
@@ -1099,6 +1126,12 @@ func collectRemoteItems(tmuxOpts map[string]string, bridges map[string]bool, pro
 		}(i, h)
 	}
 	wg.Wait()
+	// Stable sort by probe group so usable hosts come first and unreachable
+	// hosts last, keeping config order within each group. Dropped hosts carry
+	// the zero OK state and are skipped when emitting, so their position is inert.
+	sort.SliceStable(results, func(i, j int) bool {
+		return remoteProbeGroup(results[i].state) < remoteProbeGroup(results[j].state)
+	})
 
 	items := make([]listItem, 0, len(hosts)+1)
 	hasHosts := false
@@ -1111,6 +1144,7 @@ func collectRemoteItems(tmuxOpts map[string]string, bridges map[string]bool, pro
 			hasHosts = true
 		}
 		hostRow := remoteHostRowForState(tmuxOpts, r.host, r.state, r.tailscaleURL, len(r.sess) > 0)
+		hostRow.remoteCachedCount = len(r.cached)
 		hostRow.remoteHostSessionIDs = r.sessionIDs
 		hostRow.remoteHostSessionCreated = r.sessionCreated
 		items = append(items, hostRow)

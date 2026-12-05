@@ -174,6 +174,53 @@ func TestCollectRemoteItems(t *testing.T) {
 	}
 }
 
+// Probed hosts are grouped: OK/NoServer first, then auth/tailscale/host-key,
+// then unreachable, each group keeping config order (#1399).
+func TestCollectRemoteItemsOrdersByProbeGroup(t *testing.T) {
+	useRemoteCache(t)
+	now := time.Now()
+	seedRemoteCache(t, "down1", now.Add(-time.Minute), "s1")
+	seedRemoteCache(t, "down2", now.Add(-time.Minute), "s1")
+
+	opts := map[string]string{"@remote_bridge_hosts": "down1 live1 auth1 hostkey1 ts1 live2 serverless1 down2"}
+	probe := func(host string) (remoteProbeResult, error) {
+		switch host {
+		case "live1", "live2":
+			return probeWithSessions("x"), nil
+		case "serverless1":
+			return remoteProbeResult{}, probekit.ErrRemoteNoServer
+		case "auth1":
+			return remoteProbeResult{}, probekit.ErrRemoteNeedsAuth
+		case "hostkey1":
+			return remoteProbeResult{}, probekit.ErrRemoteHostKeyChanged
+		case "ts1":
+			return remoteProbeResult{}, &probekit.TailscaleCheckErr{}
+		default:
+			return remoteProbeResult{}, errors.New("down")
+		}
+	}
+
+	items := collectRemoteItems(opts, nil, probe, noRestore)
+	var hosts []string
+	cached := map[string]int{}
+	for _, it := range items {
+		if it.remoteHost != "" && it.remoteSess == "" {
+			hosts = append(hosts, it.remoteHost)
+			cached[it.remoteHost] = it.remoteCachedCount
+		}
+	}
+	want := []string{"live1", "live2", "serverless1", "auth1", "hostkey1", "ts1", "down1", "down2"}
+	if strings.Join(hosts, ",") != strings.Join(want, ",") {
+		t.Fatalf("host order = %v, want %v", hosts, want)
+	}
+	if cached["down1"] != 1 || cached["down2"] != 1 {
+		t.Errorf("unreachable hosts must carry their cached child count: down1=%d down2=%d, want 1", cached["down1"], cached["down2"])
+	}
+	if cached["live1"] != 0 {
+		t.Errorf("a live host row must not carry a cached count, got %d", cached["live1"])
+	}
+}
+
 // A reachable host with no tmux server gets its own row: honest label, and
 // selectable, because the launcher cold-starts the host's startup session (#287).
 func TestCollectRemoteItemsNoServerRow(t *testing.T) {
@@ -422,18 +469,27 @@ func TestPendingRemoteItems(t *testing.T) {
 	}
 }
 
+// Reachability is unknown before a probe, so the first paint keeps config order.
+func TestPendingRemoteItemsKeepsConfigOrder(t *testing.T) {
+	opts := map[string]string{"@remote_bridge_hosts": "zebra alpha mid"}
+	items := pendingRemoteItems(opts, nil)
+	var hosts []string
+	for _, it := range items {
+		if it.remoteHost != "" && it.remoteSess == "" {
+			hosts = append(hosts, it.remoteHost)
+		}
+	}
+	if strings.Join(hosts, ",") != "zebra,alpha,mid" {
+		t.Fatalf("host order = %v, want config order zebra,alpha,mid", hosts)
+	}
+}
+
 func TestPendingRemoteItemsNoHosts(t *testing.T) {
 	if items := pendingRemoteItems(nil, nil); items != nil {
 		t.Fatalf("no hosts => nil, got %v", items)
 	}
 }
 
-// The row count for a host with nothing new to report must not change
-// between the pending render and the resolved one — that stability is what
-// stops the whole section from reflowing under the user (#312). A host that
-// turns out to have unbridged sessions still gains those child rows once the
-// probe returns; restoreCursor (tui.go) keeps that growth from moving the
-// selection.
 func TestBridgePIDFromFile(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -461,6 +517,12 @@ func TestBridgePIDFromFile(t *testing.T) {
 	}
 }
 
+// The row COUNT must stay stable across the probe — that is what stops the
+// whole section from reflowing under the user (#312). Host ORDER follows
+// remoteProbeGroup (usable hosts first, unreachable last) while first paint
+// stays config order, and a host's own child rows stay contiguous under it.
+// restoreCursor (tui.go) keeps the selection on its target, or — for a cached
+// child collapsed behind its now-unreachable host — on that host's row.
 func TestRemoteItemsRowCountStableAcrossProbe(t *testing.T) {
 	opts := map[string]string{"@remote_bridge_hosts": "lab dead"}
 	pending := pendingRemoteItems(opts, nil)
@@ -476,9 +538,19 @@ func TestRemoteItemsRowCountStableAcrossProbe(t *testing.T) {
 	if len(pending) != len(resolved) {
 		t.Fatalf("row count changed: pending=%d resolved=%d", len(pending), len(resolved))
 	}
-	for i := range pending {
-		if pending[i].remoteHost != resolved[i].remoteHost || pending[i].remoteSess != resolved[i].remoteSess {
-			t.Errorf("row %d identity changed: pending=%+v resolved=%+v", i, pending[i], resolved[i])
+	// Compare identities as a multiset: order legitimately differs (the
+	// resolved list sorts by probe group), but the same rows must be present.
+	key := func(it listItem) string { return it.remoteHost + "\x00" + it.remoteSess }
+	counts := make(map[string]int, len(pending))
+	for _, it := range pending {
+		counts[key(it)]++
+	}
+	for _, it := range resolved {
+		counts[key(it)]--
+	}
+	for k, n := range counts {
+		if n != 0 {
+			t.Errorf("row identity %q count changed: pending-resolved=%d", k, n)
 		}
 	}
 }

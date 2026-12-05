@@ -2813,3 +2813,179 @@ func TestAgentOnlyNoAgentsSelectsNoRow(t *testing.T) {
 		t.Errorf("currentTarget = %q, want empty while nothing is selectable", got)
 	}
 }
+
+// left/right expand and collapse an unreachable host's cached children in the
+// list, leaving h/l to the query. The cursor rides the host row across both.
+func TestRemoteCollapseArrowKeys(t *testing.T) {
+	m, _ := unreachableCollapseModel(t)
+	m.cursor = findVisible(t, m, func(it listItem) bool {
+		return it.remoteHost == "down" && it.remoteSess == ""
+	})
+
+	next, _ := m.handleKey(wallKey("right"))
+	m = next.(tuiModel)
+	for _, sess := range []string{"a", "b", "c"} {
+		findVisible(t, m, func(it listItem) bool {
+			return it.remoteHost == "down" && it.remoteSess == sess
+		})
+	}
+	if got := m.visible[m.cursor].target; got != "remote:down" {
+		t.Fatalf("cursor target after right = %q, want remote:down", got)
+	}
+
+	before := len(m.visible)
+	next, _ = m.handleKey(wallKey("right"))
+	m = next.(tuiModel)
+	if len(m.visible) != before {
+		t.Fatalf("second right changed visible: %d -> %d", before, len(m.visible))
+	}
+
+	// left from a cached child collapses and moves the cursor to the host row.
+	m.cursor = findVisible(t, m, func(it listItem) bool {
+		return it.remoteHost == "down" && it.remoteSess == "a"
+	})
+	next, _ = m.handleKey(wallKey("left"))
+	m = next.(tuiModel)
+	for _, it := range m.visible {
+		if it.remoteHost == "down" && it.remoteSess != "" {
+			t.Fatalf("cached child %q visible after left", it.remoteSess)
+		}
+	}
+	if got := m.visible[m.cursor].target; got != "remote:down" {
+		t.Fatalf("cursor target after left = %q, want remote:down", got)
+	}
+
+	// left from the expanded host row collapses it too.
+	m.cursor = findVisible(t, m, func(it listItem) bool {
+		return it.remoteHost == "down" && it.remoteSess == ""
+	})
+	next, _ = m.handleKey(wallKey("right"))
+	m = next.(tuiModel)
+	next, _ = m.handleKey(wallKey("left"))
+	m = next.(tuiModel)
+	for _, it := range m.visible {
+		if it.remoteHost == "down" && it.remoteSess != "" {
+			t.Fatalf("cached child visible after left on host row: %q", it.remoteSess)
+		}
+	}
+
+	// h and l are ordinary query text, never expand/collapse.
+	m.query = ""
+	next, _ = m.handleKey(wallKey("h"))
+	m = next.(tuiModel)
+	if m.query != "h" {
+		t.Fatalf("h produced query %q, want h", m.query)
+	}
+	next, _ = m.handleKey(wallKey("l"))
+	m = next.(tuiModel)
+	if m.query != "hl" {
+		t.Fatalf("l produced query %q, want hl", m.query)
+	}
+}
+
+// A cached child selected on first paint must not be lost when the probe
+// answers and collapses it behind its unreachable host row (#1399): the
+// cursor rides the host row rather than falling back to the top of the list.
+func TestRemoteMsgKeepsCursorOnCollapsedChildHostRow(t *testing.T) {
+	useRemoteCache(t)
+	seedRemoteCache(t, "down", time.Now(), "a", "b", "c")
+	opts := map[string]string{"@remote_bridge_hosts": "down live"}
+	m := newPickerModel(false, false, false, opts, "dark", nil, "")
+	m = m.restoreCursor("remote:down:a")
+	if m.currentTarget() != "remote:down:a" {
+		t.Fatalf("setup: cursor not on the first-paint cached child: %q", m.currentTarget())
+	}
+
+	probe := func(host string) (remoteProbeResult, error) {
+		if host == "live" {
+			return probeWithSessions("s"), nil
+		}
+		return remoteProbeResult{}, errors.New("down")
+	}
+	next, _ := m.Update(remoteMsg{items: collectRemoteItems(opts, nil, probe, noRestore)})
+	nm := next.(tuiModel)
+
+	if got := nm.currentTarget(); got != "remote:down" {
+		t.Fatalf("cursor target = %q, want remote:down (the collapsed child's host row)", got)
+	}
+	if nm.cursor < 0 || nm.cursor >= len(nm.visible) || !nm.visible[nm.cursor].remoteCollapsed {
+		t.Errorf("cursor row is not the collapsed host row: %+v", nm.visible)
+	}
+	for _, it := range nm.visible {
+		if it.remoteHost == "down" && it.remoteSess != "" {
+			t.Errorf("cached child %q visible after the probe collapsed it", it.remoteSess)
+		}
+	}
+}
+
+// When the host row the cursor would fall back to is only tree context for a
+// matching sibling — remoteContextOnly, hence unselectable — restoreCursor
+// must skip it and land on a selectable row instead, so Enter never acts on a
+// host row the query did not match (#1399).
+func TestRestoreCursorSkipsContextOnlyHostRow(t *testing.T) {
+	opts := map[string]string{"@remote_bridge_hosts": "lab"}
+	m := tuiModel{
+		tmuxOpts: opts,
+		remoteItems: []listItem{
+			remoteHeaderItem(opts),
+			liveHostRow(opts, "lab"),
+			remoteSessionRowItem("lab", "web", "", "", "", false),
+			remoteSessionRowItem("lab", "web2", "", "", "", false),
+		},
+		query: "web",
+	}
+	m = m.recombine().withFilter()
+	m.cursor = findVisible(t, m, func(it listItem) bool { return it.target == "remote:lab:web" })
+
+	// The probe forgets "web": its row drops out of remoteItems, leaving only
+	// web2, and the lab host row is re-inserted by the filter as context-only.
+	var kept []listItem
+	for _, it := range m.remoteItems {
+		if it.remoteSess == "web" {
+			continue
+		}
+		kept = append(kept, it)
+	}
+	m.remoteItems = kept
+	m = m.recombine().withFilter()
+	m = m.restoreCursor("remote:lab:web")
+
+	if m.cursor < 0 {
+		t.Fatalf("cursor = %d, want a selection", m.cursor)
+	}
+	if !m.isSelectable(m.visible[m.cursor]) {
+		t.Fatalf("cursor %d landed on an unselectable row: %+v", m.cursor, m.visible[m.cursor])
+	}
+}
+
+// A collapsed child row that is gone from visible must fall back to the host
+// named by its still-present m.remoteItems row — the authoritative remoteHost —
+// not the longest visible target prefix. With hosts "foo" and "foo:bar" both
+// visible/selectable, longest-prefix wrongly prefers "remote:foo:bar" for a
+// window row whose real host is "foo" (#1399).
+func TestRestoreCursorPrefersRowsAuthoritativeHost(t *testing.T) {
+	opts := map[string]string{"@remote_bridge_hosts": "foo foo:bar"}
+	keep := remoteWindowRowItem("foo", remoteWindow{Session: "bar", ID: "@3", Index: 1, Name: "w"}, "", "", "", false)
+	if keep.target != "remote:foo:bar:@3" {
+		t.Fatalf("setup: window row target = %q, want remote:foo:bar:@3", keep.target)
+	}
+	m := tuiModel{
+		tmuxOpts:    opts,
+		remoteItems: []listItem{keep},
+		visible: []listItem{
+			remoteHostRowForState(opts, "foo", remoteProbeOK, "", true),
+			remoteHostRowForState(opts, "foo:bar", remoteProbeOK, "", true),
+		},
+	}
+	m = m.restoreCursor(keep.target)
+
+	if m.cursor < 0 || m.cursor >= len(m.visible) {
+		t.Fatalf("cursor = %d, out of range", m.cursor)
+	}
+	if got := m.visible[m.cursor].remoteHost; got != "foo" {
+		t.Fatalf("cursor landed on host %q, want foo (the kept row's authoritative host)", got)
+	}
+	if got := m.currentTarget(); got != "remote:foo" {
+		t.Fatalf("cursor target = %q, want remote:foo", got)
+	}
+}
