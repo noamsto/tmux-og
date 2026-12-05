@@ -719,7 +719,7 @@ func lastFrameLine(m wtModel) string {
 
 func TestWtNewApprovalUnreviewableRefused(t *testing.T) {
 	s := stubApprovalFlow(t, approvalsFixture{n: 3, hostile: true}, nil)
-	m := wtAtApproval(t)
+	m := wtAtApprovalIn(t, 120, 20)
 	raw, f := m.View().Content, wtFrame(m)
 	for _, bad := range []string{"\x1b[2J", "\x1b]0;", "\u202e", "\a"} {
 		if strings.Contains(raw, bad) {
@@ -729,7 +729,7 @@ func TestWtNewApprovalUnreviewableRefused(t *testing.T) {
 	if !strings.Contains(f, "review on the host") {
 		t.Errorf("no placeholder for the hidden template:\n%s", f)
 	}
-	if want := "a hook holds control or non-ASCII characters — approve on lab with wt config approvals add"; !strings.Contains(f, want) {
+	if want := "a hook holds control, non-ASCII or trailing-whitespace characters — approve on lab with wt config approvals add"; !strings.Contains(f, want) {
 		t.Errorf("no unreviewable hint:\n%s", f)
 	}
 	if !m.nw.seenEnd {

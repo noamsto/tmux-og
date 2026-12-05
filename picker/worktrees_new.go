@@ -516,7 +516,7 @@ func (m wtModel) renderNewHints() string {
 		case a.TooLong:
 			return fitWithSuffix(warn.Render("a template is too long to review here"), elsewhere, m.width)
 		case a.Unreviewable:
-			return fitWithSuffix(warn.Render("a hook holds control or non-ASCII characters"), elsewhere, m.width)
+			return fitWithSuffix(warn.Render("a hook holds control, non-ASCII or trailing-whitespace characters"), elsewhere, m.width)
 		case !m.approveFits():
 			line = warn.Render("popup too small to review the hooks")
 		case !m.nw.seenEnd:

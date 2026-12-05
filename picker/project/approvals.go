@@ -15,7 +15,7 @@ import (
 const approvalTemplateMax = 4096
 
 // approvalUnreviewable replaces a template that approvalTemplateReviewable refuses.
-const approvalUnreviewable = "(contains control or non-ASCII characters — review on the host)"
+const approvalUnreviewable = "(contains control, non-ASCII or trailing-whitespace characters — review on the host)"
 
 // approvalDigestFunc defines dg, the digest both approval scripts take of the listed JSON. The tool
 // is chosen once, so PendingApprovals and ApproveHooks on one host always agree. A host without

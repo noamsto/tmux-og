@@ -196,18 +196,17 @@ the picker stays open.
   change.
 - **`Phase func(string)`** on `OpenOptions`/`NewOptions`, nil-safe.
 - **`Client string`** on `OpenOptions`/`NewOptions` (see above).
-- **Capturing writers.** The picker passes `bytes.Buffer`s for stdout and
-  stderr, never `os.Stdout`/`os.Stderr`, which would corrupt the bubbletea
-  screen. Warnings `Open`/`New` write go into the buffer:
-  - `warnStamp`;
-  - the `Merge` errors;
-  - a `switch-client` failure;
-  - `New`'s `could not check <hosts> … may be checked out there`.
-
-  After the run they are shown sanitised in the status line. On success the
-  program quits regardless, except that `New`'s unreachable warning is
-  surfaced during the run: `Phase` reports it as a `warn|…` phase, shown
-  beside the spinner, since it matters for the duplicate-branch check.
+- **Capturing writers.** The picker never hands `os.Stdout`/`os.Stderr` to a
+  job, which would corrupt the bubbletea screen: the job's stdout and stderr
+  go to `io.Discard`. Warnings travel as `warn|<text>` phases instead:
+  - a `warn|` phase emitted after `open` (the `@git_root` stamp and focus
+    failures; `wtResult.openWarn`, recorded in `wtRun.exec`) holds the popup
+    open, showing the sanitised warning with "esc to close"; otherwise a
+    success quits;
+  - a warning before `open` (`New`'s `could not check <hosts> … may be
+    checked out there`) shows on the run line beside the spinner, since it
+    matters for the duplicate-branch check, and does not hold the popup;
+  - `Merge` declaration errors are never shown.
 - **Caller context.** Inside the popup `TMUX_PANE` is the popup's pane, and
   `callerContext` must not need it. The picker passes `Project` and `Host`
   explicitly, and a `Getenv` that hides `TMUX_PANE`.
@@ -354,8 +353,13 @@ Design:
     homoglyphs render misleadingly (a `#` after an invisible mark is not a
     comment start), so the list could show different text from what
     `add --yes` approves. A reviewable template is
-    shown verbatim (tabs expanded to 4 spaces, newlines kept, no 200-rune cap); an
-    unreviewable one is replaced by a fixed placeholder.
+    shown verbatim (newlines kept, no 200-rune cap, no tab expansion); an
+    unreviewable one is replaced by a fixed placeholder,
+    `(contains control, non-ASCII or trailing-whitespace characters — review on the host)`.
+    A template is unreviewable if it contains `\t`, a space immediately before
+    `\n`, or a trailing space (phase and name keep the byte allowlist only):
+    rows are space-padded, so trailing spaces are invisible; a tab ends a `<<-`
+    heredoc; and `\ ` before a newline is an escaped space, not a continuation.
   - The digest must match `^[0-9A-Za-z ]{1,80}$`, else the result is an error.
     Malformed JSON → `could not read pending hooks on <host>`, with no remote
     text echoed.
