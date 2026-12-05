@@ -140,7 +140,7 @@ func frameContent(t *testing.T, raw string) string {
 
 // entries evaluates the format and returns each window's card in draw order
 // (header cut), grouped by the range=window|N every row carries. A card is a top
-// border, one or two content rows and a bottom border.
+// border, one to three content rows and a bottom border.
 func (f *sideFixture) entries(t *testing.T) []sideEntry {
 	t.Helper()
 	got := f.run("display-message", "-p", "-t", "side:", f.row)

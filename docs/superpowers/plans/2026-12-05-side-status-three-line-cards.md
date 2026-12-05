@@ -56,7 +56,7 @@ option, and the rewritten doc paragraph must say so rather than claim "state-onl
 | --- | --- | --- | --- |
 | one (no identity, no age) | `base + iconDrawn + title1 + sideZoom` | — | — |
 | two (legacy, unchanged but index-free) | `base + codename + repoOf(repo) + host + idStyle + id + tail + suffix` | `base + title2` | — |
-| three (new) | `base + codename + repoOf3(repo) + host + idStyle + id + tail + idGap + chip` | `base + #{@window_icon_display} + age + sideZoom` | `base + title2` |
+| three (new) | `base + codename + repoOf3(repo) + host + idStyle + id + tail + chipGap + chip` | `base + #{@window_icon_display} + age + sideZoom` | `base + title2` |
 
 Line 2 of a three-row card has no index and starts at the content edge. It carries `base`
 because the style in force at that point is the frame's, and the raw
@@ -64,15 +64,14 @@ because the style in force at that point is the frame's, and the raw
 `age`/`sideZoom` separates the pieces, so `ICO 12m` and `ICO 󰁌` are single-spaced and an
 age-only line 2 is indented one cell.
 
-`idx` is gone from `line1`, `line1Probe`, `one`, `oneProbe` and `used`; `budgetIdx` is
+`idx` is gone from `line1`, `one` and `used`; `budgetIdx` is
 gone (`budgetFull1 = budgetFull - 1`, then `budget1 = budgetFull1 - (zoom + icon)` — the
 one-row title keeps one more cell because its own ellipsis lands beyond its budget and the
 row clip would otherwise eat the zoom marker). `suffix`, `title1`, `title2`, `repoOf`,
 `otherMeta`, `titleOf`, `budgetFull` (`W - 7`) are otherwise unchanged. The three-row
 line 1 uses `chipGap` before the chip, drawing the space only when both id and chip are
 present, so `#1999 P 430` keeps its space with the fixture's unpadded glyph and an id-only
-line 1 does not end in a stray separator. `line1Probe3` mirrors it: `codenamePlain +
-repoOf3(repoPlain) + hostPlain + id + chipGap + chipPlain`.
+line 1 does not end in a stray separator.
 
 **`repoOf3` (line-1-only segments).** The three-row line 1 no longer carries the icon or
 age, so the repo-drop test must not be satisfied by a segment that moved to line 2, or a
