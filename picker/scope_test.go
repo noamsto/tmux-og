@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"charm.land/lipgloss/v2"
 )
 
 // Local zoxide suggestions never reach a host scope; a single-host scope gets
@@ -606,5 +608,22 @@ func TestTabIsNoOpWithoutConfiguredHosts(t *testing.T) {
 	next, _ := m.handleKey(wallKey("tab"))
 	if got := next.(tuiModel); got.scope != (hostScope{}) {
 		t.Fatalf("scope = %+v, want local", got.scope)
+	}
+}
+
+func TestRenderScopeChipKinds(t *testing.T) {
+	const hostEsc = "\033[38;2;1;2;3m"
+	hostColor := func(string) string { return hostEsc }
+	highlight := lipgloss.Color("#cba6f7")
+
+	if got := renderScopeChip(hostScope{kind: scopeLocal}, hostColor, highlight); got != "" {
+		t.Errorf("scopeLocal chip = %q, want empty", got)
+	}
+	if got, want := renderScopeChip(hostScope{kind: scopeHost, host: "lab"}, hostColor, highlight), hostEsc+"lab\033[0m"; got != want {
+		t.Errorf("scopeHost chip = %q, want %q", got, want)
+	}
+	want := lipgloss.NewStyle().Foreground(highlight).Render("all hosts")
+	if got := renderScopeChip(hostScope{kind: scopeAll}, hostColor, highlight); got != want {
+		t.Errorf("scopeAll chip = %q, want %q", got, want)
 	}
 }
