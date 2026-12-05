@@ -212,11 +212,11 @@ func TestAppendAgentIconBadgeIsAdditive(t *testing.T) {
 	if !strings.HasPrefix(withBG, plain) {
 		t.Fatalf("badge should append to the state icon: %q vs %q", withBG, plain)
 	}
-	if !strings.Contains(withBG, claudeIconBG+"2") {
+	if !strings.Contains(withBG, claudeIconBG+" 2") {
 		t.Errorf("badge missing its count: %q", withBG)
 	}
-	if bgDW != plainDW+3 {
-		t.Errorf("display width = %d, want %d (icon + 1 digit + space)", bgDW, plainDW+3)
+	if bgDW != plainDW+4 {
+		t.Errorf("display width = %d, want %d (icon + space + 1 digit + space)", bgDW, plainDW+4)
 	}
 	// The state itself must be untouched — priority never sees bg.
 	if got := agentPriority(agentCounts{idle: 1, bg: 2}); got != "idle" {
