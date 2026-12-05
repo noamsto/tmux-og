@@ -12,9 +12,9 @@ clear: "clear 12 @pr_* on\n@worktree OR @branch change" {class: new}
 stamp: "@branch B, @git_root,\n@issue_* + @pr_* refetch"
 
 sweep -> arm
-arm -> read: "first non-floating pane"
-read -> guard: "HEAD key"
-guard -> memo: "in-scope window"
+arm -> guard
+guard -> read
+read -> memo: "HEAD key"
 memo -> reconcile: "HEAD key != memo\n(rare; no git fork on no-change)"
 reconcile -> clear
 clear -> stamp

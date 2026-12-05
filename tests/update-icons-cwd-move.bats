@@ -439,3 +439,45 @@ wait_for() {
 	[ "$(tmux show -wv -t "$WIN" @branch)" = "feat/other" ]
 	[ -z "$(tmux show -wv -t "$WIN" @pr_number 2>/dev/null)" ]
 }
+
+@test "pipe branch: memo is squashed like the row, so the sweep fires zero times" {
+	local top_a
+	git check-ref-format --branch 'feat/a|b' >/dev/null 2>&1 ||
+		skip "this git rejects a '|' in a branch name"
+	top_a="$(git -C "$REPO_A" rev-parse --show-toplevel)"
+	tmux set -w -t "$WIN" @worktree "$top_a"
+	tmux set -w -t "$WIN" @git_root "$top_a"
+	tmux set -w -t "$WIN" @branch 'feat/a|b'
+	# The squashed form tmux's list-panes row yields for @window_head_seen: the
+	# raw '|' must not survive into the memo or the compare would never match.
+	tmux set -w -t "$WIN" @window_head_seen 'feat/a b'
+
+	git -C "$REPO_A" checkout -q -b 'feat/a|b'
+	sweep_tick
+	sleep 0.2
+
+	[ ! -s "$RECONCILE_LOG" ]
+	[ "$(tmux show -wv -t "$WIN" @window_head_seen)" = "feat/a b" ]
+}
+
+@test "no memo: falls back to @branch, settles, then fires once on checkout" {
+	local top_a pane_id
+	top_a="$(git -C "$REPO_A" rev-parse --show-toplevel)"
+	pane_id="$(tmux display -t "$WIN" -p '#{pane_id}')"
+	tmux set -w -t "$WIN" @worktree "$top_a"
+	tmux set -w -t "$WIN" @git_root "$top_a"
+	tmux set -w -t "$WIN" @branch main
+
+	# No @window_head_seen yet: the memo falls back to @branch, which matches
+	# HEAD (main), so the sweep fires nothing and writes no memo.
+	sweep_tick
+	sleep 0.2
+	[ ! -s "$RECONCILE_LOG" ]
+	[ -z "$(tmux show -wv -t "$WIN" @window_head_seen 2>/dev/null)" ]
+
+	git -C "$REPO_A" checkout -q -b feat/fallback
+	sweep_tick
+	wait_for "$RECONCILE_LOG"
+	[ "$(cat "$RECONCILE_LOG")" = "$pane_id --cwd-move" ]
+	[ "$(tmux show -wv -t "$WIN" @window_head_seen)" = "feat/fallback" ]
+}

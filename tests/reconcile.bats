@@ -204,3 +204,20 @@ wait_for() {
 		[ ! -f "$STATE/opt_$opt" ]
 	done
 }
+
+@test "stale @pr_branch with matching @worktree/@branch unsets the @pr_* options" {
+	# The #137 poll may have already rewritten @branch to $br while @pr_* still
+	# describe the old branch; the idempotent early exit must not skip the clear.
+	printf '%s' "$TOP" >"$STATE/opt_@worktree"
+	printf '%s' "feat/95-test" >"$STATE/opt_@branch"
+	printf '%s' "old-branch" >"$STATE/opt_@pr_branch"
+	for opt in @pr_number @pr_title @pr_state @pr_check_state @pr_url @pr_mergeable @pr_draft @pr_review @pr_auto_merge @pr_check_progress @pr_glyph; do
+		printf 'x' >"$STATE/opt_$opt"
+	done
+	FAKE_CWD="$REPO" run bash "$RECONCILE" @1
+	[ "$status" -eq 0 ]
+	for opt in @pr_number @pr_title @pr_state @pr_check_state @pr_url @pr_mergeable @pr_draft @pr_review @pr_auto_merge @pr_check_progress @pr_glyph; do
+		[ ! -f "$STATE/opt_$opt" ]
+	done
+	[ ! -f "$STATE/opt_@pr_branch" ]
+}

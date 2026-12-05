@@ -17,12 +17,16 @@ source of truth.
 - **Clearing.** The poller stamps `none` as the number of a window with no PR
   (its `prValues{number: "none"}`) and writes empty strings for absent flags.
   `tmux-reconcile-window` unsets the whole window set (`-wu`) when a window
-  moves to another repo **or changes branch in place** (a same-worktree `git
-  checkout`/`git switch`, no `cd`), so a stale badge does not survive either.
-  Readers treat unset and empty alike.
+  moves to another repo, or when `@pr_branch` is stale — the same-worktree `git
+  checkout`/`git switch` case (no `cd`): the 1s `#137` poll in
+  `tmux-update-icons.sh` may already have rewritten `@branch` to the new
+  branch before reconcile runs, so a bare `@branch` comparison alone would skip
+  the clear and the stale `@pr_branch` is the real trigger. Once `@pr_branch`
+  already names the new branch, reconcile exits early and the poller's refetch
+  is what replaces the badge. Readers treat unset and empty alike.
 - **Branch tag.** `@pr_branch` records which branch the other values describe.
-  Nothing reads it (`scripts/tmux-reconcile-window.sh:74`); it is written and
-  cleared so the record is there when a reader needs it.
+  `tmux-reconcile-window` reads it to detect a stale set and clear it; it is
+  written and cleared so the record is there when a reader needs it.
 - **Mirror windows.** A `@bridge_win` mirror is daemon-owned. Local writers skip
   it; the remote values reach the local side as `@bridge_pr_*` (see
   [bridge-shipped-state.md](bridge-shipped-state.md)).

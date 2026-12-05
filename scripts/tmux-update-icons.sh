@@ -84,7 +84,7 @@ read_head_branch() {
 	elif [[ -f $dotgit ]]; then
 		# Linked worktree: .git is a file holding a single "gitdir: <path>"
 		# line, possibly relative to the worktree root.
-		IFS= read -r line <"$dotgit" || return 1
+		IFS= read -r -n 4096 line <"$dotgit" || return 1
 		[[ $line == "gitdir: "* ]] || return 1
 		gitdir="${line#gitdir: }"
 		[[ -n $gitdir ]] || return 1
@@ -92,9 +92,11 @@ read_head_branch() {
 	else
 		return 1
 	fi
-	# -f guards a FIFO/huge file: opening one for read would stall the sweep.
-	[[ -f $gitdir/HEAD ]] || return 1
-	IFS= read -r head <"$gitdir/HEAD" || return 1
+	# -f rejects a FIFO (opening one for read would stall the sweep) and any
+	# non-regular file, but not a symlinked HEAD; gitbranch.go Lstat-rejects
+	# one, so do the same. The -n 4096 read is what caps a huge regular HEAD.
+	[[ -f $gitdir/HEAD && ! -L $gitdir/HEAD ]] || return 1
+	IFS= read -r -n 4096 head <"$gitdir/HEAD" || return 1
 	if [[ $head == "ref: "* ]]; then
 		ref="${head#ref: }"
 		name=""
@@ -347,6 +349,11 @@ arm_agent_detect() {
 			under "${win_head_cwd[$wid]:-}" "$wt" || continue
 			read_head_branch "$root" || continue
 			head_key="${REPLY:-detached HEAD}"
+			# The row hands @window_head_seen through tmux's s/[|]/ /
+			# substitution, so squash a '|' (legal in a ref name) the same
+			# way before comparing and memoizing; otherwise a branch like
+			# feat/a|b never equals the squashed memo and re-fires every tick.
+			head_key="${head_key//|/ }"
 			memo="${win_head_memo[$wid]:-${win_head_br[$wid]:-detached HEAD}}"
 			[[ $head_key != "$memo" ]] || continue
 			tmux set-option -t "$wid" -w @window_head_seen "$head_key"
