@@ -28,11 +28,18 @@ type NewOptions struct {
 	Wait, Poll  time.Duration // the mirror wait; zero means mirrorWait/mirrorPoll
 	Probe       ProbeFunc     // nil means probeHosts
 	HostVisible func(host string)
+	Phase       func(string) // nil is a no-op
+	Client      string       // the tmux client focus switches; "" lets tmux pick
 }
 
 // New creates branch's worktree on a host from that host's fresh origin/<default branch> and opens
 // it. Every tmux, ssh and og-remote-open call goes through r.
 func New(ctx context.Context, stdout, stderr io.Writer, cfg Config, r ScriptRunner, opt NewOptions) int {
+	return exitCode(stderr, RunNew(ctx, stdout, stderr, cfg, r, opt))
+}
+
+// RunNew is New returning the error instead of printing it. Warnings still go to stderr.
+func RunNew(ctx context.Context, stdout, stderr io.Writer, cfg Config, r ScriptRunner, opt NewOptions) error {
 	o := newOpener(stdout, stderr, cfg, r, OpenOptions{
 		Branch:      opt.Branch,
 		Project:     opt.Project,
@@ -43,9 +50,11 @@ func New(ctx context.Context, stdout, stderr io.Writer, cfg Config, r ScriptRunn
 		Poll:        opt.Poll,
 		Probe:       opt.Probe,
 		HostVisible: opt.HostVisible,
+		Phase:       opt.Phase,
+		Client:      opt.Client,
 	})
 	o.force = opt.Force
-	return exitCode(stderr, o.new(ctx))
+	return o.new(ctx)
 }
 
 func (o *opener) new(ctx context.Context) error {
@@ -63,6 +72,7 @@ func (o *opener) new(ctx context.Context) error {
 	if o.opt.Host != "" && !slices.Contains(hosts, o.opt.Host) {
 		hosts = append(hosts, o.opt.Host)
 	}
+	o.opt.Phase("fetch")
 	projects, resolved, unreachable, err := o.discover(ctx, hosts, o.opt.Host)
 	if err != nil {
 		return err
@@ -97,6 +107,7 @@ func (o *opener) new(ctx context.Context) error {
 		}
 	}
 	if len(unreachable) > 0 {
+		o.opt.Phase("warn|could not check " + strings.Join(unreachable, ", ") + " for " + o.opt.Branch + "; it may be checked out there")
 		_, _ = fmt.Fprintf(o.stderr, "og project: warning: could not check %s for %s; it may be checked out there\n", strings.Join(unreachable, ", "), o.opt.Branch)
 	}
 	repoPath := ""
@@ -118,10 +129,12 @@ func (o *opener) new(ctx context.Context) error {
 			return err
 		}
 	}
+	o.opt.Phase("create")
 	path, err := o.createWorktree(ctx, host, repoPath)
 	if err != nil {
 		return err
 	}
+	o.opt.Phase("open")
 	return o.openRoute(ctx, p, Route{Host: host, Path: path}, remoteOpen)
 }
 

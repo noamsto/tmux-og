@@ -453,3 +453,83 @@ func TestNewWarnsWhenAHostIsUnreachable(t *testing.T) {
 		t.Errorf("stderr %q lacks the unreachable-host warning", x.stderr.String())
 	}
 }
+
+func (x *newFixture) localSuccess() {
+	x.onCreateLocal(newPorcelain("/srv/wt/created-wt", "feat/x"))
+	x.hub()
+	x.focusOK()
+	x.f.on([]string{"tmux", "list-windows", "-a"}, "", fakeOut(""))
+	x.f.on([]string{"tmux", "new-window"}, "", fakeOut("@21\n"))
+	x.f.on([]string{"tmux", "set-option", "-w"}, "", fakeOut(""))
+}
+
+func TestRunNewReturnsTheErrorNewPrints(t *testing.T) {
+	setup := func() *newFixture {
+		x := newNewFixture(t, newLabProbe("trunk"))
+		x.opt.Host = "lab"
+		x.onCreate("err|fetch-failed\n")
+		return x
+	}
+	x := setup()
+	err := RunNew(context.Background(), &x.stdout, &x.stderr, Config{BridgeHosts: []string{"lab"}}, x.f, x.opt)
+	if err == nil || !strings.Contains(err.Error(), "git fetch failed on lab") {
+		t.Fatalf("RunNew error = %v", err)
+	}
+	if x.stderr.Len() != 0 {
+		t.Errorf("RunNew wrote %q to stderr, want the error returned only", x.stderr.String())
+	}
+	y := setup()
+	if code := y.run(); code != 1 {
+		t.Fatalf("exit %d, want 1", code)
+	}
+	if want := "og project: " + clean(err.Error()) + "\n"; y.stderr.String() != want {
+		t.Errorf("New printed %q, want %q", y.stderr.String(), want)
+	}
+}
+
+func TestNewPhaseOrderAndWarning(t *testing.T) {
+	x := newNewFixture(t, newLocalProbe("trunk"), HostProbe{Host: "lab", Err: errors.New("ssh: connect to host lab: timed out")})
+	x.opt.Host = LocalHost
+	x.localSuccess()
+	var phases []string
+	x.opt.Phase = func(p string) { phases = append(phases, p) }
+	err := RunNew(context.Background(), &x.stdout, &x.stderr, Config{BridgeHosts: []string{"lab"}}, x.f, x.opt)
+	if err != nil {
+		t.Fatalf("RunNew: %v; stderr %q", err, x.stderr.String())
+	}
+	warn := "warn|could not check lab for feat/x; it may be checked out there"
+	if want := []string{"fetch", warn, "create", "open"}; !slices.Equal(phases, want) {
+		t.Errorf("phases = %q, want %q", phases, want)
+	}
+	if !strings.Contains(x.stderr.String(), "could not check lab") {
+		t.Errorf("stderr %q lacks the unreachable-host warning", x.stderr.String())
+	}
+}
+
+func TestNewPhaseOrderWithoutWarning(t *testing.T) {
+	x := newNewFixture(t, newLocalProbe("trunk"))
+	x.opt.Host = LocalHost
+	x.localSuccess()
+	var phases []string
+	x.opt.Phase = func(p string) { phases = append(phases, p) }
+	if code := x.run(); code != 0 {
+		t.Fatalf("exit %d; stderr %q", code, x.stderr.String())
+	}
+	if want := []string{"fetch", "create", "open"}; !slices.Equal(phases, want) {
+		t.Errorf("phases = %q, want %q", phases, want)
+	}
+}
+
+func TestNewNilPhaseAndClientForwarded(t *testing.T) {
+	x := newNewFixture(t, newLocalProbe("trunk"))
+	x.opt.Host = LocalHost
+	x.localSuccess()
+	x.env["TMUX"] = "/tmp/tmux-1000/default,1,0"
+	x.opt.Client = "c1"
+	if code := x.run(); code != 0 {
+		t.Fatalf("exit %d; stderr %q", code, x.stderr.String())
+	}
+	if got, want := x.lastCall(), []string{"tmux", "switch-client", "-c", "c1", "-t", openHubID}; !slices.Equal(got, want) {
+		t.Errorf("last call = %q, want %q", got, want)
+	}
+}
