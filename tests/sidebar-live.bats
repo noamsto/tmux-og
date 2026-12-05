@@ -313,7 +313,28 @@ strip_styles() {
 # window_opt <index> <option> -- the window's own option value.
 window_opt() { t show-options -wv -t "s:$1" "$2" 2>/dev/null; }
 
-@test "the sidebar draws a plain window as one row and a tagged window as two rows aligned under line 1's text" {
+# first_content_row <format> <index> -- print "<cells>\t<row>" for that window's
+# first content row (styles stripped, frame removed), where <cells> is the full
+# rendered row's cell count; print nothing when the window has no content row.
+first_content_row() {
+	local row n re='range=window[|]([0-9]+)' cells
+	while IFS= read -r row; do
+		[[ $row =~ $re ]] || continue
+		n=${BASH_REMATCH[1]}
+		[ "$n" = "$2" ] || continue
+		strip_styles "$row"
+		[[ $REPLY == ' │ '*' │' ]] || continue
+		cells=${#REPLY}
+		REPLY=${REPLY#' │ '}
+		REPLY=${REPLY%' │'}
+		REPLY=${REPLY%"${REPLY##*[! ]}"}
+		printf '%s\t%s\n' "$cells" "$REPLY"
+		return 0
+	done <<<"${1//'#[nl]'/$'\n'}"
+	return 1
+}
+
+@test "the sidebar draws a plain window as one row and a tagged window as two rows, line 2 at the content edge" {
 	for n in {2..10}; do
 		t new-window -d -t "s:$n" -c "$BATS_TEST_TMPDIR"
 	done
@@ -347,8 +368,8 @@ window_opt() { t show-options -wv -t "s:$1" "$2" 2>/dev/null; }
 		[[ $row =~ $re ]] || continue
 		n=${BASH_REMATCH[1]}
 		strip_styles "$row"
-		# A card's border and gap rows hold no content; its content rows are
-		# framed " │ <content><pad> │".
+		# A card's border rows hold no content; its content rows are framed
+		# " │ <content><pad> │".
 		[[ $REPLY == ' │ '*' │' ]] || continue
 		REPLY=${REPLY#' │ '}
 		REPLY=${REPLY%' │'}
@@ -357,7 +378,7 @@ window_opt() { t show-options -wv -t "s:$1" "$2" 2>/dev/null; }
 		if [ "${rows[$n]}" = 1 ]; then line1[$n]=$REPLY; else line2[$n]=$REPLY; fi
 	done <<<"${fmt//'#[nl]'/$'\n'}"
 
-	local want ones=0 title lead icon
+	local want ones=0 title icon
 	for n in {2..10}; do
 		title=$(window_opt "$n" @window_label_rest_long)
 		strip_styles "$(window_opt "$n" @window_icon_display)"
@@ -369,19 +390,62 @@ window_opt() { t show-options -wv -t "s:$1" "$2" 2>/dev/null; }
 			ones=$((ones + 1))
 		fi
 		[ "${rows[$n]:-0}" = "$want" ]
-		[[ ${line1[$n]} == "$n: "* ]]
+		# No client holds the prefix here, so #{client_prefix} is false and the
+		# window index is absent: line 1 starts with its metadata (or, on a
+		# one-row card, the icon/title), never with "N: ".
+		[[ ${line1[$n]} != "$n: "* ]]
 		if [ "$want" = 1 ]; then
-			# The icon is no metadata: it sits between the index and the title.
-			[ "${line1[$n]}" = "$n: ${icon:+$icon }$title" ]
+			# The icon is no metadata: it sits before the title.
+			[ "${line1[$n]}" = "${icon:+$icon }$title" ]
 			continue
 		fi
-		# Line 2 starts exactly under line 1's text: the width of "N: ".
-		lead=${line2[$n]%%[! ]*}
-		[ "${#lead}" = $((${#n} + 2)) ]
-		[ "${line2[$n]#"$lead"}" = "$title" ]
+		# Line 2 starts at the card's content edge, with no indent.
+		[ -z "${line2[$n]%%[! ]*}" ]
+		[ "${line2[$n]}" = "$title" ]
 	done
 	[ "$ones" -ge 1 ]
-	[[ ${line1[2]} == "2: ICON "* ]]
-	[[ ${line1[9]} == "9: zz-repo"* ]]
-	[[ ${line1[10]} == "10: zz-crew"* ]]
+	[[ ${line1[2]} == "ICON "* ]]
+	[[ ${line1[9]} == "zz-repo"* ]]
+	[[ ${line1[10]} == "zz-crew"* ]]
+}
+
+# The window index is client state: it is drawn only while the prefix key is
+# held. This drives a real pty client and evaluates the production format in
+# that client's context, so #{client_prefix} is the server's own value, not a
+# stand-in.
+@test "the sidebar draws the window index only while the prefix key is held" {
+	for _ in {1..50}; do
+		[ -n "$(t show -gv @reflow_bin 2>/dev/null)" ] && break
+		sleep 0.1
+	done
+	# Without a client reflow exits on an empty width, hence the forced width.
+	t run-shell "$(t show -gv @reflow_bin) s 100 --force"
+	attach 120 40
+
+	local n fmt off off_cells on on_cells rec
+	n=$(t list-windows -t s -F '#{window_index}' | head -n1)
+	# The client is not in the prefix table yet: #{client_prefix} is false.
+	[ "$(t list-clients -F '#{client_key_table}')" != prefix ]
+	fmt=$(t display-message -p -c "$CLIENT" '#{E:side-status-format[0]}')
+	rec=$(first_content_row "$fmt" "$n")
+	off_cells=${rec%%$'\t'*}
+	off=${rec#*$'\t'}
+	[[ $off != "$n: "* ]]
+
+	# Hold the prefix: the first press is dropped, so resend as `prefixed` does.
+	for _ in {1..5}; do
+		t send-keys -K -c "$CLIENT" '`'
+		sleep 0.2
+		[ "$(t list-clients -F '#{client_key_table}')" = prefix ] && break
+	done
+	[ "$(t list-clients -F '#{client_key_table}')" = prefix ]
+	fmt=$(t display-message -p -c "$CLIENT" '#{E:side-status-format[0]}')
+	rec=$(first_content_row "$fmt" "$n")
+	on_cells=${rec%%$'\t'*}
+	on=${rec#*$'\t'}
+	[[ $on == "$n: "* ]]
+
+	# Every width charge measures the same conditional, so the right │ column,
+	# which the row cells include, is identical in both states.
+	[ "$off_cells" = "$on_cells" ]
 }

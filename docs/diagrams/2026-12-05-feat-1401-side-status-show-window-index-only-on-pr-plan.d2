@@ -1,0 +1,12 @@
+direction: down
+fmt: generator/render/sidebar.go {
+  row: "sideRow(current)\nidx = #{?#{client_prefix},#{window_index}: ,}" {style.bold: true}
+  budgets: "budgetFull = W-7\nbudgetIdx = budgetFull - #{w:idx}\nbudget1 = budgetIdx - icon - zoom" {style.bold: true}
+  row -> budgets
+}
+tmux: "tmux side-status-format[0]" {
+  w: "#{W:other,current}"
+}
+fmt.row -> tmux.w
+result: "index only while prefix held\nline 2 at the content edge\ncards stack, no gap row" {style.bold: true}
+tmux.w -> result

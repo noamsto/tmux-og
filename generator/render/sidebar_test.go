@@ -74,10 +74,16 @@ func newSideFixture(t *testing.T) *sideFixture {
 	set("1", "@bridge_crew_name", "orion")
 	set("2", "@crew_name", "ghost")
 	run("select-window", "-t", "side:0")
+	// #{client_prefix} is client state a detached display-message cannot set, so
+	// @og_prefix_probe stands in for it: the row is sourced with every occurrence
+	// replaced. The default stands in for a held prefix, so the index-tuned
+	// expectations hold; a test that wants it released calls prefix(false).
+	run("set-option", "-g", "@og_prefix_probe", "1")
 	// The row outgrows the client's command size limit (a display-message
 	// argument), so it reaches the server as a config file, as it does in the conf.
 	conf := filepath.Join(dir, "row.conf")
-	line := `set -g @og_row "` + quoteConfigString(sideStatusRow(sideCfg())) + "\"\n"
+	row := strings.ReplaceAll(sideStatusRow(sideCfg()), "#{client_prefix}", "#{@og_prefix_probe}")
+	line := `set -g @og_row "` + quoteConfigString(row) + "\"\n"
 	if err := os.WriteFile(conf, []byte(line), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -86,8 +92,8 @@ func newSideFixture(t *testing.T) *sideFixture {
 }
 
 // sideEntry is one window's card as the format draws it: raw holds every row
-// (top border, content rows, bottom border, gap), rows the content rows with the
-// frame and the pad stripped (their #[…] styles kept).
+// (top border, content rows, bottom border), rows the content rows with the
+// frame stripped (their #[…] styles kept).
 type sideEntry struct {
 	idx  int
 	raw  []string
@@ -116,7 +122,7 @@ func frameContent(t *testing.T, raw string) string {
 
 // entries evaluates the format and returns each window's card in draw order
 // (header cut), grouped by the range=window|N every row carries. A card is a top
-// border, one or two content rows, a bottom border and a gap row.
+// border, one or two content rows and a bottom border.
 func (f *sideFixture) entries(t *testing.T) []sideEntry {
 	t.Helper()
 	got := f.run("display-message", "-p", "-t", "side:", f.row)
@@ -148,8 +154,8 @@ func (f *sideFixture) entries(t *testing.T) []sideEntry {
 		}
 	}
 	for _, e := range out {
-		if len(e.rows) < 1 || len(e.rows) > 2 || len(e.raw) != len(e.rows)+3 {
-			t.Fatalf("window %d draws %d rows (%d content), want top, 1 or 2 content, bottom, gap: %q", e.idx, len(e.raw), len(e.rows), e.raw)
+		if len(e.rows) < 1 || len(e.rows) > 2 || len(e.raw) != len(e.rows)+2 {
+			t.Fatalf("window %d draws %d rows (%d content), want top, 1 or 2 content, bottom: %q", e.idx, len(e.raw), len(e.rows), e.raw)
 		}
 	}
 	return out
@@ -223,6 +229,17 @@ func (f *sideFixture) zoom(idx string) {
 	f.run("resize-pane", "-Z", "-t", "side:"+idx)
 }
 
+// prefix sets the @og_prefix_probe global that stands in for #{client_prefix},
+// which is client state a detached display-message cannot set and no option can
+// capture.
+func (f *sideFixture) prefix(on bool) {
+	v := "0"
+	if on {
+		v = "1"
+	}
+	f.run("set-option", "-g", "@og_prefix_probe", v)
+}
+
 func plain(s string) string { return styleRe.ReplaceAllString(s, "") }
 
 // Every row of a card carries the window's range and closes it; list=focus
@@ -247,16 +264,13 @@ func TestSideStatusRowStructure(t *testing.T) {
 				if got, want := strings.Contains(row, "list=focus"), e.idx == cur && n == 0; got != want {
 					t.Errorf("window %d row %d: list=focus = %v, want %v: %q", e.idx, n, got, want, row)
 				}
-				// The gap row follows the bottom border, outside list=on.
-				if got, want := strings.HasSuffix(row, "#[norange list=on]"), e.idx == cur && n == last-1; got != want {
+				// list=on closes the card's bottom border.
+				if got, want := strings.HasSuffix(row, "#[norange list=on]"), e.idx == cur && n == last; got != want {
 					t.Errorf("window %d row %d: ends list=on = %v, want %v: %q", e.idx, n, got, want, row)
 				}
 				if strings.Count(row, "list=") > 1 {
 					t.Errorf("window %d row %d carries several list markers: %q", e.idx, n, row)
 				}
-			}
-			if gap := e.raw[last]; gap != "#[range=window|"+strconv.Itoa(e.idx)+"]#[norange]" {
-				t.Errorf("window %d gap row = %q", e.idx, gap)
 			}
 		}
 	}
@@ -305,7 +319,7 @@ func TestSideStatusRowCardBorderColours(t *testing.T) {
 			if e.idx == cur {
 				want = mauve
 			}
-			for n, row := range e.raw[:len(e.raw)-1] {
+			for n, row := range e.raw {
 				_, rest, _ := strings.Cut(row, "]")
 				if !strings.HasPrefix(rest, want) {
 					t.Errorf("current %d window %d row %d: left border style is not %q: %q", cur, e.idx, n, want, row)
@@ -329,7 +343,7 @@ func TestSideStatusRowRightBorderColumnIsConstant(t *testing.T) {
 	for _, width := range []int{38, cfgWidth, 45, 60} {
 		f.run("set-option", "-g", "side-status-width", strconv.Itoa(width))
 		for _, e := range f.entries(t) {
-			for n, raw := range e.raw[:len(e.raw)-1] {
+			for n, raw := range e.raw {
 				row := []rune(plain(raw))
 				if len(row) != width-1 {
 					t.Errorf("width %d window %d row %d is %d cells, want %d: %q", width, e.idx, n, len(row), width-1, string(row))
@@ -339,7 +353,7 @@ func TestSideStatusRowRightBorderColumnIsConstant(t *testing.T) {
 				switch n {
 				case 0:
 					wantEnd = "╮"
-				case len(e.raw) - 2:
+				case len(e.raw) - 1:
 					wantEnd = "╯"
 				}
 				if got := string(row[len(row)-1]); got != wantEnd {
@@ -349,11 +363,8 @@ func TestSideStatusRowRightBorderColumnIsConstant(t *testing.T) {
 			if top := plain(e.raw[0]); !strings.HasPrefix(top, " ╭─") || strings.Contains(strings.TrimSuffix(strings.TrimPrefix(top, " ╭"), "╮"), "│") {
 				t.Errorf("width %d window %d top border = %q", width, e.idx, top)
 			}
-			if bottom := plain(e.raw[len(e.raw)-2]); !strings.HasPrefix(bottom, " ╰─") {
+			if bottom := plain(e.raw[len(e.raw)-1]); !strings.HasPrefix(bottom, " ╰─") {
 				t.Errorf("width %d window %d bottom border = %q", width, e.idx, bottom)
-			}
-			if gap := plain(e.raw[len(e.raw)-1]); gap != "" {
-				t.Errorf("width %d window %d gap row = %q, want blank", width, e.idx, gap)
 			}
 		}
 	}
@@ -380,6 +391,106 @@ func TestSideStatusRowPlainWindowIsOneRow(t *testing.T) {
 	}
 }
 
+// The window index is client state: it is drawn only while the prefix is held,
+// and every width charge measures the same conditional, so the right border
+// stays in one column in both states. #{client_prefix} is always empty in the
+// detached display-message these fixtures use, so @og_prefix_probe stands in.
+func TestSideStatusRowIndexOnlyWithPrefix(t *testing.T) {
+	f := newSideFixture(t)
+	// Window 0 keeps a repo tag (the base fixture stamps @crew_repo dispatcher), so
+	// the repo-drop boundary flips when the index charge appears.
+	f.plainWindow("0")
+	f.setW("0", "@window_label_id", "#1999")
+	// Window 2 is the plain counterexample: an icon and a title, no metadata.
+	f.plainWindow("2")
+	f.setW("2", "@window_icon_display", "ICOx")
+	f.setW("2", "@window_label_rest_long", " title2")
+	// Writing those window options triggers the og naming reset, which clears
+	// @window_has_agent, so it must be stamped last for the codename to draw.
+	f.setW("0", "@window_has_agent", "1")
+
+	// The probe must be the production conditional, not a copy that can drift.
+	if !strings.Contains(sideStatusRow(sideCfg()), "#{client_prefix}") {
+		t.Errorf("sideStatusRow no longer draws #{client_prefix}")
+	}
+	noIndex := regexp.MustCompile(`^\d+: `)
+
+	// snapshot records, per window, its content rows and every row's last cell
+	// (plain, and its column).
+	type window struct {
+		rows  []string
+		cells []int
+		last  []rune
+	}
+	snapshot := func() map[int]window {
+		out := map[int]window{}
+		for _, e := range f.entries(t) {
+			var w window
+			for _, r := range e.rows {
+				w.rows = append(w.rows, plain(r))
+			}
+			for _, raw := range e.raw {
+				r := []rune(plain(raw))
+				if len(r) == 0 {
+					continue // no row is blank now, but skip one defensively
+				}
+				w.cells = append(w.cells, len(r))
+				w.last = append(w.last, r[len(r)-1])
+			}
+			out[e.idx] = w
+		}
+		return out
+	}
+
+	f.prefix(false)
+	off := snapshot()
+	if got := off[2].rows[0]; got != "ICOx title2" || noIndex.MatchString(got) {
+		t.Errorf("prefix off: one-row window = %q, want %q with no index", got, "ICOx title2")
+	}
+	if l := off[0].rows; len(l) != 2 || noIndex.MatchString(l[0]) || !strings.Contains(l[0], "ember") {
+		t.Errorf("prefix off: two-row window = %q, want line 1 metadata with no index", l)
+	} else if l[1] != "title0" {
+		t.Errorf("prefix off: line 2 = %q, want the title at the content edge", l[1])
+	}
+
+	f.prefix(true)
+	on := snapshot()
+	if got, want := on[2].rows[0], "2: ICOx title2"; got != want {
+		t.Errorf("prefix on: one-row window = %q, want %q", got, want)
+	}
+	if l := on[0].rows; len(l) != 2 || !strings.HasPrefix(l[0], "0: ") || strings.Contains(l[0], "title") {
+		t.Errorf("prefix on: two-row window = %q, want line 1 metadata after the index", l)
+	} else if l[1] != "title0" {
+		t.Errorf("prefix on: line 2 = %q, want the title at the content edge", l[1])
+	}
+
+	// Every window keeps its shape, and every row puts its right border in the same
+	// column, in both states.
+	for idx, o := range off {
+		got := on[idx]
+		if len(o.rows) != len(got.rows) {
+			t.Errorf("window %d: %d rows with the prefix off, %d on", idx, len(o.rows), len(got.rows))
+			continue
+		}
+		for n := range o.cells {
+			if o.cells[n] != got.cells[n] || o.last[n] != got.last[n] {
+				t.Errorf("window %d row %d: right border %q at %d cells with the prefix off, %q at %d on", idx, n, o.last[n], o.cells[n], got.last[n], got.cells[n])
+			}
+		}
+	}
+
+	// The index charge flips the repo-drop boundary: at a width where the row fits
+	// without the index the tag is shown, and once the index is charged it drops.
+	f.run("set-option", "-g", "side-status-width", "30")
+	f.prefix(false)
+	kept := strings.Contains(plain(f.entry(t, 0)[0]), "dispatcher")
+	f.prefix(true)
+	dropped := strings.Contains(plain(f.entry(t, 0)[0]), "dispatcher")
+	if !kept || dropped {
+		t.Errorf("repo tag at width 30: prefix off kept = %v (want true), on kept = %v (want false)", kept, dropped)
+	}
+}
+
 func TestSideStatusRowAgentWindowTwoRows(t *testing.T) {
 	f := newSideFixture(t)
 	for _, e := range f.entries(t) {
@@ -390,13 +501,15 @@ func TestSideStatusRowAgentWindowTwoRows(t *testing.T) {
 		if got := plain(e.rows[0]); !strings.HasPrefix(got, idx+": ") || strings.Contains(got, "title") {
 			t.Errorf("window %d line 1 = %q", e.idx, got)
 		}
-		if got, want := plain(e.rows[1]), "   title"+idx; got != want {
+		if got, want := plain(e.rows[1]), "title"+idx; got != want {
 			t.Errorf("window %d line 2 = %q, want %q", e.idx, got, want)
 		}
 	}
 }
 
-func TestSideStatusRowLine2AlignsUnderLine1(t *testing.T) {
+// Line 2 starts at the card's content edge: it carries no index and no indent,
+// so its first cell is the title's, whether the index is one or two digits.
+func TestSideStatusRowLine2StartsAtContentEdge(t *testing.T) {
 	f := newSideFixture(t)
 	for _, idx := range []string{"9", "10"} {
 		f.run("new-window", "-d", "-t", "side:"+idx)
@@ -409,17 +522,15 @@ func TestSideStatusRowLine2AlignsUnderLine1(t *testing.T) {
 		if len(rows) != 2 {
 			t.Fatalf("window %d draws %d rows, want 2: %q", idx, len(rows), rows)
 		}
-		prefix := n + ": "
-		if got := plain(rows[0]); !strings.HasPrefix(got, prefix) {
-			t.Errorf("window %d line 1 = %q, want prefix %q", idx, got, prefix)
+		if got := plain(rows[0]); !strings.HasPrefix(got, n+": ") {
+			t.Errorf("window %d line 1 = %q, want prefix %q", idx, got, n+": ")
 		}
 		line2 := plain(rows[1])
-		indent := utf8.RuneCountInString(line2) - utf8.RuneCountInString(strings.TrimLeft(line2, " "))
-		if want := utf8.RuneCountInString(prefix); indent != want {
-			t.Errorf("window %d line 2 = %q, indent %d, want %d (the cells of %q)", idx, line2, indent, want, prefix)
+		if indent := utf8.RuneCountInString(line2) - utf8.RuneCountInString(strings.TrimLeft(line2, " ")); indent != 0 {
+			t.Errorf("window %d line 2 = %q, indent %d, want 0", idx, line2, indent)
 		}
-		if got, want := strings.TrimSpace(line2), "title"+n; got != want {
-			t.Errorf("window %d line 2 text = %q, want %q", idx, got, want)
+		if got, want := line2, "title"+n; got != want {
+			t.Errorf("window %d line 2 = %q, want %q", idx, got, want)
 		}
 	}
 }
@@ -496,20 +607,23 @@ func TestSideStatusRowWidths(t *testing.T) {
 		if zoomed {
 			f.zoom("2")
 		}
-		for _, width := range []int{30, cfgWidth, 60} {
-			f.run("set-option", "-g", "side-status-width", strconv.Itoa(width))
-			for _, e := range f.entries(t) {
-				if want := map[int]int{0: 2, 1: 2, 2: 1, 10: 2}[e.idx]; len(e.rows) != want {
-					t.Errorf("zoomed %v width %d window %d: %d rows, want %d", zoomed, width, e.idx, len(e.rows), want)
-				}
-				for _, raw := range e.raw {
-					if n := utf8.RuneCountInString(plain(raw)); n > width-1 {
-						t.Errorf("zoomed %v width %d window %d: row is %d cells, want <= %d: %q", zoomed, width, e.idx, n, width-1, plain(raw))
+		for _, prefixed := range []bool{true, false} {
+			f.prefix(prefixed)
+			for _, width := range []int{30, cfgWidth, 60} {
+				f.run("set-option", "-g", "side-status-width", strconv.Itoa(width))
+				for _, e := range f.entries(t) {
+					if want := map[int]int{0: 2, 1: 2, 2: 1, 10: 2}[e.idx]; len(e.rows) != want {
+						t.Errorf("prefixed %v zoomed %v width %d window %d: %d rows, want %d", prefixed, zoomed, width, e.idx, len(e.rows), want)
 					}
-				}
-				for _, row := range e.rows {
-					if n := utf8.RuneCountInString(plain(row)); n > width-6 {
-						t.Errorf("zoomed %v width %d window %d: content is %d cells, want <= %d: %q", zoomed, width, e.idx, n, width-6, plain(row))
+					for _, raw := range e.raw {
+						if n := utf8.RuneCountInString(plain(raw)); n > width-1 {
+							t.Errorf("prefixed %v zoomed %v width %d window %d: row is %d cells, want <= %d: %q", prefixed, zoomed, width, e.idx, n, width-1, plain(raw))
+						}
+					}
+					for _, row := range e.rows {
+						if n := utf8.RuneCountInString(plain(row)); n > width-6 {
+							t.Errorf("prefixed %v zoomed %v width %d window %d: content is %d cells, want <= %d: %q", prefixed, zoomed, width, e.idx, n, width-6, plain(row))
+						}
 					}
 				}
 			}
@@ -580,8 +694,8 @@ func TestSideStatusRowTitleOnLineTwo(t *testing.T) {
 	if strings.Contains(l1, "title") {
 		t.Errorf("line 1 carries the title: %q", l1)
 	}
-	if l2 != "   leading space title" {
-		t.Errorf("line 2 = %q, want the 3-cell indent of \"0: \", no leading space of the label, the title", l2)
+	if l2 != "leading space title" {
+		t.Errorf("line 2 = %q, want the title at the content edge, no leading space of the label", l2)
 	}
 	// Both lines of the current window carry its style; another window's carry
 	// the other style.
@@ -700,7 +814,7 @@ func TestSideStatusRowTitleClips(t *testing.T) {
 	}
 	// A short title is left whole.
 	set("@window_label_rest_long", "short")
-	if got := plain(f.titles(t)[2]); got != "   short" {
+	if got := plain(f.titles(t)[2]); got != "short" {
 		t.Errorf("short title altered: %q", got)
 	}
 	// A budget under 2 cells (the ellipsis alone) hides the title: a 0 limit
@@ -803,7 +917,7 @@ func TestSideStatusRowBridgedKeepsChip(t *testing.T) {
 	if n := utf8.RuneCountInString(got); n != innerWidth+1 {
 		t.Errorf("bridged row is %d cells, want %d (inner width %d): %q", n, innerWidth+1, innerWidth, got)
 	}
-	if got := plain(l[1]); !strings.HasPrefix(got, "   tt") {
+	if got := plain(l[1]); !strings.HasPrefix(got, "tt") {
 		t.Errorf("bridged line 2 = %q", got)
 	}
 }

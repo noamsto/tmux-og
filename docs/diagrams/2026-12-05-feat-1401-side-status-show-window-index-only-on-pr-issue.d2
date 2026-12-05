@@ -1,0 +1,12 @@
+direction: down
+fmt: generator/render/sidebar.go {
+  row: "sideRow(current)\nline 1: #{window_index}: <meta>\nline 2: indent + title"
+  budgets: "used / budget1 / budget2\ncharge #{w:#{window_index}: }"
+  row -> budgets
+}
+tmux: "tmux side-status-format[0]" {
+  w: "#{W:other,current}"
+}
+fmt.row -> tmux.w
+problem: "index always shown\ntitle indented under it\nblank gap row between cards" {style.stroke-dash: 3}
+tmux.w -> problem
