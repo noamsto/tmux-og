@@ -19,6 +19,22 @@ region = "last_lines:12"
 contains = ["run this command?", "no, cancel"]
 
 [[rules]]
+# Waiting on subagents: the turn is still in flight, but agy drops
+# "esc to cancel" from the footer and falls back to "? for shortcuts" while it
+# awaits the subagents it spawned. Two live markers survive that fallback: the
+# footer's right side counts them ("2 subagent(s)"), and the panel above the
+# footer carries one "● Agent(…)" row per running subagent. Both disappear when
+# the batch finishes, and the collapsed transcript line "● Spawned 3 subagents"
+# matches neither (no "(s)" in "subagents", no "● Agent(" row), so a finished
+# batch still reads idle. Priority sits under the approval dialog (80), so a
+# pending tool approval still wins, and above idle (10). The 8-line region
+# covers the footer and its agent rows.
+state = "processing"
+priority = 20
+region = "last_lines:8"
+regex = 'subagent\(s\)|● agent\('
+
+[[rules]]
 state = "idle"
 priority = 10
 region = "last_lines:6"
