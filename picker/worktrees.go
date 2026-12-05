@@ -14,8 +14,10 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -88,6 +90,16 @@ type wtModel struct {
 	client     string
 	remoteOpen string
 	now        func() time.Time
+
+	sup      *wtSupervisor
+	run      *wtRun
+	runID    int
+	runLabel string
+	runPhase string
+	runWarn  string
+	runNote  string // cancelling / can't-cancel text beside the spinner
+	runFrame int
+	runStart time.Time
 }
 
 // wtRef addresses one selectable row in m.sections.
@@ -97,7 +109,21 @@ type wtRef struct{ sec, row int }
 func RunWorktrees() error {
 	m := wtModelFromEnv()
 	m.now = time.Now
-	_, err := tea.NewProgram(m, programOptions()...).Run()
+	sup := &wtSupervisor{}
+	m.sup = sup
+	p := tea.NewProgram(m, programOptions()...)
+	// A popup pane dying under the picker delivers SIGHUP, whose default
+	// disposition would kill it before sup.stop cancels the run.
+	sighup := make(chan os.Signal, 1)
+	signal.Notify(sighup, syscall.SIGHUP)
+	go func() {
+		if _, ok := <-sighup; ok {
+			p.Kill()
+		}
+	}()
+	_, err := p.Run()
+	signal.Stop(sighup)
+	sup.stop(3 * time.Second)
 	return err
 }
 
@@ -276,6 +302,8 @@ func (m wtModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case wtRefreshedMsg:
 		m.caches = readProjectCaches()
 		m.rebuildKeepCursor()
+	case wtPhaseMsg, wtTickMsg, wtDoneMsg:
+		return m.updateRun(msg)
 	case tea.KeyPressMsg:
 		return m.handleKey(msg)
 	}
@@ -283,8 +311,11 @@ func (m wtModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m wtModel) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
-	m.status = ""
 	key := msg.String()
+	if m.run != nil {
+		return m.handleRunKey(key)
+	}
+	m.status = ""
 	switch key {
 	case "ctrl+c":
 		return m, tea.Quit
@@ -334,11 +365,6 @@ func (m wtModel) chooseKey() (tea.Model, tea.Cmd) {
 	m.key, m.keys, m.query, m.cursor = keys[m.cursor], nil, "", 0
 	m.rebuild()
 	return m, m.refreshCmd()
-}
-
-// activate acts on the selected worktree row; a later step fills it in.
-func (m wtModel) activate() (tea.Model, tea.Cmd) {
-	return m, nil
 }
 
 // --- Rendering ---
@@ -395,6 +421,9 @@ func (m wtModel) renderSearch() string {
 }
 
 func (m wtModel) renderHints() string {
+	if m.run != nil {
+		return m.renderRunStatus()
+	}
 	if m.status != "" {
 		return fitVisibleWidth(" "+m.style(palette.Warn).Render(m.status), m.width)
 	}
