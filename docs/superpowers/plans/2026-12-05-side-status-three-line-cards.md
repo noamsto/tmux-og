@@ -65,13 +65,14 @@ because the style in force at that point is the frame's, and the raw
 age-only line 2 is indented one cell.
 
 `idx` is gone from `line1`, `line1Probe`, `one`, `oneProbe` and `used`; `budgetIdx` is
-gone (`budget1 = budgetFull - (zoom + icon)`). `suffix`, `title1`, `title2`, `repoOf`,
+gone (`budgetFull1 = budgetFull - 1`, then `budget1 = budgetFull1 - (zoom + icon)` — the
+one-row title keeps one more cell because its own ellipsis lands beyond its budget and the
+row clip would otherwise eat the zoom marker). `suffix`, `title1`, `title2`, `repoOf`,
 `otherMeta`, `titleOf`, `budgetFull` (`W - 7`) are otherwise unchanged. The three-row
-line 1 keeps `idGap` before the chip (the two-row line has it before the icon), so
-`#1999 P 430` keeps its space with the fixture's unpadded glyph; a trailing `idGap` space
-when an id has no chip is the same invisible trailing space the two-row line already has.
-`line1Probe3` mirrors it: `codenamePlain + repoOf3(repoPlain) + hostPlain + id + idGap +
-chipPlain`.
+line 1 uses `chipGap` before the chip, drawing the space only when both id and chip are
+present, so `#1999 P 430` keeps its space with the fixture's unpadded glyph and an id-only
+line 1 does not end in a stray separator. `line1Probe3` mirrors it: `codenamePlain +
+repoOf3(repoPlain) + hostPlain + id + chipGap + chipPlain`.
 
 **`repoOf3` (line-1-only segments).** The three-row line 1 no longer carries the icon or
 age, so the repo-drop test must not be satisfied by a segment that moved to line 2, or a
@@ -113,10 +114,10 @@ idxW      := "#{w:" + idxSeg + "}"
   argument changes:
 
 ```go
-content := func(c, probe string) string {
+content := func(c string) string {
     return rangeOpen + border + margin + side + " " +
         clip + c + "}" +
-        "#{R: ,#{e|-:" + inner + ",#{w:" + clip + probe + "}}}}" +
+        "#{R: ,#{e|-:" + inner + ",#{w:" + clip + c + "}}}}" +
         border + " " + side + "#[norange]#[nl]"
 }
 ```
@@ -129,9 +130,11 @@ content := func(c, probe string) string {
 
 Top-rule width in both prefix states: `margin(1) + l(1) + D + idxW + dash(1) + r(1)` with
 `D = W - 5 - idxW` → `W - 1` cells, so the corner column never moves. `#{w:}` ignores
-`#[…]`, and `format_trim_left` skips `#[…]` too, so the styled content and its plain probe
-clip to the same visible prefix (`…` is appended beyond `L`, so the row is at most `I` cells
-and the pad is at least 0). Both verified on the pinned tmux.
+`#[…]`, and `format_trim_left` skips `#[…]` too, so the pad measures the clipped **drawn**
+content, not a plain probe: `#{=/L/…:}` also appends its ellipsis when the visible width is
+exactly `L` and the value ends in a style directive, so a plain probe would undercount by
+one cell and shift the right `│`. `…` is appended beyond `L`, so the row is at most `I` cells
+and the pad is at least 0. Verified on the pinned tmux.
 
 Sub-clamp note (document, do not guard): below `side-status-width` 8, `L ≤ 0` and `#{=/L/…:}`
 is no longer a left clip (a negative limit keeps the tail); the supported range is the

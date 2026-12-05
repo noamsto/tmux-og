@@ -1,5 +1,5 @@
 direction: down
-stamps: "tmux-reflow-windows.sh\nstamps @window_label_id, @window_icon_display,\n@window_claude_ago, PR chip, @crew_repo"
+stamps: "tmux-reflow-windows.sh: @window_label_id,\n@window_label_rest_long, PR chip\ntmux-update-icons.sh: @window_icon_display, @window_claude_ago\ndispatcher: @crew_repo + crew colour"
 fmt: generator/render/sidebar.go {
   row: "sideRow(current)\none/two content rows\nborder: #[fg=@og_c_dim] or @thm_mauve"
   pad: "pad = #{e|-:I,#{w:content}}\nI = side-status-width - 6"

@@ -104,7 +104,7 @@ type sideEntry struct {
 // "▌┃ <content> ┃". The active marker is dropped before the cut.
 func frameContent(t *testing.T, raw string) string {
 	t.Helper()
-	active := strings.HasPrefix(strings.TrimLeft(plain(raw), " "), "▌")
+	active := strings.HasPrefix(plain(raw), "▌")
 	if active {
 		// Drop the leading margin cell so both frames cut at the side char.
 		i := strings.Index(raw, "▌")
@@ -163,17 +163,16 @@ func (f *sideFixture) entries(t *testing.T) []sideEntry {
 			t.Fatal(err)
 		}
 		plainRow := plain(row)
-		// The current card's ▌ margin cell replaces the leading space; while the
-		// renderer still emits the old two-cell margin the marker sits one cell in,
-		// so trim the margin cell before testing for it.
-		markRow := strings.TrimLeft(plainRow, " ")
+		// The current card's ▌ margin cell replaces the leading space: its top
+		// border starts "▌┏" and its content rows "▌┃ ", while other cards keep
+		// " ╭" and " │ ".
 		if n := len(out); n == 0 || out[n-1].idx != idx ||
-			strings.HasPrefix(plainRow, " ╭") || strings.HasPrefix(markRow, "▌┏") {
+			strings.HasPrefix(plainRow, " ╭") || strings.HasPrefix(plainRow, "▌┏") {
 			out = append(out, sideEntry{idx: idx})
 		}
 		e := &out[len(out)-1]
 		e.raw = append(e.raw, row)
-		if strings.HasPrefix(plainRow, " │ ") || strings.HasPrefix(markRow, "▌┃ ") {
+		if strings.HasPrefix(plainRow, " │ ") || strings.HasPrefix(plainRow, "▌┃ ") {
 			e.rows = append(e.rows, frameContent(t, row))
 		}
 	}
@@ -1369,8 +1368,8 @@ func TestSideStatusRowThreeRows(t *testing.T) {
 			t.Errorf("line 1 %q carries the status item %q", identity, bad)
 		}
 	}
-	if strings.ContainsAny(identity, "0123456789") && !strings.Contains(identity, "#7") {
-		t.Errorf("line 1 %q does not look like the identity", identity)
+	if got, want := identity, "orion nix-config RMT tp-g6 #7 P"+prIcon+" 430"; got != want {
+		t.Errorf("line 1 = %q, want %q", got, want)
 	}
 	if got, want := plain(rows[1]), "ICO 9m"; got != want {
 		t.Errorf("line 2 = %q, want %q", got, want)
@@ -1576,8 +1575,8 @@ func TestSideStatusRowNoRowOverflowsBorder(t *testing.T) {
 
 // The index moved to the card's top border: the top rule is width-1 cells with
 // its right corner in the content rows' column in both prefix states, carries
-// " N " while the prefix is held and no digit otherwise, and the content rows
-// never change.
+// " N " while the prefix is held (right-aligned against that corner) and no
+// digit otherwise, and the content rows never change.
 func TestSideStatusRowIndexOnTopBorder(t *testing.T) {
 	f := newSideFixture(t)
 	type window struct {
@@ -1635,6 +1634,18 @@ func TestSideStatusRowIndexOnTopBorder(t *testing.T) {
 			}
 			if want := " " + strconv.Itoa(idx) + " "; !strings.Contains(string(got.top), want) {
 				t.Errorf("width %d window %d: top rule lacks %q: %q", width, idx, want, string(got.top))
+			}
+			// The index sits at the right end: the top rule ends with the index,
+			// one rule dash and the card's right corner, so a left-aligned index
+			// (╭ 3 ──────╮) fails even though the cell count and corner hold.
+			corner := "╮"
+			rule := "─"
+			if idx == 0 {
+				corner = "┓"
+				rule = "━"
+			}
+			if want := " " + strconv.Itoa(idx) + " " + rule + corner; !strings.HasSuffix(string(got.top), want) {
+				t.Errorf("width %d window %d: top rule does not end with the right-aligned index %q: %q", width, idx, want, string(got.top))
 			}
 		}
 	}
