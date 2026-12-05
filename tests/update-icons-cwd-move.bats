@@ -1,8 +1,15 @@
 #!/usr/bin/env bats
-# Tests the cwd-move re-stamp (#596) in tmux-update-icons.sh: a window whose
-# first non-floating pane cd's into a different worktree fires the reconciler
-# once and memoizes the move via @window_cwd_seen, so a settled window (or one
-# still inside the same worktree) never forks anything on a later tick.
+# Tests the cwd-move re-stamp (#596) and the in-place checkout re-stamp (#1404)
+# in tmux-update-icons.sh.
+#
+# #596: a window whose first non-floating pane cd's into a different worktree
+# fires the reconciler once and memoizes the move via @window_cwd_seen, so a
+# settled window (or one still inside the same worktree) never forks anything on
+# a later tick. Driven by the per-tick status-format caller.
+#
+# #1404: a `git checkout`/`switch` in place (HEAD moves, cwd does not) fires the
+# reconciler via the client-independent sweep (OG_TICK_SWEEP=1) and memoizes the
+# new HEAD via @window_head_seen. No git fork on the no-change path.
 #
 # Runs the real script against a private, config-less tmux server (like
 # update-icons-enrich-trigger.bats) so bare `tmux`/`git` calls inside it see
@@ -37,6 +44,24 @@ setup() {
 	EOF
 	chmod +x "$FAKE_RECONCILE"
 	export RECONCILE_BIN="$FAKE_RECONCILE"
+
+	# Real reconciler with its placeholders resolved, for the end-to-end
+	# integration test (proves @branch/@pr_* are re-derived by the real script,
+	# not just that the trigger fired). The issue stamp and reflow are fakes, as
+	# in tests/reconcile.bats.
+	FAKE_ISSUE_STAMP="$TDIR/fake-issue-stamp"
+	cat >"$FAKE_ISSUE_STAMP" <<-EOF
+		#!/bin/sh
+		exit 0
+	EOF
+	chmod +x "$FAKE_ISSUE_STAMP"
+	REAL_RECONCILE="$TDIR/reconcile.sh"
+	sed \
+		-e "1s|^#!.*|#!$(command -v bash)|" \
+		-e "s|@issue_stamp@|$FAKE_ISSUE_STAMP|" \
+		-e "s|@reflow@|$FAKE_REFLOW|" \
+		scripts/tmux-reconcile-window.sh >"$REAL_RECONCILE"
+	chmod +x "$REAL_RECONCILE"
 
 	# Runnable update-icons with Nix placeholders resolved; @reconcile@ (and
 	# @issue_stamp@) are left raw (unsubstituted) on purpose — RECONCILE_BIN
@@ -101,6 +126,11 @@ physical() {
 
 run_update_icons() {
 	bash "$UPDATE_ICONS" S >/dev/null 2>&1 || true
+}
+
+# Drive the client-independent 5s sweep path (`@og-sweep-tick`).
+sweep_tick() {
+	OG_TICK_SWEEP=1 bash "$UPDATE_ICONS" >/dev/null 2>&1 || true
 }
 
 wait_for() {
@@ -265,4 +295,236 @@ wait_for() {
 	sleep 0.2
 
 	[ ! -s "$RECONCILE_LOG" ]
+}
+
+# --- In-place checkout re-stamp (#1404): the client-independent sweep ---
+
+@test "in-place checkout: sweep fires once and memoizes the new HEAD" {
+	local top_a pane_id
+	top_a="$(git -C "$REPO_A" rev-parse --show-toplevel)"
+	pane_id="$(tmux display -t "$WIN" -p '#{pane_id}')"
+	tmux set -w -t "$WIN" @worktree "$top_a"
+	tmux set -w -t "$WIN" @git_root "$top_a"
+	tmux set -w -t "$WIN" @branch main
+	tmux set -w -t "$WIN" @window_head_seen main
+
+	git -C "$REPO_A" checkout -q -b feat/other
+	sweep_tick
+	wait_for "$RECONCILE_LOG"
+	[ "$(cat "$RECONCILE_LOG")" = "$pane_id --cwd-move" ]
+	[ "$(tmux show -wv -t "$WIN" @window_head_seen)" = "feat/other" ]
+
+	# Settles: the memo now matches HEAD, so a later sweep fires nothing.
+	sweep_tick
+	sleep 0.2
+	[ "$(wc -l <"$RECONCILE_LOG")" -eq 1 ]
+}
+
+@test "settled window runs no git on the sweep (no-change path)" {
+	local top_a shimdir
+	top_a="$(git -C "$REPO_A" rev-parse --show-toplevel)"
+	tmux set -w -t "$WIN" @worktree "$top_a"
+	tmux set -w -t "$WIN" @git_root "$top_a"
+	tmux set -w -t "$WIN" @branch main
+	tmux set -w -t "$WIN" @window_head_seen main
+
+	# HEAD == @branch == memo: the HEAD read must be pure bash, so any git the
+	# sweep forks lands in this log. It must stay empty.
+	shimdir="$TDIR/git-shim"
+	mkdir -p "$shimdir"
+	cat >"$shimdir/git" <<-EOF
+		#!/bin/sh
+		echo "\$*" >>"$TDIR/git.log"
+		exit 1
+	EOF
+	chmod +x "$shimdir/git"
+
+	PATH="$shimdir:$PATH" sweep_tick
+	sleep 0.2
+	[ ! -s "$TDIR/git.log" ]
+	[ ! -s "$RECONCILE_LOG" ]
+}
+
+@test "in-place checkout on a bridge mirror: sweep fires zero times" {
+	local top_a
+	top_a="$(git -C "$REPO_A" rev-parse --show-toplevel)"
+	tmux set -w -t "$WIN" @bridge_win 1
+	tmux set -w -t "$WIN" @worktree "$top_a"
+	tmux set -w -t "$WIN" @git_root "$top_a"
+	tmux set -w -t "$WIN" @branch main
+	tmux set -w -t "$WIN" @window_head_seen main
+
+	git -C "$REPO_A" checkout -q -b feat/mirror
+	sweep_tick
+	sleep 0.2
+
+	[ ! -s "$RECONCILE_LOG" ]
+	[ "$(tmux show -wv -t "$WIN" @window_head_seen)" = "main" ]
+}
+
+@test "detached HEAD: sweep fires once with the sentinel memo, then settles" {
+	local top_a pane_id
+	top_a="$(git -C "$REPO_A" rev-parse --show-toplevel)"
+	pane_id="$(tmux display -t "$WIN" -p '#{pane_id}')"
+	tmux set -w -t "$WIN" @worktree "$top_a"
+	tmux set -w -t "$WIN" @git_root "$top_a"
+	tmux set -w -t "$WIN" @branch main
+	tmux set -w -t "$WIN" @window_head_seen main
+
+	git -C "$REPO_A" checkout -q --detach
+	sweep_tick
+	wait_for "$RECONCILE_LOG"
+	[ "$(cat "$RECONCILE_LOG")" = "$pane_id --cwd-move" ]
+	[ "$(tmux show -wv -t "$WIN" @window_head_seen)" = "detached:HEAD" ]
+
+	sweep_tick
+	sleep 0.2
+	[ "$(wc -l <"$RECONCILE_LOG")" -eq 1 ]
+}
+
+@test "symlinked .git/HEAD: sweep fires zero times and writes no memo" {
+	local symroot
+	symroot="$TDIR/symroot"
+	mkdir -p "$symroot/.git"
+	# A real target so the symlink is resolvable: were `! -L` dropped, the guard
+	# would read this branch instead of rejecting the symlinked HEAD.
+	printf 'ref: refs/heads/other\n' >"$TDIR/realhead"
+	ln -s "$TDIR/realhead" "$symroot/.git/HEAD"
+	symroot="$(physical "$symroot")"
+	tmux respawn-pane -k -t "$WIN" -c "$symroot"
+	tmux set -w -t "$WIN" @worktree "$symroot"
+	tmux set -w -t "$WIN" @git_root "$symroot"
+	tmux set -w -t "$WIN" @branch main
+
+	# read_head_branch Lstat-rejects a symlinked HEAD (rather than reading
+	# whatever it points at) like gitbranch.go, so the sweep skips the window
+	# and leaves the memo unset.
+	sweep_tick
+	sleep 0.2
+
+	[ ! -s "$RECONCILE_LOG" ]
+	[ -z "$(tmux show -wv -t "$WIN" @window_head_seen 2>/dev/null)" ]
+}
+
+@test "sentinel collision: 'detached|HEAD' switching to detached HEAD fires once" {
+	git check-ref-format --branch 'detached|HEAD' >/dev/null 2>&1 ||
+		skip "this git rejects a '|' in a branch name"
+	local top_a pane_id
+	top_a="$(git -C "$REPO_A" rev-parse --show-toplevel)"
+	pane_id="$(tmux display -t "$WIN" -p '#{pane_id}')"
+	git -C "$REPO_A" checkout -q -b 'detached|HEAD'
+	tmux set -w -t "$WIN" @worktree "$top_a"
+	tmux set -w -t "$WIN" @git_root "$top_a"
+	tmux set -w -t "$WIN" @branch 'detached|HEAD'
+	# The squashed form tmux's row yields for the branch 'detached|HEAD', and
+	# exactly what a space sentinel produced for a detached HEAD: identical, so
+	# the old sentinel never fired on the switch and @branch/@pr_* stayed stale.
+	tmux set -w -t "$WIN" @window_head_seen 'detached HEAD'
+
+	git -C "$REPO_A" checkout -q --detach
+	sweep_tick
+	wait_for "$RECONCILE_LOG"
+	[ "$(cat "$RECONCILE_LOG")" = "$pane_id --cwd-move" ]
+	[ "$(wc -l <"$RECONCILE_LOG")" -eq 1 ]
+	[ "$(tmux show -wv -t "$WIN" @window_head_seen)" = "detached:HEAD" ]
+}
+
+@test "linked worktree in-place checkout: gitdir: resolution fires once" {
+	local top_a wt pane_id
+	top_a="$(git -C "$REPO_A" rev-parse --show-toplevel)"
+	wt="$TDIR/wt"
+	git -C "$REPO_A" worktree add -q -b wt-branch "$wt"
+	wt="$(physical "$wt")"
+	pane_id="$(tmux display -t "$WIN" -p '#{pane_id}')"
+	tmux respawn-pane -k -t "$WIN" -c "$wt"
+	tmux set -w -t "$WIN" @worktree "$wt"
+	tmux set -w -t "$WIN" @git_root "$wt"
+	tmux set -w -t "$WIN" @branch wt-branch
+	tmux set -w -t "$WIN" @window_head_seen wt-branch
+
+	git -C "$wt" checkout -q -b wt-other
+	sweep_tick
+	wait_for "$RECONCILE_LOG"
+	[ "$(cat "$RECONCILE_LOG")" = "$pane_id --cwd-move" ]
+	[ "$(tmux show -wv -t "$WIN" @window_head_seen)" = "wt-other" ]
+}
+
+@test "linked worktree cd: per-tick move gate fires once" {
+	local wt pane_id
+	wt="$TDIR/wt"
+	git -C "$REPO_A" worktree add -q -b cd-branch "$wt"
+	wt="$(physical "$wt")"
+	pane_id="$(tmux display -t "$WIN" -p '#{pane_id}')"
+	tmux set -w -t "$WIN" @worktree "$wt"
+	# The main checkout is not under the linked worktree, so the #596 per-tick
+	# gate fires once the pane sits back in it.
+	tmux respawn-pane -k -t "$WIN" -c "$REPO_A"
+
+	run_update_icons
+	wait_for "$RECONCILE_LOG"
+	[ "$(cat "$RECONCILE_LOG")" = "$pane_id --cwd-move" ]
+}
+
+@test "real reconcile: in-place checkout re-derives @branch and clears stale @pr_*" {
+	local top_a
+	top_a="$(git -C "$REPO_A" rev-parse --show-toplevel)"
+	tmux set -w -t "$WIN" @worktree "$top_a"
+	tmux set -w -t "$WIN" @git_root "$top_a"
+	tmux set -w -t "$WIN" @branch main
+	tmux set -w -t "$WIN" @window_head_seen main
+	tmux set -w -t "$WIN" @pr_number 999
+
+	export RECONCILE_BIN="$REAL_RECONCILE"
+	git -C "$REPO_A" checkout -q -b feat/other
+	sweep_tick
+
+	# The real reconciler runs in the background; wait for it to re-tag.
+	for _ in $(seq 1 40); do
+		[ "$(tmux show -wv -t "$WIN" @branch 2>/dev/null)" = "feat/other" ] && break
+		sleep 0.05
+	done
+	[ "$(tmux show -wv -t "$WIN" @branch)" = "feat/other" ]
+	[ -z "$(tmux show -wv -t "$WIN" @pr_number 2>/dev/null)" ]
+}
+
+@test "pipe branch: memo is squashed like the row, so the sweep fires zero times" {
+	local top_a
+	git check-ref-format --branch 'feat/a|b' >/dev/null 2>&1 ||
+		skip "this git rejects a '|' in a branch name"
+	top_a="$(git -C "$REPO_A" rev-parse --show-toplevel)"
+	tmux set -w -t "$WIN" @worktree "$top_a"
+	tmux set -w -t "$WIN" @git_root "$top_a"
+	tmux set -w -t "$WIN" @branch 'feat/a|b'
+	# The squashed form tmux's list-panes row yields for @window_head_seen: the
+	# raw '|' must not survive into the memo or the compare would never match.
+	tmux set -w -t "$WIN" @window_head_seen 'feat/a b'
+
+	git -C "$REPO_A" checkout -q -b 'feat/a|b'
+	sweep_tick
+	sleep 0.2
+
+	[ ! -s "$RECONCILE_LOG" ]
+	[ "$(tmux show -wv -t "$WIN" @window_head_seen)" = "feat/a b" ]
+}
+
+@test "no memo: falls back to @branch, settles, then fires once on checkout" {
+	local top_a pane_id
+	top_a="$(git -C "$REPO_A" rev-parse --show-toplevel)"
+	pane_id="$(tmux display -t "$WIN" -p '#{pane_id}')"
+	tmux set -w -t "$WIN" @worktree "$top_a"
+	tmux set -w -t "$WIN" @git_root "$top_a"
+	tmux set -w -t "$WIN" @branch main
+
+	# No @window_head_seen yet: the memo falls back to @branch, which matches
+	# HEAD (main), so the sweep fires nothing and writes no memo.
+	sweep_tick
+	sleep 0.2
+	[ ! -s "$RECONCILE_LOG" ]
+	[ -z "$(tmux show -wv -t "$WIN" @window_head_seen 2>/dev/null)" ]
+
+	git -C "$REPO_A" checkout -q -b feat/fallback
+	sweep_tick
+	wait_for "$RECONCILE_LOG"
+	[ "$(cat "$RECONCILE_LOG")" = "$pane_id --cwd-move" ]
+	[ "$(tmux show -wv -t "$WIN" @window_head_seen)" = "feat/fallback" ]
 }

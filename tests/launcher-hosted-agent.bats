@@ -66,10 +66,14 @@ pane_file() {
 	} >"$CLAUDE_STATUS_DIR/panes/$id"
 }
 
-# row PANE_ID CMD [BRIDGE] — one list-panes -a row of the 12 fields the sweep
-# reads: pane_id|cmd|piped|wid|bridge|ha|manual|birth|seen|ai|task|session.
+# row PANE_ID CMD [BRIDGE] — one list-panes -a row of the 18 fields the sweep
+# reads: pane_id|cmd|piped|wid|bridge|ha|manual|birth|seen|path|float|worktree|git_root|branch|head_seen|ai|task|session.
 row() {
-	printf '%s|%s|0|@3|%s||||||ai-title||sess\n' "$1" "$2" "${3:-}" >"$ROWS"
+	local f=("$1" "$2" 0 @3 "${3:-}" "" "" "" "" "" "" "" "" "" "" "ai-title" "" sess)
+	(
+		IFS='|'
+		printf '%s\n' "${f[*]}"
+	) >"$ROWS"
 }
 
 sweep() {
@@ -204,7 +208,7 @@ hosts() {
 
 @test "A3: a hosted pane is not birth-repainted nor birth-graced" {
 	pane_file 7 "server=$SRV" "agent_pid=$$"
-	printf '%%7|bash|0|@3||||100x30|1|ai-title||sess\n' >"$ROWS"
+	printf '%%7|bash|0|@3||||100x30|1|||||||ai-title||sess\n' >"$ROWS"
 	REPAINT_BIN=/bin/true sweep
 	run grep -Eq '^(set .*@og_birth|if |run-shell|pipe-pane)' "$TLOG"
 	[ "$status" -ne 0 ]
@@ -323,6 +327,9 @@ shell_prompt() {
 # fake `tmux` onto this PATH).
 real_setup() {
 	command -v tmux >/dev/null || skip "tmux not on PATH"
+	# tmux takes default-shell from $SHELL; pin it so the launcher pane reports
+	# bash regardless of the caller's login shell.
+	SHELL="$(command -v bash)"
 	REAL_TMUX=$(PATH="${PATH#"$FAKEBIN":}" command -v tmux)
 	# Short /tmp path: darwin caps a unix socket path at 104 bytes and a nix
 	# build tmpdir under $BATS_TEST_TMPDIR would overflow it (same as

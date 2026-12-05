@@ -17,11 +17,16 @@ source of truth.
 - **Clearing.** The poller stamps `none` as the number of a window with no PR
   (its `prValues{number: "none"}`) and writes empty strings for absent flags.
   `tmux-reconcile-window` unsets the whole window set (`-wu`) when a window
-  moves to another repo, so a stale badge does not survive the move. Readers
-  treat unset and empty alike.
+  moves to another repo, or when `@pr_branch` is stale — the same-worktree `git
+  checkout`/`git switch` case (no `cd`): the 1s `#137` poll in
+  `tmux-update-icons.sh` may already have rewritten `@branch` to the new
+  branch before reconcile runs, so a bare `@branch` comparison alone would skip
+  the clear and the stale `@pr_branch` is the real trigger. Once `@pr_branch`
+  already names the new branch, reconcile exits early and the poller's refetch
+  is what replaces the badge. Readers treat unset and empty alike.
 - **Branch tag.** `@pr_branch` records which branch the other values describe.
-  Nothing reads it (`scripts/tmux-reconcile-window.sh:74`); it is written and
-  cleared so the record is there when a reader needs it.
+  `tmux-reconcile-window` reads it to detect a stale set and clear it; it is
+  written and cleared so the record is there when a reader needs it.
 - **Mirror windows.** A `@bridge_win` mirror is daemon-owned. Local writers skip
   it; the remote values reach the local side as `@bridge_pr_*` (see
   [bridge-shipped-state.md](bridge-shipped-state.md)).
@@ -45,7 +50,7 @@ A field is lower-cased where the table says so.
 | `@pr_auto_merge` | `1` when auto-merge is armed, empty otherwise | `1` | `apply.go:127` | `picker/main.go:109` and `:514`; `scripts/tmux-reflow-windows.sh:824` and `:856` (underline); `picker/remotebridge/daemon/windowlabels.go:46`; `picker/enrichcard/options.go:81` | `autoMergeRequest` (non-null → `1`, `apply.go:54`) |
 | `@pr_check_progress` | `done/total` of the checks still running, e.g. `1/3`; empty when settled | `1/3` | `apply.go:128` | `picker/remotebridge/daemon/windowlabels.go:46`; `picker/enrichcard/options.go:83`; `picker/prenrich/pass.go:17` | from `collapseRollup` |
 | `@pr_glyph` | Badge glyph (draft marker, state glyph or progress pie), composed by `enrichstate.Glyph`; empty when `@pr_number` is `none` | nerd-font glyph | `apply.go:129` (`prGlyph`); `picker/prenrich/pass.go:469` (`glyphSync` rewrites a stale value) | `scripts/tmux-reflow-windows.sh:217` (`FMT` → `@window_pr_glyph`); `picker/prenrich/pass.go:19` (glyph reread) | computed, not a gh field |
-| `@pr_branch` | The `@branch` value the other options describe | `feat/1302-…` | `apply.go:132` | none in code; `tests/reconcile.bats:185` and `:190` only check it is cleared | `branch` |
+| `@pr_branch` | The `@branch` value the other options describe | `feat/1302-…` | `apply.go:132` | `scripts/tmux-reconcile-window.sh:58` (stale-set detection); `tests/reconcile.bats` | `branch` |
 
 Notes on the table:
 

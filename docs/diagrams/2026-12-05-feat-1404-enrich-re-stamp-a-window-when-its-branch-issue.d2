@@ -1,0 +1,19 @@
+direction: down
+title: "#1404 today: an in-place checkout never re-stamps the window" {near: top-center; shape: text; style.font-size: 18}
+
+trigger: "git checkout / git switch\nin the same worktree (no cd)\nHEAD A -> B" {class: warn}
+
+icons: "tmux-update-icons" {
+  caller: "#() in status-format[0]\n1 s, status-drawing client only\n(bridge-only host: never runs)"
+  poll: "#137 branch poll\ninvoking session's active window only"
+}
+
+gate: "cwd-move gate (#596)\nunder(pane cwd, @worktree)?" {class: warn}
+reconcile: "tmux-reconcile-window\n--cwd-move\nrewrites @branch, clears @pr_*"
+stale: "@branch A, @pr_number 2049,\n@pr_state merged, label feat/agy-engine" {class: warn}
+
+trigger -> icons.caller: "no tmux hook fires on a branch switch"
+icons.caller -> gate: "first non-floating pane cwd"
+gate -> reconcile: "fires only when cwd moved OUT of @worktree"
+gate -> stale: "cwd still under @worktree\n-> gate never fires" {class: warn}
+icons.poll -> stale: "other windows / no client\n-> never polled"

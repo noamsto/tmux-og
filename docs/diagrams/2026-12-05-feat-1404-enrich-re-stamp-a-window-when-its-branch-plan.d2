@@ -1,0 +1,20 @@
+direction: down
+title: "#1404 plan: the client-independent sweep re-stamps an in-place checkout" {near: top-center; shape: text; style.font-size: 18}
+
+sweep: "@og-sweep-tick (5 s)\nOG_TICK_SWEEP=1\nclient-independent" {class: new}
+arm: "arm_agent_detect force\none list-panes -a\n+6 pipe-wrapped fields" {class: new}
+read: "read_head_branch(@git_root)\nresolve .git dir or `gitdir:` file\nparse `ref: refs/heads/<x>`" {class: new}
+memo: "@window_head_seen\nsentinel-aware memo\n(default @branch)" {class: new}
+guard: "skip @bridge_win,\nempty @git_root,\ncwd not under @worktree"
+
+reconcile: "tmux-reconcile-window\n<pane> --cwd-move"
+clear: "clear 12 @pr_* on\n@worktree OR @branch change\nOR stale @pr_branch" {class: new}
+stamp: "@branch B, @git_root,\n@issue_* + @pr_* refetch"
+
+sweep -> arm
+arm -> guard
+guard -> read
+read -> memo: "HEAD key"
+memo -> reconcile: "HEAD key != memo\n(rare; no git fork on no-change)"
+reconcile -> clear
+clear -> stamp
