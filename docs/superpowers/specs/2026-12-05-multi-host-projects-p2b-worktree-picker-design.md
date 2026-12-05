@@ -347,11 +347,13 @@ Design:
     approve something cut off.
   - Go parses the JSON with `encoding/json` and keeps the `approved == false`
     commands. `phase` and `name` pass `probekit.SanitizeStatusText` for
-    display. `approvalReviewable` marks the list `Unreviewable` when any raw
-    phase, name or template holds invalid UTF-8, U+FFFD, a control other than
-    tab or newline, a `unicode.Cf` rune, a bidi control, U+2028/2029 or a `Zs`
-    space other than U+0020: a stripped or invisible byte would let the list
-    show different text from what `add --yes` approves. A reviewable template is
+    display. `approvalReviewable` is an allowlist: a raw phase, name or template is
+    reviewable only if every byte is printable ASCII (0x20-0x7E), tab or
+    newline; anything else, invalid UTF-8 included, marks the list
+    `Unreviewable`. Invisible combining marks, blank-glyph letters and
+    homoglyphs render misleadingly (a `#` after an invisible mark is not a
+    comment start), so the list could show different text from what
+    `add --yes` approves. A reviewable template is
     shown verbatim (tabs expanded to 4 spaces, newlines kept, no 200-rune cap); an
     unreviewable one is replaced by a fixed placeholder.
   - The digest must match `^[0-9A-Za-z ]{1,80}$`, else the result is an error.
