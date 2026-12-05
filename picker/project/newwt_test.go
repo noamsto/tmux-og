@@ -635,6 +635,9 @@ func TestRunNewOpenFailureAfterCreateCarriesThePath(t *testing.T) {
 	if !ok || ce.Host != LocalHost || ce.Path != "/srv/wt/created-wt" {
 		t.Fatalf("RunNew error = %v, CreatedError %+v %v", err, ce, ok)
 	}
+	if err == nil {
+		t.Fatal("RunNew error = nil")
+	}
 	want := "create a window in tmux-og: exit status 1: no space for new window"
 	if err.Error() != want || ce.Err.Error() != want {
 		t.Errorf("error text = %q, want the open failure's own %q", err.Error(), want)
@@ -716,6 +719,9 @@ func TestNewApprovalNeededIsTypedAndCreatesNothing(t *testing.T) {
 	ae, ok := errors.AsType[*ApprovalNeededError](err)
 	if !ok || *ae != (ApprovalNeededError{Host: "lab", RepoPath: "/srv/tmux-og"}) {
 		t.Errorf("ApprovalNeededError = %+v, %v", ae, ok)
+	}
+	if err == nil {
+		t.Fatal("RunNew error = nil")
 	}
 	want := "lab: /srv/tmux-og has unapproved worktrunk project hooks — approve them there with 'wt config approvals add' (or from the worktree picker), then re-run"
 	if err.Error() != want {

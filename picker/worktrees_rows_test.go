@@ -124,6 +124,12 @@ func TestWorktreeRowsDuplicates(t *testing.T) {
 	bad := wtSnap("lab", project.Worktree{Path: "/l/a", Branch: "a"})
 	bad.Err = errors.New("boom")
 	secs = buildWorktreeSections([]project.HostCache{loc, wtCache("lab", bad)}, testProjectKey, nil, localRead{}, wtNow)
+	if len(secs) < 1 {
+		t.Fatalf("sections = %d, want >= 1", len(secs))
+	}
+	if len(secs[0].rows) < 1 {
+		t.Fatal("no rows")
+	}
 	if got := secs[0].rows[0].dupText(); got != "" {
 		t.Errorf("dup against errored host = %q", got)
 	}
@@ -135,6 +141,12 @@ func TestWorktreeRowsDupListSorted(t *testing.T) {
 		wtCache("zed", wtSnap("zed", wt)), wtCache("lab", wtSnap("lab", wt)), wtCache("local", wtSnap("local", wt)),
 	}
 	secs := buildWorktreeSections(caches, testProjectKey, nil, localRead{}, wtNow)
+	if len(secs) < 1 {
+		t.Fatalf("sections = %d, want >= 1", len(secs))
+	}
+	if len(secs[0].rows) < 1 {
+		t.Fatal("no rows")
+	}
 	if got := secs[0].rows[0].dupText(); got != "⚠ also on lab, zed" {
 		t.Fatalf("dup = %q", got)
 	}
@@ -203,8 +215,12 @@ func TestWorktreeRowsBareRepoSkippedAndSorted(t *testing.T) {
 		project.Worktree{Path: "/w/y", Branch: "b"},
 		project.Worktree{Path: "/w/a", Branch: "a"},
 		project.Worktree{Branch: "nopath"}))
+	secs := buildWorktreeSections([]project.HostCache{c}, testProjectKey, nil, localRead{}, wtNow)
+	if len(secs) < 1 {
+		t.Fatalf("sections = %d, want >= 1", len(secs))
+	}
 	var got []string
-	for _, r := range buildWorktreeSections([]project.HostCache{c}, testProjectKey, nil, localRead{}, wtNow)[0].rows {
+	for _, r := range secs[0].rows {
 		got = append(got, r.path)
 	}
 	if want := "/w/a /w/y /w/z"; strings.Join(got, " ") != want {
@@ -253,6 +269,12 @@ func TestWorktreeRowsHostileStringsSanitized(t *testing.T) {
 		}
 	}
 	secs := buildWorktreeSections([]project.HostCache{loc, lab}, testProjectKey, nil, local, wtNow)
+	if len(secs) < 2 {
+		t.Fatalf("sections = %d, want >= 2", len(secs))
+	}
+	if len(secs[0].rows) < 1 || len(secs[1].rows) < 1 {
+		t.Fatal("missing rows")
+	}
 	if got := secs[1].rows[0].stateText(); got != "open on lab (sevil#(touch x))" {
 		t.Errorf("state = %q", got)
 	}

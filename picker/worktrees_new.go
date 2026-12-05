@@ -400,6 +400,7 @@ func (m wtModel) approveGeom() (head, lines []string, listH int) {
 	if m.nw.err != "" {
 		head = append(head, " "+m.style(palette.Warn).Render(m.nw.err))
 	}
+	lines = []string{}
 	for _, c := range a.Commands {
 		text := c.Phase
 		if c.Name != "" {
