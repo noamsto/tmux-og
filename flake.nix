@@ -676,7 +676,7 @@
                 nativeBuildInputs = [pkgs.bats pkgs.coreutils pkgs.gnused pkgs.bash];
               } ''
                 cp -r ${testsSrc ["picker-launcher.bats"]} tests
-                cp -r ${scriptsSrc ["og-remote-open.sh" "tmux-link-picker.sh" "tmux-scratchpad.sh" "tmux-session-picker.sh" "tmux-which-key.sh" "tmux-window-picker.sh" "tmux-window-wall.sh"]} scripts
+                cp -r ${scriptsSrc ["og-remote-open.sh" "tmux-link-picker.sh" "tmux-scratchpad.sh" "tmux-session-picker.sh" "tmux-which-key.sh" "tmux-window-picker.sh" "tmux-window-wall.sh" "tmux-worktree-picker.sh"]} scripts
                 bats tests/picker-launcher.bats
                 touch $out
               '';
@@ -923,7 +923,19 @@
                 SMART_NAV = "${tmuxConfig.script.tmux-smart-nav}/bin/tmux-smart-nav";
                 SIDEBAR = "${tmuxConfig.script.tmux-sidebar}/bin/tmux-sidebar";
                 OG_PROJECT = "${tmuxConfig.script.og-project}/bin/og-project";
+                WORKTREE_PICKER = "${tmuxConfig.script.tmux-worktree-picker}/bin/tmux-worktree-picker";
               } ''
+                # The worktree picker bind passes the session id, and its launcher's
+                # three build placeholders must all be substituted: the bats suite
+                # seds them itself, so a name drift would test green.
+                [ "$(grep -Ec "^bind -N 'Open worktree picker' P run-shell .*tmux-worktree-picker .*--current #\{q:session_id\}" "$CONF")" -eq 1 ]
+                for ph in @picker_generate@ @projects_config@ @remote_open@; do
+                  if grep -qF "$ph" "$WORKTREE_PICKER"; then
+                    echo "tmux-worktree-picker still holds $ph" >&2
+                    exit 1
+                  fi
+                done
+
                 # smart-nav's bats suites sed the placeholder themselves, so a
                 # name drift between the script and the builder would test green.
                 ! grep -qF '@lib_float_cover@' "$SMART_NAV"

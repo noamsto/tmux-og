@@ -314,6 +314,7 @@
     "tmux-status-autofold"
     "tmux-session-picker"
     "tmux-window-picker"
+    "tmux-worktree-picker"
     "tmux-window-wall"
     "tmux-which-key"
     "tmux-link-picker"
@@ -549,6 +550,21 @@
       (builtins.readFile ../scripts/${name}.sh)
     );
 
+  # The worktree picker popup: the picker binary plus the two store paths the
+  # og-project shim pins (registry, og-remote-open).
+  scriptsWithWorktreePicker = ["tmux-worktree-picker"];
+  mkScriptWorktreePicker = name:
+    pkgs.writeShellScriptBin name (
+      builtins.replaceStrings
+      ["@picker_generate@" "@projects_config@" "@remote_open@"]
+      [
+        picker-generate-bin
+        "${projectsConfig}"
+        "${script.og-remote-open}/bin/og-remote-open"
+      ]
+      (builtins.readFile ../scripts/${name}.sh)
+    );
+
   # The which-key popup: only needs the picker binary's store path, none of
   # scriptsWithIcons' icon-map/library placeholders — its own minimal builder
   # rather than folding into mkScriptFull for a script that uses one of its
@@ -706,6 +722,8 @@
     then mkProjectScript name
     else if builtins.elem name scriptsWithRemotePicker
     then mkScriptRemotePicker name
+    else if builtins.elem name scriptsWithWorktreePicker
+    then mkScriptWorktreePicker name
     else if builtins.elem name scriptsWithPickerBin
     then mkScriptPickerBin name
     else if builtins.elem name scriptsWithNotify
@@ -769,6 +787,10 @@
     "pick which-key" = {
       script = "tmux-which-key";
       summary = "Which-key popup: every bind, grouped and filterable";
+    };
+    "pick worktrees" = {
+      script = "tmux-worktree-picker";
+      summary = "Worktree picker: the project's worktrees on every host";
     };
     "pick links" = {
       script = "tmux-link-picker";
