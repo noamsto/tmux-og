@@ -92,117 +92,149 @@ func newSideRowPieces(base string) sideRowPieces {
 	}
 }
 
-// sideRow is one window's card: a rounded frame around its rows, with no blank
-// row below it. A window with no line-1 metadata (codename,
-// repo tag, host tag, issue id, age, PR chip) takes one content row,
-// "<icon> title": the icon only when it is set and the "N: " index only while
-// the prefix is held. Any metadata gives it two: line 1 is the
-// identity and status (index, codename, repo, host, issue id, icon, zoom, age,
-// PR chip) and line 2 the title, starting at the content edge with no indent.
-// The choice is a function of the window's stamps alone, so resizing the sidebar
-// or retitling a window never reshapes the list.
-// Zoom is not metadata: reflow stamps no zoom option and the flag toggles live,
-// so on a one-row window the marker follows the title and is charged to its
-// budget instead. The icon is not metadata either: it never changes the row
-// count, so a window whose foreground process gains or loses one keeps its shape.
+// sideRow is one window's card: a framed box around its rows, with no blank row
+// below it, so the next card follows immediately. The frame takes the window's
+// crew colour when it has one (a mirror's @bridge_crew_color, else @crew_color
+// while an agent runs), otherwise @og_c_dim. The current window draws the heavy
+// frame (┏━┓ ┃ ┗━┛) in @thm_mauve, and its leading margin cell is a ▌ instead of
+// a space: the ▌ replaces that one cell, so the box is not shifted.
 //
-// Every row of the card (borders, content) carries its own range so a click on
-// any of them selects the window; list=focus opens the card's top border and
-// list=on closes its bottom border, so the current window's whole card stays in
-// view and the next card follows immediately.
+// A card draws three content rows when it has both an identity item and a status
+// item: line 1 is the identity (codename, repo tag, host, issue id, PR chip),
+// line 2 the status (icon, age, zoom marker) and line 3 the title. The age is
+// legacy metadata, not a status item: a card whose only extra is age keeps the
+// two-row shape. The icon and the zoom marker are not metadata either, so an
+// icon-only or zoom-only card stays one row and a window whose foreground
+// process gains or loses an icon keeps its shape. The row count is a function of
+// the window's state (its stamps and the live zoom flag), never of the sidebar
+// width or the prefix, so resizing or retitling never reshapes the list.
+//
+// Every row of the card (rules, content) carries its own range so a click on any
+// of them selects the window; list=focus opens the card's top rule and list=on
+// closes its bottom rule, so the current window's whole card stays in view.
 //
 // A row is a margin cell and the box, side-status-width - 1 cells; tmux keeps
-// the last cell for the separator. The box is "│ ", the content padded to
-// the inner width I = side-status-width - 6 (a repeated space, sized by the
-// measured #{w:} of the content, which ignores #[…] styles), and " │".
+// the last cell for the separator. The box is "│ ", the content padded to the
+// inner width I = side-status-width - 6, and " │". Every content row is clipped
+// to L = I - 1 cells with an ellipsis appended beyond L, so the content is at
+// most I cells and the pad is never negative. The pad is measured from the
+// clipped drawn content, not a plain probe: #{=/L/…:} also appends its ellipsis
+// when the visible width is exactly L and the value ends in a style directive,
+// so a probe without the styles would undercount by one cell. #{w:} ignores
+// #[…] styles, so that measure is the row's real width.
 //
-// The title is the elastic part: its budget is the inner width less the cells of
-// "N: ", charged only while the prefix is held (#{client_prefix}, measured), and
-// one cell for the ellipsis (#{=/N/…:} appends the marker after N cells,
-// measured). Line 2 has no index, so its budget is the inner width less one cell
-// for the ellipsis (`side-status-width - 7`). A budget under
-// 2 hides it: a 0 limit means "no clip", a negative one keeps the tail, and 1
-// cell is only the ellipsis. Line 1 drops the repo tag when its segments alone
-// overflow the inner width and another segment remains, so the right end (age, PR
-// chip) is never what tmux cuts and the repo tag is never the lone casualty
-// that would leave a bare index. The index is charged in that sum too, so the
-// repo-drop boundary follows the prefix. Only the always-kept segments (index, codename,
-// host, issue id, icon, age, chip, and a repo tag that is line 1's only segment)
-// can still overflow, on a sidebar narrower than they are; the pad then draws
-// nothing and the right border shifts out.
+// The window's index is client state, so it rides the top rule instead of a
+// content row: "╭──────── 3 ─╮" while the prefix is held (#{client_prefix}), the
+// plain rule otherwise. The rule is shortened by the index's cell width so its
+// corner stays in the content rows' column, and no content budget, pad or probe
+// charges it.
+//
+// The title is the elastic part: its budget is the inner width less one cell for
+// the ellipsis (#{=/N/…:} appends the marker after N cells). A budget under 2
+// hides it: a 0 limit means "no clip", a negative one keeps the tail, and 1 cell
+// is only the ellipsis. Line 1 drops the repo tag when its segments alone
+// overflow the inner width and another line-1 segment remains, so the repo tag
+// absorbs the overflow first: the clip trims the chip's last cell only once the
+// line still reaches the inner width after the drop — including the exact-fit
+// width, where the `> inner` drop test does not fire. Whatever is left
+// (codename, host, issue id, chip, a repo tag that is line 1's only segment, and
+// on a two-row card the icon, zoom marker and age) the clip trims to the inner
+// width.
 func sideRow(current bool) string {
 	rangeOpen := "#[range=window|#{window_index}]"
 	topOpen, bottomEnd := rangeOpen, "#[norange]"
 	base, idStyle, tail := sideStyleOther, "#[bold]", "#[nobold]"
-	border := "#[fg=#{@og_c_dim}#,bg=#{@thm_bg}#,nobold]"
+	// The frame takes the window arm of the pane-border chain: a mirror's
+	// @bridge_crew_color, else @crew_color while an agent runs.
+	crew := "#{?@bridge_crew_color,#{@bridge_crew_color},#{?@window_has_agent,#{@crew_color},}}"
+	fallback := "#{@og_c_dim}"
+	side, l, r, l2, r2, dash, margin := "│", "╭", "╮", "╰", "╯", "─", " "
 	if current {
 		topOpen, bottomEnd = "#[range=window|#{window_index} list=focus]", "#[norange list=on]"
 		base, idStyle, tail = sideStyleCurrent, "#[bold]", ""
-		border = "#[fg=#{@thm_mauve}#,bg=#{@thm_bg}#,nobold]"
+		fallback = "#{@thm_mauve}"
+		side, l, r, l2, r2, dash = "┃", "┏", "┓", "┗", "┛", "━"
+	}
+	border := "#{?" + crew + ",#[fg=" + crew + "#,bg=#{@thm_bg}#,nobold]," +
+		"#[fg=" + fallback + "#,bg=#{@thm_bg}#,nobold]}"
+	if current {
+		margin = "#[fg=#{@thm_mauve}#,bg=#{@thm_bg}#,nobold]▌" + border
 	}
 	p := newSideRowPieces(base)
 
-	// The window index is drawn only while the prefix is held; every width charge
-	// measures the same conditional, so the right border stays in column in both states.
-	idx := "#{?#{client_prefix},#{window_index}: ,}"
-
 	id := "#{@window_label_id}"
 	age := "#{?#{@window_claude_ago}, #[fg=#{@og_c_dim}]#{@window_claude_ago}" + base + ",}"
-	// The cell between the issue id and the icon exists only with an id.
+	ageProbe := "#{?#{@window_claude_ago}, #{@window_claude_ago},}"
 	idGap := "#{?" + id + ", ,}"
 	suffix := idGap + "#{@window_icon_display}" + sideZoom + age + p.chip
-	// The zoom marker is left out of the metadata tests below: it never makes a
-	// window two-row, nor lets the lone repo tag drop.
-	suffixMeta := "#{?#{@window_claude_ago}, #{@window_claude_ago},}" + p.chipPlain
-	suffixPlain := idGap + "#{@window_icon_display}" + sideZoom +
-		"#{?#{@window_claude_ago}, #{@window_claude_ago},}" + p.chipPlain
-	// The icon stays a line-1 segment here, so a repo tag beside only an icon drops
-	// on overflow.
-	otherMeta := p.codenamePlain + p.hostPlain + id + "#{@window_icon_display}" + suffixMeta
-	meta := p.codenamePlain + p.repoPlain + p.hostPlain + id + suffixMeta
-
+	suffixPlain := idGap + "#{@window_icon_display}" + sideZoom + ageProbe + p.chipPlain
+	// line 2 of a three-row card: icons, age, zoom marker.
+	statusDrawn := "#{@window_icon_display}" + age + sideZoom
+	statusProbe := "#{@window_icon_display}" + ageProbe + sideZoom
+	// Row-count predicates. identity and status items are disjoint: a card with
+	// both takes three rows, otherwise today's two/one rule applies (age counts as
+	// metadata, the icon and the zoom marker do not).
+	identity := p.codenamePlain + p.repoPlain + p.hostPlain + id + p.chipPlain
+	meta := p.codenamePlain + p.repoPlain + p.hostPlain + id + ageProbe + p.chipPlain
+	otherMeta := p.codenamePlain + p.hostPlain + id + "#{@window_icon_display}" + ageProbe + p.chipPlain
 	inner := "#{e|-:#{side-status-width},6}"
-	used := "#{e|+:#{w:" + idx + p.codenamePlain + p.repoPlain + p.hostPlain + id + "}," +
-		"#{w:" + suffixPlain + "}}"
+	used := "#{e|+:#{w:" + p.codenamePlain + p.repoPlain + p.hostPlain + id + "},#{w:" + suffixPlain + "}}"
 	repoOf := func(tag string) string {
 		return "#{?#{&&:#{e|>:" + used + "," + inner + "},#{!=:" + otherMeta + ",}},," + tag + "}"
 	}
-
-	// The title's leading space (reflow's rest after an issue id) is trimmed so
-	// the content edge alone positions it. Line 2 has no index, so its budget is
-	// the inner width less one cell for the ellipsis; line 1 charges the index.
+	// The three-row line 1 carries neither icon nor age, so its repo-drop test
+	// counts line 1's own segments: a repo-only card keeps its tag instead of
+	// drawing a bare identity line.
+	otherMeta3 := p.codenamePlain + p.hostPlain + id + p.chipPlain
+	repoOf3 := func(tag string) string {
+		return "#{?#{&&:#{e|>:" + used + "," + inner + "},#{!=:" + otherMeta3 + ",}},," + tag + "}"
+	}
+	// The index rides the top rule, never a content row: no budget, pad or probe
+	// charges it any more.
+	idxSeg := "#{?#{client_prefix}, #{window_index} ,}"
+	idxW := "#{w:" + idxSeg + "}"
 	budgetFull := "#{e|-:#{side-status-width},7}"
-	budgetIdx := "#{e|-:" + budgetFull + ",#{w:" + idx + "}}"
-	// The one-row icon sits right after the index (or at the content edge when it
-	// is released), and its cell and following space are charged to the title.
-	// The probe is the icon without its colour restore, which has no width.
 	iconProbe := "#{@window_icon_display}#{?#{@window_icon_display}, ,}"
 	iconDrawn := iconProbe + base
-	budget1 := "#{e|-:" + budgetIdx + ",#{e|+:#{w:" + sideZoom + "},#{w:" + iconProbe + "}}}"
+	// The one-row title keeps one cell in hand: the clip replaces the last cell
+	// of a content that reaches budgetFull + 1, and on a zoomed one-row window
+	// that cell is the marker.
+	budgetFull1 := "#{e|-:" + budgetFull + ",1}"
+	budget1 := "#{e|-:" + budgetFull1 + ",#{e|+:#{w:" + sideZoom + "},#{w:" + iconProbe + "}}}"
 	titleOf := func(budget string) string {
 		return "#{?#{e|<:" + budget + ",2},,#{=/" + budget + "/…:#{s/^ //:#{@window_label_rest_long}}}}"
 	}
-	// A rule row spans the box: the margin cell, two corners and the dashes between.
-	rule := func(open, l, r, end string) string {
-		return open + border + " " + l + "#{R:─,#{e|-:#{side-status-width},4}}" + r + end + "#[nl]"
-	}
-	// probe is the same content without styles, which have no width: it keeps the
-	// pad's measure from repeating the colour chains.
-	content := func(c, probe string) string {
-		return rangeOpen + border + " │ " + c + "#{R: ,#{e|-:" + inner + ",#{w:" + probe + "}}}" +
-			border + " │#[norange]#[nl]"
-	}
 	title1, title2 := titleOf(budget1), titleOf(budgetFull)
-	one := base + idx + iconDrawn + title1 + sideZoom
-	oneProbe := idx + iconProbe + title1 + sideZoom
-	line1 := base + idx + p.codename + repoOf(p.repo) + p.host + idStyle + id + tail + suffix
-	line1Probe := idx + p.codenamePlain + repoOf(p.repoPlain) + p.hostPlain + id + suffixPlain
+	one := base + iconDrawn + title1 + sideZoom
+	line1 := base + p.codename + repoOf(p.repo) + p.host + idStyle + id + tail + suffix
+	// A space between the issue id and the chip only when both are drawn, so an
+	// id-only line 1 does not end in a stray separator.
+	chipGap := "#{?#{&&:" + id + "," + p.chipPlain + "}, ,}"
+	line1x := base + p.codename + repoOf3(p.repo) + p.host + idStyle + id + tail + chipGap + p.chip
+	line2x := base + statusDrawn
 	line2 := base + title2
-	line2Probe := title2
-	return rule(topOpen, "╭", "╮", "#[norange]") +
-		"#{?#{==:" + meta + ",}," + content(one, oneProbe) + "," +
-		content(line1, line1Probe) + content(line2, line2Probe) + "}" +
-		rule(rangeOpen, "╰", "╯", bottomEnd)
+	// Every content row is clipped to the inner width, and the pad is measured
+	// from the *clipped drawn content* (not a plain probe): #{=/L/…:} appends its
+	// ellipsis beyond L, and it also fires when the visible width is exactly L and
+	// the value ends in a style directive, so a plain probe would desync by one
+	// cell. #{w:} ignores #[..], so this is the row's real content width.
+	clip := "#{=/" + budgetFull + "/…:"
+	content := func(c string) string {
+		return rangeOpen + border + margin + side + " " +
+			clip + c + "}" +
+			"#{R: ,#{e|-:" + inner + ",#{w:" + clip + c + "}}}}" +
+			border + " " + side + "#[norange]#[nl]"
+	}
+	topRule := topOpen + border + margin + l +
+		"#{R:" + dash + ",#{e|-:#{e|-:#{side-status-width},5}," + idxW + "}}" +
+		idxSeg + dash + r + "#[norange]#[nl]"
+	bottomRule := rangeOpen + border + margin + l2 +
+		"#{R:" + dash + ",#{e|-:#{side-status-width},4}}" + r2 + bottomEnd + "#[nl]"
+	three := "#{?#{&&:" + identity + "," + statusProbe + "}," +
+		content(line1x) + content(line2x) + content(line2) + "," +
+		"#{?#{==:" + meta + ",}," + content(one) + "," +
+		content(line1) + content(line2) + "}}"
+	return topRule + three + bottomRule
 }
 
 // sideStatusRow is the side-status-format[0] value: a blank pad row, tmux's list

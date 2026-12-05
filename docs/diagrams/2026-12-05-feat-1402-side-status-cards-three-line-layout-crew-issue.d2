@@ -1,0 +1,14 @@
+direction: down
+stamps: "tmux-reflow-windows.sh: @window_label_id,\n@window_label_rest_long, PR chip\ntmux-update-icons.sh: @window_icon_display, @window_claude_ago\ndispatcher: @crew_repo + crew colour"
+fmt: generator/render/sidebar.go {
+  row: "sideRow(current)\none/two content rows\nborder: #[fg=@og_c_dim] or @thm_mauve"
+  pad: "pad = #{e|-:I,#{w:content}}\nI = side-status-width - 6"
+  row -> pad
+}
+tmux: "tmux side-status-format[0]" {
+  w: "#{W:other,current}"
+}
+stamps -> fmt.row
+fmt.row -> tmux.w
+problem: "line 1 overflows when its always-kept\nsegments exceed I: the pad goes negative,\nthe right border shifts out of column\nevery card's frame is the same dim colour\nthe active card is marked by colour only" {style.stroke-dash: 3}
+tmux.w -> problem
