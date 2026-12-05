@@ -1,0 +1,19 @@
+
+  nix flake check passed (treefmt, pre-commit, crew-dash); waiting for bats tests/module.bats to finish.
+
+○ Thought for 40.1s (Initial architecture splits review tasks across specialized evaluation agents to concurrently analyze backend logic, interface c...)
+● Ran 6 commands, checked 1 task, killed 1 task (crew inbox "$CREW_WORKER_ID" --since 1796503673305 · git add dash/internal/data/digest.go dash/inter...)
+● Edited 1 file (REVIEW_NOTES.md)
+● Spawned 3 subagents (ctrl+o to expand)
+
+  Waiting for the parallel review batch (Go Reviewer, Charm TUI Reviewer, and Test Runner) to report on head d29b2bade9bf815eed84ee4098ec98f653bed960.
+
+  Charm TUI Reviewer approved (no findings). Waiting for Go Reviewer and Test Runner.
+
+  Test Runner passed (go vet, golangci-lint, go test -race, and scope check). Waiting for Go Reviewer.
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ● Agent(research: Go Reviewer) · Gemini 4 Hydrogen  Unresolved namespace stripping causes fallback states for subagent(s). Re-evaluating stage ... · 6m23s
+> Auto mode: edits & safe commands auto-approved (shift+tab to cycle)
+────────────────────────────────────────────────────────────────────────────────────────────────────
+-- INSERT -- ? for shortcuts                                           auto · Gemini 4 Neon · medium

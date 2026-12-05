@@ -19,6 +19,23 @@ region = "last_lines:12"
 contains = ["run this command?", "no, cancel"]
 
 [[rules]]
+# Waiting on subagents: agy drops "esc to cancel" from the footer and falls back
+# to "? for shortcuts" while the main agent awaits the subagents it spawned,
+# but the footer's right side keeps a live count of the running ones ("2
+# subagent(s)"). That count is agy-owned chrome on the footer row, so the rule
+# reads the bottom-most non-empty row alone: a leftover "● Agent(…)" panel row,
+# and any "subagent(s)" in its free-text summary or the transcript, sit above
+# the footer and can no longer pin an idle pane to processing. It assumes the
+# footer is that bottom-most row — chrome drawn below it (a wrapped footer in a
+# narrow pane) can miss while a batch runs, or match a stale panel row that is
+# itself bottom-most. Priority sits under the approval dialog (80) and above
+# idle (10); the collapsed "● Spawned 3 subagents" line carries no count.
+state = "processing"
+priority = 20
+region = "last_lines:1"
+contains = ["subagent(s)"]
+
+[[rules]]
 state = "idle"
 priority = 10
 region = "last_lines:6"
