@@ -21,18 +21,22 @@ contains = ["run this command?", "no, cancel"]
 [[rules]]
 # Waiting on subagents: the turn is still in flight, but agy drops
 # "esc to cancel" from the footer and falls back to "? for shortcuts" while it
-# awaits the subagents it spawned. Two live markers survive that fallback: the
-# footer's right side counts them ("2 subagent(s)"), and the panel above the
-# footer carries one "● Agent(…)" row per running subagent. Both disappear when
-# the batch finishes, and the collapsed transcript line "● Spawned 3 subagents"
-# matches neither (no "(s)" in "subagents", no "● Agent(" row), so a finished
-# batch still reads idle. Priority sits under the approval dialog (80), so a
-# pending tool approval still wins, and above idle (10). The 8-line region
-# covers the footer and its agent rows.
+# awaits the subagents it spawned. Two markers survive that fallback, and the
+# rule requires BOTH in the region: the footer's right side counts the running
+# subagents ("2 subagent(s)"), and the panel above the footer carries one
+# "● Agent(…)" row per running subagent. Requiring both is the narrowed
+# contract: a leftover "● Agent(…)" row in scrollback, or transcript prose
+# carrying "subagent(s)", matches only one marker and must not keep an idle
+# pane at processing. Both markers disappear when the batch finishes, and the
+# collapsed transcript line "● Spawned 3 subagents" matches neither (no "(s)"
+# in "subagents", no "● Agent(" row), so a finished batch still reads idle.
+# Priority sits under the approval dialog (80), so a pending tool approval still
+# wins, and above idle (10). The 8-line region is the last 8 non-empty screen
+# rows (footer first), covering the footer and its agent rows.
 state = "processing"
 priority = 20
 region = "last_lines:8"
-regex = 'subagent\(s\)|● agent\('
+contains = ["subagent(s)", "● agent("]
 
 [[rules]]
 state = "idle"
