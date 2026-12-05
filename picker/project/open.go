@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 )
 
 const (
@@ -34,6 +35,10 @@ type OpenOptions struct {
 	Probe      ProbeFunc     // nil means probeHosts
 	// HostVisible runs after the mirror exists and before focus; nil is a no-op.
 	HostVisible func(host string)
+	// Phase reports progress ("probe", "open", ...); nil is a no-op.
+	Phase func(string)
+	// Client is the tmux client focus switches; "" lets tmux pick the current one.
+	Client string
 }
 
 // ProbeFunc is the routing probe: it probes hosts and reports the ones that failed.
@@ -66,8 +71,12 @@ type opener struct {
 // Open opens or focuses the worktree of opt.Branch on the host that owns it and returns the exit
 // code. Every tmux, ssh and og-remote-open call goes through r.
 func Open(ctx context.Context, stdout, stderr io.Writer, cfg Config, r ScriptRunner, opt OpenOptions) int {
-	o := newOpener(stdout, stderr, cfg, r, opt)
-	return exitCode(stderr, o.open(ctx))
+	return exitCode(stderr, RunOpen(ctx, stdout, stderr, cfg, r, opt))
+}
+
+// RunOpen is Open returning the error instead of printing it. Warnings still go to stderr.
+func RunOpen(ctx context.Context, stdout, stderr io.Writer, cfg Config, r ScriptRunner, opt OpenOptions) error {
+	return newOpener(stdout, stderr, cfg, r, opt).open(ctx)
 }
 
 func newOpener(stdout, stderr io.Writer, cfg Config, r ScriptRunner, opt OpenOptions) *opener {
@@ -79,6 +88,9 @@ func newOpener(stdout, stderr io.Writer, cfg Config, r ScriptRunner, opt OpenOpt
 	}
 	if opt.HostVisible == nil {
 		opt.HostVisible = func(string) {}
+	}
+	if opt.Phase == nil {
+		opt.Phase = func(string) {}
 	}
 	if opt.Wait == 0 {
 		opt.Wait = mirrorWait
@@ -112,6 +124,7 @@ func (o *opener) open(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	o.opt.Phase("probe")
 	projects, _, unreachable, err := o.discover(ctx, routeHosts(o.cfg, o.opt.Host), o.opt.Host)
 	if err != nil {
 		return err
@@ -132,6 +145,7 @@ func (o *opener) open(ctx context.Context) error {
 			return err
 		}
 	}
+	o.opt.Phase("open")
 	return o.openRoute(ctx, p, route, remoteOpen)
 }
 
@@ -184,6 +198,9 @@ func (o *opener) checkEnv() error {
 	o.tmpdir = o.opt.Getenv("OG_REMOTE_TMPDIR")
 	if o.tmpdir != "" && !SafePath(o.tmpdir) {
 		return usageError{"unsafe OG_REMOTE_TMPDIR " + strconv.Quote(o.tmpdir)}
+	}
+	if o.opt.Client != "" && (o.opt.Client[0] == '-' || strings.ContainsFunc(o.opt.Client, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) })) {
+		return usageError{"invalid client " + strconv.Quote(o.opt.Client)}
 	}
 	return nil
 }
@@ -407,7 +424,14 @@ func (o *opener) openLeaf(ctx context.Context, hub Hub, route Route, remoteOpen,
 }
 
 func (o *opener) warnStamp(host, win string) {
-	_, _ = fmt.Fprintf(o.stderr, "og project: warning: could not stamp @git_root on %s window %s; it is matched by its pane path\n", host, win)
+	o.warn(fmt.Sprintf("could not stamp @git_root on %s window %s; it is matched by its pane path", host, win))
+}
+
+// warn reports on stderr for the CLI and as a warn phase for the picker, whose stderr also carries
+// every host's declaration errors.
+func (o *opener) warn(msg string) {
+	o.opt.Phase("warn|" + msg)
+	_, _ = fmt.Fprintf(o.stderr, "og project: warning: %s\n", msg)
 }
 
 // remote runs script under sh on host, for at most remoteScriptTimeout.
@@ -479,8 +503,12 @@ func (o *opener) focus(ctx context.Context, t focusTarget) error {
 		return fmt.Errorf("select %s: %w: %s", t.window, err, strings.TrimSpace(stderr))
 	}
 	if inTmux {
-		if _, stderr, err := o.r.Run(ctx, []string{"tmux", "switch-client", "-t", t.session}); err != nil {
-			_, _ = fmt.Fprintf(o.stderr, "og project: warning: could not switch to %s: %s\n", t.session, clean(stderr))
+		argv := []string{"tmux", "switch-client", "-t", t.session}
+		if o.opt.Client != "" {
+			argv = []string{"tmux", "switch-client", "-c", o.opt.Client, "-t", t.session}
+		}
+		if _, stderr, err := o.r.Run(ctx, argv); err != nil {
+			o.warn(fmt.Sprintf("could not switch to %s: %s", t.session, clean(stderr)))
 		}
 		return nil
 	}

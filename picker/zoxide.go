@@ -63,7 +63,7 @@ func normalizePath(p string) string {
 func collapseWorktree(p string) string {
 	for dir := p; ; {
 		gitpath := filepath.Join(dir, ".git")
-		if fi, err := os.Lstat(gitpath); err == nil {
+		if fi, err := os.Lstat(gitpath); err == nil { //nolint:gosec // G703: read-only stat of dir/.git while walking lexically to /; nothing is written
 			if !fi.Mode().IsRegular() {
 				return p // ".git" dir: normal checkout — don't collapse subdirs
 			}

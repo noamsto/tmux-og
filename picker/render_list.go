@@ -4,6 +4,7 @@ package main
 // separator, hint line), split out of tui.go (#286).
 
 import (
+	imgcolor "image/color"
 	"strconv"
 	"strings"
 	"time"
@@ -225,11 +226,16 @@ func (m tuiModel) withHostBadge(row string) string {
 // a host/all-hosts view says whose sessions it lists before the query does.
 // scopeLocal has none.
 func (m tuiModel) scopeChip() string {
-	switch m.scope.kind {
+	return renderScopeChip(m.scope, hostColorFunc(m.tmuxOpts), m.thmColor(palette.Highlight))
+}
+
+// renderScopeChip takes its colours as values so it renders without a tuiModel.
+func renderScopeChip(scope hostScope, hostColor func(string) string, highlight imgcolor.Color) string {
+	switch scope.kind {
 	case scopeHost:
-		return hostColorFunc(m.tmuxOpts)(m.scope.host) + m.scope.host + "\033[0m"
+		return hostColor(scope.host) + scope.host + "\033[0m"
 	case scopeAll:
-		return lipgloss.NewStyle().Foreground(m.thmColor(palette.Highlight)).Render("all hosts")
+		return lipgloss.NewStyle().Foreground(highlight).Render("all hosts")
 	case scopeLocal:
 	}
 	return ""

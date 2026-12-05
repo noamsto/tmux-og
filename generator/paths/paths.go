@@ -77,6 +77,7 @@ var RequiredScripts = []string{
 	"tmux-window-nav",
 	"tmux-window-picker",
 	"tmux-window-wall",
+	"tmux-worktree-picker",
 }
 
 // RequiredBin are the Go binaries the template names directly.

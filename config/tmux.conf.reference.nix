@@ -857,6 +857,7 @@
     bind -N 'Open session picker' s run-shell '${script.tmux-session-picker}/bin/tmux-session-picker #{?client_name,--client #{q:client_name},} --current #{qs:session_name}'
     bind -N 'Open window picker' w run-shell '${script.tmux-window-picker}/bin/tmux-window-picker #{?client_name,--client #{q:client_name},} --current #{q:window_id}'
     bind -N 'Open window picker (agent view)' a run-shell '${script.tmux-window-picker}/bin/tmux-window-picker #{?client_name,--client #{q:client_name},} --current #{q:window_id} --agent'
+    bind -N 'Open worktree picker' P run-shell '${script.tmux-worktree-picker}/bin/tmux-worktree-picker #{?client_name,--client #{q:client_name},} --current #{q:session_id}'
     bind -N 'Open window wall' W run-shell '${script.tmux-window-wall}/bin/tmux-window-wall #{?client_name,--client #{q:client_name},}'
     # Click session name in status bar (the #[range=left] marker in the Go
     # statusline) to open the session picker.

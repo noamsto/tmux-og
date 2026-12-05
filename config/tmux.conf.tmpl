@@ -235,6 +235,7 @@ bind -N 'Move up a row in the window grid (next/previous window with the sidebar
 bind -N 'Open session picker' s run-shell '{{index .Paths.Scripts "tmux-session-picker"}} #{?client_name,--client #{q:client_name},} --current #{qs:session_name}'
 bind -N 'Open window picker' w run-shell '{{index .Paths.Scripts "tmux-window-picker"}} #{?client_name,--client #{q:client_name},} --current #{q:window_id}'
 bind -N 'Open window picker (agent view)' a run-shell '{{index .Paths.Scripts "tmux-window-picker"}} #{?client_name,--client #{q:client_name},} --current #{q:window_id} --agent'
+bind -N 'Open worktree picker' P run-shell '{{index .Paths.Scripts "tmux-worktree-picker"}} #{?client_name,--client #{q:client_name},} --current #{q:session_id}'
 bind -N 'Open window wall' W run-shell '{{index .Paths.Scripts "tmux-window-wall"}} #{?client_name,--client #{q:client_name},}'
 # Click session name in status bar (the #[range=left] marker in the Go
 # statusline) to open the session picker.

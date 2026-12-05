@@ -12,10 +12,17 @@ const StatusTextMaxRunes = 200
 // daemon's stripWindowName targets a tmux format instead and keeps C1 and bidi
 // controls, which are exactly the threats here (0x9b is a one-byte CSI).
 func SanitizeStatusText(s string) string {
+	return SanitizeText(s, StatusTextMaxRunes)
+}
+
+// SanitizeText applies SanitizeStatusText's stripping rules (escape sequences,
+// C0/C1 and bidi controls removed, whitespace runs collapsed to one space) and
+// keeps at most maxRunes runes.
+func SanitizeText(s string, maxRunes int) string {
 	var b strings.Builder
 	runes := 0
 	space := false
-	for i := 0; i < len(s) && runes < StatusTextMaxRunes; {
+	for i := 0; i < len(s) && runes < maxRunes; {
 		r, size := utf8.DecodeRuneInString(s[i:])
 		i += size
 		switch {
@@ -33,7 +40,7 @@ func SanitizeStatusText(s string) string {
 			runes++
 			space = false
 		}
-		if runes < StatusTextMaxRunes {
+		if runes < maxRunes {
 			b.WriteRune(r)
 			runes++
 		}

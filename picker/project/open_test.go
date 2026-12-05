@@ -571,6 +571,8 @@ func TestOpenFocusOutsideAndInsideTmux(t *testing.T) {
 		x := setup(t)
 		x.env["TMUX"] = "/tmp/tmux-1000/default,1,0"
 		x.f.on([]string{"tmux", "switch-client"}, "", fakeFail("no current client\n", errors.New("exit 1")))
+		var phases []string
+		x.opt.Phase = func(p string) { phases = append(phases, p) }
 		if code := x.run(); code != 0 {
 			t.Fatalf("exit %d, want 0 despite switch-client failing; stderr %q", code, x.stderr.String())
 		}
@@ -578,6 +580,14 @@ func TestOpenFocusOutsideAndInsideTmux(t *testing.T) {
 			t.Errorf("last call = %q", got)
 		}
 		x.f.assertNoCallBefore(t, []string{"tmux", "select-window"}, []string{"tmux", "switch-client"})
+		// The picker keeps its popup open on a warn phase after "open"; the CLI reads stderr.
+		msg := "could not switch to " + openHubID + ": no current client"
+		if want := []string{"probe", "open", "warn|" + msg}; !slices.Equal(phases, want) {
+			t.Errorf("phases = %q, want %q", phases, want)
+		}
+		if want := "og project: warning: " + msg + "\n"; x.stderr.String() != want {
+			t.Errorf("stderr = %q, want %q", x.stderr.String(), want)
+		}
 	})
 }
 
@@ -588,11 +598,16 @@ func TestOpenStampFailWarnsAndContinues(t *testing.T) {
 	x.scan(fakeOut(""), fakeOut(openScanRow(openHubID, leafMirrorWindow, "%30", "lab", openLeaf, "%1", openLabPath)))
 	x.f.on([]string{"ssh"}, leafScriptMark, fakeOut("stampfail\ncreated|@1|%1\n"))
 	x.f.on([]string{openRO}, "", fakeOut(""))
+	var phases []string
+	x.opt.Phase = func(p string) { phases = append(phases, p) }
 	if code := x.run(); code != 0 {
 		t.Fatalf("exit %d; stderr %q", code, x.stderr.String())
 	}
 	if !strings.Contains(x.stderr.String(), "warning") || !strings.Contains(x.stderr.String(), "@git_root") {
 		t.Errorf("stderr %q lacks the stamp warning", x.stderr.String())
+	}
+	if want := []string{"probe", "open", "warn|could not stamp @git_root on lab window @1; it is matched by its pane path"}; !slices.Equal(phases, want) {
+		t.Errorf("phases = %q, want %q", phases, want)
 	}
 }
 
@@ -628,5 +643,104 @@ func TestOpenRemoteTmpdirReachesEveryScript(t *testing.T) {
 	}
 	if n := len(x.f.log()); n != 0 {
 		t.Errorf("%d runner calls with an unsafe OG_REMOTE_TMPDIR, want 0", n)
+	}
+}
+
+func (x *openFixture) mirrorSuccess() {
+	x.hub()
+	x.f.on([]string{"tmux", "select-window"}, "", fakeOut(""))
+	x.f.on([]string{"tmux", "switch-client"}, "", fakeOut(""))
+	x.scan(fakeOut(openScanRow(openHubID, leafMirrorWindow, "%30", "lab", openLeaf, "%2", openLabPath)))
+}
+
+func TestRunOpenReturnsTheErrorOpenPrints(t *testing.T) {
+	for name, mut := range map[string]func(*openFixture){
+		"usage":   func(x *openFixture) { x.opt.Branch = "a b" },
+		"runtime": func(x *openFixture) { x.opt.Project = "no/such/project" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			x := newOpenFixture(t, openLab())
+			mut(x)
+			x.hub()
+			err := RunOpen(context.Background(), &x.stdout, &x.stderr, Config{BridgeHosts: []string{"lab"}}, x.f, x.opt)
+			if err == nil {
+				t.Fatal("RunOpen returned nil")
+			}
+			if x.stderr.Len() != 0 {
+				t.Errorf("RunOpen wrote %q to stderr, want the error returned only", x.stderr.String())
+			}
+			y := newOpenFixture(t, openLab())
+			mut(y)
+			y.hub()
+			code := y.run()
+			if want := "og project: " + clean(err.Error()) + "\n"; y.stderr.String() != want {
+				t.Errorf("Open printed %q, want %q", y.stderr.String(), want)
+			}
+			if _, usage := errors.AsType[usageError](err); usage != (code == 2) {
+				t.Errorf("usage error %v but exit code %d", usage, code)
+			}
+		})
+	}
+}
+
+func TestOpenClientSwitchesThatClient(t *testing.T) {
+	x := newOpenFixture(t, openLab())
+	x.mirrorSuccess()
+	x.env["TMUX"] = "/tmp/tmux-1000/default,1,0"
+	x.opt.Client = "c1"
+	if code := x.run(); code != 0 {
+		t.Fatalf("exit %d; stderr %q", code, x.stderr.String())
+	}
+	if got, want := x.lastCall(), []string{"tmux", "switch-client", "-c", "c1", "-t", openHubID}; !slices.Equal(got, want) {
+		t.Errorf("last call = %q, want %q", got, want)
+	}
+}
+
+func TestOpenNoClientKeepsTheSwitchArgv(t *testing.T) {
+	x := newOpenFixture(t, openLab())
+	x.mirrorSuccess()
+	x.env["TMUX"] = "/tmp/tmux-1000/default,1,0"
+	if code := x.run(); code != 0 {
+		t.Fatalf("exit %d; stderr %q", code, x.stderr.String())
+	}
+	if got, want := x.lastCall(), []string{"tmux", "switch-client", "-t", openHubID}; !slices.Equal(got, want) {
+		t.Errorf("last call = %q, want %q", got, want)
+	}
+}
+
+func TestOpenRefusesAnUnsafeClientBeforeAnyCall(t *testing.T) {
+	for _, c := range []string{"-t", "a b", "a\tb", "a\x1bb", "a\nb"} {
+		t.Run(strings.ReplaceAll(c, "\x1b", "ESC"), func(t *testing.T) {
+			x := newOpenFixture(t, openLab())
+			x.opt.Client = c
+			if code := x.run(); code != 2 {
+				t.Fatalf("exit %d, want 2; stderr %q", code, x.stderr.String())
+			}
+			if n := len(x.f.log()); n != 0 {
+				t.Errorf("%d runner calls, want 0: %q", n, x.f.log())
+			}
+		})
+	}
+}
+
+func TestOpenPhaseOrder(t *testing.T) {
+	x := newOpenFixture(t, openLab())
+	x.mirrorSuccess()
+	var phases []string
+	x.opt.Phase = func(p string) { phases = append(phases, p) }
+	if code := x.run(); code != 0 {
+		t.Fatalf("exit %d; stderr %q", code, x.stderr.String())
+	}
+	if want := []string{"probe", "open"}; !slices.Equal(phases, want) {
+		t.Errorf("phases = %q, want %q", phases, want)
+	}
+}
+
+func TestOpenNilPhaseDoesNotPanic(t *testing.T) {
+	x := newOpenFixture(t, openLab())
+	x.mirrorSuccess()
+	x.opt.Phase = nil
+	if code := x.run(); code != 0 {
+		t.Fatalf("exit %d; stderr %q", code, x.stderr.String())
 	}
 }

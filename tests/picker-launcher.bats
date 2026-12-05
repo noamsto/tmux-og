@@ -11,7 +11,8 @@ setup() {
 	export ARGS_LOG="$BATS_TEST_TMPDIR/popup-args"
 
 	# Fake tmux: the pickers read border colour, layout and (for the session
-	# picker) the host window id in one `display -p`; the wall still uses
+	# picker) the host window id in one `display -p`, the worktree picker also
+	# the session id ($FAKE_SESSION_ID); the wall still uses
 	# `show -gv`; both report $FAKE_LAYOUT. display-popup records its argv and
 	# exits $FAKE_POPUP_RC; list-windows reports $FAKE_WINDOWS, the window ids
 	# that still exist after the popup closes. /bin/sh, not /usr/bin/env bash —
@@ -21,6 +22,7 @@ setup() {
 		case "$1" in
 		display)
 			case "$*" in
+			*session_id*) printf '%s\n' "#7f849c|${FAKE_LAYOUT:-}|${FAKE_HOST_WINDOW:-}|${FAKE_SESSION_ID:-}" ;;
 			*window_id*) printf '%s\n' "#7f849c|${FAKE_LAYOUT:-}|${FAKE_HOST_WINDOW:-}" ;;
 			*) printf '%s\n' "#7f849c|${FAKE_LAYOUT:-}" ;;
 			esac
@@ -38,7 +40,7 @@ setup() {
 # @picker_generate@ is a Nix build placeholder; stub it so the raw script runs.
 mk_launcher() {
 	local out="$BATS_TEST_TMPDIR/$1"
-	sed 's|@picker_generate@|picker-gen|g' "scripts/$1" >"$out"
+	sed 's|@picker_generate@|picker-gen|g; s|@projects_config@|/reg.json|g; s|@remote_open@|/ro|g' "scripts/$1" >"$out"
 	chmod +x "$out"
 	printf '%s' "$out"
 }
@@ -233,4 +235,86 @@ width_of() { sed -n 's/.*-w \([0-9]*%\).*/\1/p' "$ARGS_LOG"; }
 	run env -u TMUX_PANE bash "$launcher"
 	[ "$status" -eq 1 ]
 	[ ! -e "$ARGS_LOG" ]
+}
+
+@test "worktree picker: opens the worktree TUI with the title" {
+	launcher="$(mk_launcher tmux-worktree-picker.sh)"
+	bash "$launcher"
+	grep -q -- '--tui --worktrees' "$ARGS_LOG"
+	grep -qF -- '-T  Worktrees ' "$ARGS_LOG"
+}
+
+@test "worktree picker: --client and --current reach the popup" {
+	launcher="$(mk_launcher tmux-worktree-picker.sh)"
+	bash "$launcher" --client foo --current '$3'
+	grep -Eq -- '(^| )-c foo( |$)' "$ARGS_LOG"
+	grep -Eq -- '(^| )-t foo:( |$)' "$ARGS_LOG"
+	grep -Eq -- '(^| )-e OG_PICKER_CLIENT=foo( |$)' "$ARGS_LOG"
+	# shellcheck disable=SC2016 # $3 is the literal session id
+	grep -Fq -- '-e OG_PICKER_CURRENT_SESSION=$3' "$ARGS_LOG"
+}
+
+@test "worktree picker: no --client, --current or display session id logs neither -e" {
+	launcher="$(mk_launcher tmux-worktree-picker.sh)"
+	bash "$launcher"
+	run ! grep -Eq -- '(^| )-e OG_PICKER_(CLIENT|CURRENT_SESSION)' "$ARGS_LOG"
+}
+
+@test "worktree picker: no --current takes the session id from display" {
+	launcher="$(mk_launcher tmux-worktree-picker.sh)"
+	FAKE_SESSION_ID='$7' bash "$launcher"
+	# shellcheck disable=SC2016 # $7 is the literal session id
+	grep -Eq -- '(^| )-e OG_PICKER_CURRENT_SESSION=\$7( |$)' "$ARGS_LOG"
+}
+
+@test "worktree picker: --client reads the session id of that client" {
+	launcher="$(mk_launcher tmux-worktree-picker.sh)"
+	FAKE_SESSION_ID='$7' FAKE_HOST_WINDOW='@2' bash "$launcher" --client foo
+	# shellcheck disable=SC2016 # $7 is the literal session id
+	grep -Eq -- '(^| )-e OG_PICKER_CURRENT_SESSION=\$7( |$)' "$ARGS_LOG"
+	grep -Eq -- '(^| )-t foo:( |$)' "$ARGS_LOG"
+}
+
+@test "worktree picker: an explicit --current wins over display" {
+	launcher="$(mk_launcher tmux-worktree-picker.sh)"
+	FAKE_SESSION_ID='$7' bash "$launcher" --current '$3'
+	# shellcheck disable=SC2016 # $3 is the literal session id
+	grep -Fq -- '-e OG_PICKER_CURRENT_SESSION=$3' "$ARGS_LOG"
+	# shellcheck disable=SC2016 # $7 is the literal session id
+	run ! grep -Fq -- 'OG_PICKER_CURRENT_SESSION=$7' "$ARGS_LOG"
+}
+
+@test "worktree picker: a malformed display session id passes no -e" {
+	launcher="$(mk_launcher tmux-worktree-picker.sh)"
+	# shellcheck disable=SC2016 # literal session ids, never expanded
+	for sid in '7' '$7x' '$' '$7 -e X=1' '$(evil)'; do
+		FAKE_SESSION_ID="$sid" bash "$launcher"
+		run ! grep -Fq -- 'OG_PICKER_CURRENT_SESSION' "$ARGS_LOG"
+	done
+}
+
+@test "worktree picker: substituted registry and og-remote-open are pinned" {
+	launcher="$(mk_launcher tmux-worktree-picker.sh)"
+	bash "$launcher"
+	grep -Eq -- '(^| )-e TMUX_OG_PROJECTS=/reg.json( |$)' "$ARGS_LOG"
+	grep -Eq -- '(^| )-e OG_PICKER_REMOTE_OPEN=/ro( |$)' "$ARGS_LOG"
+}
+
+@test "worktree picker: unsubstituted placeholders pin nothing" {
+	launcher="$BATS_TEST_TMPDIR/raw-worktree-picker.sh"
+	sed 's|@picker_generate@|picker-gen|g' scripts/tmux-worktree-picker.sh >"$launcher"
+	bash "$launcher"
+	run ! grep -Eq -- '(^| )-e (TMUX_OG_PROJECTS|OG_PICKER_REMOTE_OPEN)' "$ARGS_LOG"
+}
+
+@test "worktree picker: a display-popup exit with the host window gone exits 0" {
+	launcher="$(mk_launcher tmux-worktree-picker.sh)"
+	run env FAKE_POPUP_RC=129 FAKE_HOST_WINDOW='@1' FAKE_WINDOWS='@2' bash "$launcher" --client foo
+	[ "$status" -eq 0 ]
+}
+
+@test "worktree picker: a genuine picker failure still exits non-zero" {
+	launcher="$(mk_launcher tmux-worktree-picker.sh)"
+	run env FAKE_POPUP_RC=4 FAKE_HOST_WINDOW='@1' FAKE_WINDOWS='@1' bash "$launcher" --client foo
+	[ "$status" -eq 4 ]
 }
