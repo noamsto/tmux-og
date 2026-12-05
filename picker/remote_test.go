@@ -490,12 +490,6 @@ func TestPendingRemoteItemsNoHosts(t *testing.T) {
 	}
 }
 
-// The row count for a host with nothing new to report must not change
-// between the pending render and the resolved one — that stability is what
-// stops the whole section from reflowing under the user (#312). A host that
-// turns out to have unbridged sessions still gains those child rows once the
-// probe returns; restoreCursor (tui.go) keeps that growth from moving the
-// selection.
 func TestBridgePIDFromFile(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -523,6 +517,12 @@ func TestBridgePIDFromFile(t *testing.T) {
 	}
 }
 
+// The row COUNT must stay stable across the probe — that is what stops the
+// whole section from reflowing under the user (#312). Host ORDER follows
+// remoteProbeGroup (usable hosts first, unreachable last) while first paint
+// stays config order, and a host's own child rows stay contiguous under it.
+// restoreCursor (tui.go) keeps the selection on its target, or — for a cached
+// child collapsed behind its now-unreachable host — on that host's row.
 func TestRemoteItemsRowCountStableAcrossProbe(t *testing.T) {
 	opts := map[string]string{"@remote_bridge_hosts": "lab dead"}
 	pending := pendingRemoteItems(opts, nil)
@@ -538,9 +538,19 @@ func TestRemoteItemsRowCountStableAcrossProbe(t *testing.T) {
 	if len(pending) != len(resolved) {
 		t.Fatalf("row count changed: pending=%d resolved=%d", len(pending), len(resolved))
 	}
-	for i := range pending {
-		if pending[i].remoteHost != resolved[i].remoteHost || pending[i].remoteSess != resolved[i].remoteSess {
-			t.Errorf("row %d identity changed: pending=%+v resolved=%+v", i, pending[i], resolved[i])
+	// Compare identities as a multiset: order legitimately differs (the
+	// resolved list sorts by probe group), but the same rows must be present.
+	key := func(it listItem) string { return it.remoteHost + "\x00" + it.remoteSess }
+	counts := make(map[string]int, len(pending))
+	for _, it := range pending {
+		counts[key(it)]++
+	}
+	for _, it := range resolved {
+		counts[key(it)]--
+	}
+	for k, n := range counts {
+		if n != 0 {
+			t.Errorf("row identity %q count changed: pending-resolved=%d", k, n)
 		}
 	}
 }

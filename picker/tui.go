@@ -1805,6 +1805,18 @@ func (m tuiModel) restoreCursor(keep string) tuiModel {
 				return m
 			}
 		}
+		// #1399: a cached child collapsed behind its unreachable host row has
+		// no row of its own left to re-find. Land on the host row the probe
+		// would have collapsed it under instead of jumping to the top of the
+		// list.
+		if host := remoteHostTargetOf(keep); host != "" {
+			for i, item := range m.visible {
+				if item.target == host {
+					m.cursor = i
+					return m
+				}
+			}
+		}
 		m.cursor = m.firstSelectable(0)
 		return m
 	}

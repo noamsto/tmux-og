@@ -2882,3 +2882,38 @@ func TestRemoteCollapseArrowKeys(t *testing.T) {
 		t.Fatalf("l produced query %q, want hl", m.query)
 	}
 }
+
+// A cached child selected on first paint must not be lost when the probe
+// answers and collapses it behind its unreachable host row (#1399): the
+// cursor rides the host row rather than falling back to the top of the list.
+func TestRemoteMsgKeepsCursorOnCollapsedChildHostRow(t *testing.T) {
+	useRemoteCache(t)
+	seedRemoteCache(t, "down", time.Now(), "a", "b", "c")
+	opts := map[string]string{"@remote_bridge_hosts": "down live"}
+	m := newPickerModel(false, false, false, opts, "dark", nil, "")
+	m = m.restoreCursor("remote:down:a")
+	if m.currentTarget() != "remote:down:a" {
+		t.Fatalf("setup: cursor not on the first-paint cached child: %q", m.currentTarget())
+	}
+
+	probe := func(host string) (remoteProbeResult, error) {
+		if host == "live" {
+			return probeWithSessions("s"), nil
+		}
+		return remoteProbeResult{}, errors.New("down")
+	}
+	next, _ := m.Update(remoteMsg{items: collectRemoteItems(opts, nil, probe, noRestore)})
+	nm := next.(tuiModel)
+
+	if got := nm.currentTarget(); got != "remote:down" {
+		t.Fatalf("cursor target = %q, want remote:down (the collapsed child's host row)", got)
+	}
+	if nm.cursor < 0 || nm.cursor >= len(nm.visible) || !nm.visible[nm.cursor].remoteCollapsed {
+		t.Errorf("cursor row is not the collapsed host row: %+v", nm.visible)
+	}
+	for _, it := range nm.visible {
+		if it.remoteHost == "down" && it.remoteSess != "" {
+			t.Errorf("cached child %q visible after the probe collapsed it", it.remoteSess)
+		}
+	}
+}
