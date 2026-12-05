@@ -312,7 +312,7 @@ func phasedNew(t *testing.T, finish func(ctx context.Context) error) (ctxCh chan
 func TestWtNewPhasesRenderAndOpenCancel(t *testing.T) {
 	ctxCh, step := phasedNew(t, func(ctx context.Context) error {
 		<-ctx.Done()
-		return &project.CreatedError{Host: "local", Path: "/r/feat-x", Err: fmt.Errorf("wait: %w", ctx.Err())}
+		return &project.CreatedError{Host: "local", Path: "/r/feat-x", Err: errKilled}
 	})
 	m := wtNewAtHost(t, wtNewModel(t, wtNewFixture()), "feat/x")
 	m, cmd := wtPress(t, m, wtEnterKey)
@@ -337,8 +337,8 @@ func TestWtNewPhasesRenderAndOpenCancel(t *testing.T) {
 		t.Fatal("esc during open did not cancel")
 	}
 	m, cmd = driveRun(t, m, cmd)
-	want := "created feat/x on local; open cancelled — enter on its row opens it"
-	if isQuit(cmd) || m.nw != nil || m.status != want || !strings.Contains(wtFrame(m), want) {
+	want := "created feat/x on local; open cancelled"
+	if isQuit(cmd) || m.nw != nil || m.status != want || !strings.Contains(wtFrame(m), want+" — enter on its row opens it") {
 		t.Errorf("quit=%v nw=%v status %q\n%s", isQuit(cmd), m.nw != nil, m.status, wtFrame(m))
 	}
 }
@@ -350,9 +350,9 @@ func TestWtNewOpenFailedAfterCreate(t *testing.T) {
 	m := wtNewSelect(t, wtNewAtHost(t, wtNewModel(t, wtNewFixture()), "feat/x"), "lab")
 	m, cmd := wtPress(t, m, wtEnterKey)
 	m, cmd = driveRun(t, m, cmd)
-	want := "created feat/x on lab; open failed: mirror timed out — enter on its row opens it"
-	if isQuit(cmd) || m.nw != nil || m.status != want {
-		t.Errorf("status %q, want %q", m.status, want)
+	want := "created feat/x on lab; open failed: mirror timed out"
+	if isQuit(cmd) || m.nw != nil || m.status != want || m.statusHint != "enter on its row opens it" {
+		t.Errorf("status %q hint %q, want %q", m.status, m.statusHint, want)
 	}
 	// The created worktree is not cached yet: the outcome refreshes so its row appears.
 	before := wtNewRefreshes.Load()
@@ -370,7 +370,7 @@ func TestWtNewEscDuringFetchCancels(t *testing.T) {
 		ctxCh <- ctx
 		opt.Phase("fetch")
 		<-ctx.Done()
-		return ctx.Err()
+		return errKilled
 	})
 	m := wtNewAtHost(t, wtNewModel(t, wtNewFixture()), "feat/x")
 	m, cmd := wtPress(t, m, wtEnterKey)
@@ -440,7 +440,7 @@ func TestWtNewWarnPhaseShows(t *testing.T) {
 		opt.Phase("fetch")
 		opt.Phase("warn|could not check box for feat/x; it may be checked out there")
 		<-ctx.Done()
-		return ctx.Err()
+		return errKilled
 	})
 	m := wtNewAtHost(t, wtNewModel(t, wtNewFixture()), "feat/x")
 	m, cmd := wtPress(t, m, wtEnterKey)
@@ -477,19 +477,30 @@ func TestWtNewErrorRetryAndBack(t *testing.T) {
 
 const wtDigest = "d1g3st"
 
-// hostileApprovals answers PendingApprovals through the real parser, so the
-// list is what the project sanitizer leaves of hostile templates.
-type hostileApprovals struct{ n int }
+// approvalsFixture answers PendingApprovals through the real parser: n long
+// reviewable commands or, when hostile, commands carrying escapes and a bidi
+// control, which the parser must replace and refuse.
+type approvalsFixture struct {
+	n       int
+	hostile bool
+}
 
-func (h hostileApprovals) Run(context.Context, []string) (string, string, error) {
+func (h approvalsFixture) Run(context.Context, []string) (string, string, error) {
 	return "", "", errors.New("unexpected Run")
 }
 
-func (h hostileApprovals) RunScript(context.Context, []string, string) (string, string, error) {
+func (h approvalsFixture) RunScript(context.Context, []string, string) (string, string, error) {
 	var cmds []string
 	for i := range h.n {
-		tmpl, _ := json.Marshal(fmt.Sprintf("cmd-%02d \x1b[2J#(evil)\u202e %s END-%02d", i, strings.Repeat("x", 150), i))
-		cmds = append(cmds, fmt.Sprintf(`{"phase":"post-create","name":"step\u001b]0;pwn\u0007%02d","template":%s,"approved":false}`, i, tmpl))
+		tmpl := fmt.Sprintf("cmd-%02d #(evil) %s END-%02d", i, strings.Repeat("x", 150), i)
+		name := fmt.Sprintf("step%02d", i)
+		if h.hostile {
+			tmpl = fmt.Sprintf("cmd-%02d \x1b[2J#(evil)\u202e END-%02d", i, i)
+			name = fmt.Sprintf("step\x1b]0;pwn\a%02d", i)
+		}
+		tj, _ := json.Marshal(tmpl)
+		nj, _ := json.Marshal(name)
+		cmds = append(cmds, fmt.Sprintf(`{"phase":"post-create","name":%s,"template":%s,"approved":false}`, nj, tj))
 	}
 	doc := `{"state":"approval_required","commands":[` + strings.Join(cmds, ",") + `]}`
 	return "json|" + doc + "\ndigest|" + wtDigest + "\n", "", nil
@@ -509,8 +520,8 @@ func (s *approvalSeams) counts() (news, reads, approves int) {
 }
 
 // stubApprovalFlow: newFn needs approval until approveFn has succeeded once;
-// pendingFn reads n hostile commands; approveFn returns approveErr.
-func stubApprovalFlow(t *testing.T, n int, approveErr error) *approvalSeams {
+// pendingFn reads the fixture's commands; approveFn returns approveErr.
+func stubApprovalFlow(t *testing.T, fx approvalsFixture, approveErr error) *approvalSeams {
 	t.Helper()
 	s := &approvalSeams{}
 	stubNewFn(t, func(context.Context, io.Writer, io.Writer, project.Config, project.ScriptRunner, project.NewOptions) error {
@@ -526,7 +537,7 @@ func stubApprovalFlow(t *testing.T, n int, approveErr error) *approvalSeams {
 		s.mu.Lock()
 		s.reads++
 		s.mu.Unlock()
-		return project.PendingApprovals(ctx, hostileApprovals{n}, host, repo)
+		return project.PendingApprovals(ctx, fx, host, repo)
 	})
 	stubApproveFn(t, func(_ context.Context, _ project.ScriptRunner, host, repo, digest string) error {
 		s.mu.Lock()
@@ -540,12 +551,20 @@ func stubApprovalFlow(t *testing.T, n int, approveErr error) *approvalSeams {
 // wtAtApproval runs the create, which needs approval, and the pending read.
 func wtAtApproval(t *testing.T) wtModel {
 	t.Helper()
+	return wtAtApprovalIn(t, 100, 20)
+}
+
+// wtAtApprovalIn is wtAtApproval with the popup resized to w x h before the
+// list arrives.
+func wtAtApprovalIn(t *testing.T, w, h int) wtModel {
+	t.Helper()
 	m := wtNewSelect(t, wtNewAtHost(t, wtNewModel(t, wtNewFixture()), "feat/x"), "lab")
 	m, cmd := wtPress(t, m, wtEnterKey)
 	m, cmd = driveRun(t, m, cmd)
 	if m.run == nil || !strings.Contains(wtFrame(m), "reading hooks on lab") {
 		t.Fatalf("approval-needed did not read the hooks:\n%s", wtFrame(m))
 	}
+	m, _ = wtUpdate(m, tea.WindowSizeMsg{Width: w, Height: h})
 	m, _ = driveRun(t, m, cmd)
 	if m.nw == nil || m.nw.stage != nwApprove {
 		t.Fatalf("not at the approval list:\n%s", wtFrame(m))
@@ -566,16 +585,11 @@ func scrollToEnd(t *testing.T, m wtModel) wtModel {
 }
 
 func TestWtNewApprovalListAndGate(t *testing.T) {
-	s := stubApprovalFlow(t, 30, nil)
+	s := stubApprovalFlow(t, approvalsFixture{n: 30}, nil)
 	m := wtAtApproval(t)
 	raw, f := m.View().Content, wtFrame(m)
 	if !strings.Contains(f, "lab: 30 project hook command(s) need approval before wt can create a worktree") {
 		t.Errorf("no approval header:\n%s", f)
-	}
-	for _, bad := range []string{"\x1b[2J", "\x1b]0;", "\u202e", "\a"} {
-		if strings.Contains(raw, bad) {
-			t.Errorf("frame carries %q from a template", bad)
-		}
 	}
 	if !strings.Contains(f, "post-create step00: cmd-00 #(evil) xxx") || !strings.Contains(f, "END-00") {
 		t.Errorf("first command not shown whole across wrapped lines:\n%s", f)
@@ -619,7 +633,7 @@ func TestWtNewApprovalListAndGate(t *testing.T) {
 func TestWtNewApprovalOtherKeysApproveNothing(t *testing.T) {
 	for _, key := range []tea.KeyPressMsg{wtEscKey, {Code: 'x', Text: "x"}, {Code: 'A', Text: "A"}, wtEnterKey} {
 		t.Run(key.String(), func(t *testing.T) {
-			s := stubApprovalFlow(t, 3, nil)
+			s := stubApprovalFlow(t, approvalsFixture{n: 3}, nil)
 			m := wtAtApproval(t)
 			if !m.nw.seenEnd {
 				t.Fatal("a list that fits is not marked seen")
@@ -659,7 +673,7 @@ func TestWtNewApprovalTooLongRefused(t *testing.T) {
 }
 
 func TestWtNewApprovalsChangedRereads(t *testing.T) {
-	s := stubApprovalFlow(t, 30, fmt.Errorf("the pending hooks changed on lab — review them again: %w", project.ErrApprovalsChanged))
+	s := stubApprovalFlow(t, approvalsFixture{n: 30}, errApprovalsChanged)
 	m := scrollToEnd(t, wtAtApproval(t))
 	m, cmd := wtPress(t, m, wtAKey)
 	m, cmd = driveRun(t, m, cmd)
@@ -676,6 +690,221 @@ func TestWtNewApprovalsChangedRereads(t *testing.T) {
 		!strings.Contains(f, "the pending hooks changed on lab — review them again") || !strings.Contains(f, "scroll to review all 30 commands") {
 		t.Errorf("redraw: stage=%d seenEnd=%v scroll=%d\n%s", m.nw.stage, m.nw.seenEnd, m.nw.scroll, f)
 	}
+}
+
+var errApprovalsChanged = fmt.Errorf("the pending hooks changed on lab — review them again: %w", project.ErrApprovalsChanged)
+
+// stubFixedApprovals makes the create need approval, answers the pending read
+// with a, and counts approveFn calls.
+func stubFixedApprovals(t *testing.T, a project.Approvals) *atomic.Int32 {
+	t.Helper()
+	stubNewFn(t, func(context.Context, io.Writer, io.Writer, project.Config, project.ScriptRunner, project.NewOptions) error {
+		return &project.ApprovalNeededError{Host: "lab", RepoPath: "/srv/r"}
+	})
+	stubPendingFn(t, func(context.Context, project.ScriptRunner, string, string) (project.Approvals, error) {
+		return a, nil
+	})
+	approves := new(atomic.Int32)
+	stubApproveFn(t, func(context.Context, project.ScriptRunner, string, string, string) error {
+		approves.Add(1)
+		return nil
+	})
+	return approves
+}
+
+func lastFrameLine(m wtModel) string {
+	lines := strings.Split(m.View().Content, "\n")
+	return lines[len(lines)-1]
+}
+
+func TestWtNewApprovalUnreviewableRefused(t *testing.T) {
+	s := stubApprovalFlow(t, approvalsFixture{n: 3, hostile: true}, nil)
+	m := wtAtApproval(t)
+	raw, f := m.View().Content, wtFrame(m)
+	for _, bad := range []string{"\x1b[2J", "\x1b]0;", "\u202e", "\a"} {
+		if strings.Contains(raw, bad) {
+			t.Errorf("frame carries %q from a template", bad)
+		}
+	}
+	if !strings.Contains(f, "review on the host") {
+		t.Errorf("no placeholder for the hidden template:\n%s", f)
+	}
+	if want := "a hook holds control or invisible characters — approve on lab with wt config approvals add"; !strings.Contains(f, want) {
+		t.Errorf("no unreviewable hint:\n%s", f)
+	}
+	if !m.nw.seenEnd {
+		t.Fatal("a list that fits is not marked seen")
+	}
+	if m, cmd := wtPress(t, m, wtAKey); cmd != nil || m.nw.stage != nwApprove {
+		t.Error("a acted on an unreviewable list")
+	}
+	if _, _, approves := s.counts(); approves != 0 {
+		t.Errorf("approveFn ran %d times", approves)
+	}
+	m, _ = wtUpdate(m, tea.WindowSizeMsg{Width: 50, Height: 20})
+	if last := lastFrameLine(m); visibleWidth(last) != 50 || !strings.HasSuffix(stripANSI(last), " — approve on lab with wt config approvals add") {
+		t.Errorf("hint cut at width 50: %q", stripANSI(last))
+	}
+}
+
+// A template's newlines are real line breaks, counted by scroll and seenEnd.
+func TestWtNewApprovalMultiLineTemplate(t *testing.T) {
+	stubFixedApprovals(t, project.Approvals{Host: "lab", RepoPath: "/srv/r", Digest: wtDigest,
+		Commands: []project.ApprovalCommand{{Phase: "post-create", Name: "deps", Template: "npm ci\nmake build"}}})
+	m := wtAtApproval(t)
+	lines := strings.Split(wtFrame(m), "\n")
+	i := slices.IndexFunc(lines, func(l string) bool { return strings.TrimRight(l, " ") == " post-create deps: npm ci" })
+	if i < 0 || i+1 >= len(lines) || strings.TrimRight(lines[i+1], " ") != "   make build" {
+		t.Errorf("template not on two lines:\n%s", wtFrame(m))
+	}
+
+	stubFixedApprovals(t, project.Approvals{Host: "lab", RepoPath: "/srv/r", Digest: wtDigest,
+		Commands: []project.ApprovalCommand{{Phase: "post-create", Template: strings.Repeat("echo\n", 30) + "END"}}})
+	m = wtAtApproval(t)
+	if m.nw.seenEnd || strings.Contains(wtFrame(m), "END") {
+		t.Fatalf("a 31-line template counted as fitting:\n%s", wtFrame(m))
+	}
+	if m = scrollToEnd(t, m); !strings.Contains(wtFrame(m), "   END") {
+		t.Errorf("last line not shown at the end:\n%s", wtFrame(m))
+	}
+}
+
+// A popup too small to draw any list row never marks the list seen.
+func TestWtNewApprovalTooSmallNeverSeen(t *testing.T) {
+	press := func(t *testing.T, m wtModel, n int) wtModel {
+		t.Helper()
+		for range n {
+			m, _ = wtPress(t, m, wtCtrlJ)
+		}
+		return m
+	}
+	t.Run("height 3", func(t *testing.T) {
+		s := stubApprovalFlow(t, approvalsFixture{n: 1}, nil)
+		m := press(t, wtAtApprovalIn(t, 100, 3), 10)
+		if m.nw.seenEnd || !strings.Contains(wtFrame(m), "popup too small to review the hooks") {
+			t.Errorf("seenEnd=%v\n%s", m.nw.seenEnd, wtFrame(m))
+		}
+		m.nw.seenEnd = true // a list seen earlier stays refused while it cannot be drawn
+		if m, cmd := wtPress(t, m, wtAKey); cmd != nil || m.nw.stage != nwApprove {
+			t.Error("a acted in a popup too small to review")
+		}
+		if _, _, approves := s.counts(); approves != 0 {
+			t.Errorf("approveFn ran %d times", approves)
+		}
+	})
+	t.Run("height 4 with the changed notice", func(t *testing.T) {
+		stubApprovalFlow(t, approvalsFixture{n: 1}, errApprovalsChanged)
+		m := wtAtApproval(t)
+		m, cmd := wtPress(t, m, wtAKey)
+		m, cmd = driveRun(t, m, cmd)
+		m, _ = wtUpdate(m, tea.WindowSizeMsg{Width: 100, Height: 4})
+		m, _ = driveRun(t, m, cmd)
+		if m.nw.stage != nwApprove || m.nw.err == "" {
+			t.Fatalf("not at the re-read list: stage %d", m.nw.stage)
+		}
+		if m = press(t, m, 10); m.nw.seenEnd {
+			t.Errorf("seenEnd latched with no list row drawn:\n%s", wtFrame(m))
+		}
+	})
+	t.Run("width 4", func(t *testing.T) {
+		stubApprovalFlow(t, approvalsFixture{n: 2}, nil)
+		if m := press(t, wtAtApprovalIn(t, 4, 20), 500); m.nw.seenEnd {
+			t.Error("seenEnd latched at width 4")
+		}
+	})
+}
+
+func TestWtNewApprovalResizeKeepsListVisible(t *testing.T) {
+	stubApprovalFlow(t, approvalsFixture{n: 30}, nil)
+	m := scrollToEnd(t, wtAtApprovalIn(t, 40, 20))
+	m, _ = wtUpdate(m, tea.WindowSizeMsg{Width: 200, Height: 20})
+	lines := strings.Split(wtFrame(m), "\n")
+	if !strings.HasPrefix(lines[2], " post-create step") || !strings.Contains(wtFrame(m), "END-29") {
+		t.Errorf("list blank after widening:\n%s", wtFrame(m))
+	}
+}
+
+func TestWtNewSuccessWarnStaysOpen(t *testing.T) {
+	stubNewFn(t, func(_ context.Context, _, se io.Writer, _ project.Config, _ project.ScriptRunner, _ project.NewOptions) error {
+		_, _ = io.WriteString(se, "og project: could not switch to tmux-og\n")
+		return nil
+	})
+	m := wtNewAtHost(t, wtNewModel(t, wtNewFixture()), "feat/x")
+	m, cmd := wtPress(t, m, wtEnterKey)
+	m, cmd = driveRun(t, m, cmd)
+	if isQuit(cmd) || m.nw != nil || !strings.Contains(wtFrame(m), "og project: could not switch to tmux-og — esc to close") {
+		t.Fatalf("quit=%v nw=%v\n%s", isQuit(cmd), m.nw != nil, wtFrame(m))
+	}
+	before := wtNewRefreshes.Load()
+	if cmd == nil {
+		t.Fatal("no refresh Cmd")
+	}
+	if _, ok := cmd().(wtRefreshedMsg); !ok || wtNewRefreshes.Load() != before+1 {
+		t.Error("the Cmd after a warned create is not the refresh")
+	}
+}
+
+func TestWtNewCreateUnknownNoRetry(t *testing.T) {
+	var calls atomic.Int32
+	stubNewFn(t, func(context.Context, io.Writer, io.Writer, project.Config, project.ScriptRunner, project.NewOptions) error {
+		calls.Add(1)
+		return &project.CreateUnknownError{Host: "lab", Branch: "feat/x", Err: errors.New("lab: signal: \x1b[31mkilled")}
+	})
+	m := wtNewSelect(t, wtNewAtHost(t, wtNewModel(t, wtNewFixture()), "feat/x"), "lab")
+	m, cmd := wtPress(t, m, wtEnterKey)
+	m, cmd = driveRun(t, m, cmd)
+	want := "feat/x may have been created on lab: lab: signal: killed — its row appears after refresh"
+	if isQuit(cmd) || m.nw != nil || !strings.Contains(wtFrame(m), want) || strings.Contains(wtFrame(m), "retry") {
+		t.Fatalf("quit=%v nw=%v\n%s", isQuit(cmd), m.nw != nil, wtFrame(m))
+	}
+	before := wtNewRefreshes.Load()
+	if cmd == nil {
+		t.Fatal("no refresh Cmd")
+	}
+	if _, ok := cmd().(wtRefreshedMsg); !ok || wtNewRefreshes.Load() != before+1 || calls.Load() != 1 {
+		t.Errorf("not the refresh, or create ran %d times", calls.Load())
+	}
+}
+
+// At width 50 a 120-cell error still ends on its action.
+func TestWtNewLongErrorsKeepTheirAction(t *testing.T) {
+	long := "wt failed on lab: " + strings.Repeat("y", 102)
+	t.Run("error stage wraps", func(t *testing.T) {
+		stubNewFn(t, func(context.Context, io.Writer, io.Writer, project.Config, project.ScriptRunner, project.NewOptions) error {
+			return errors.New(long)
+		})
+		m := wtNewAtHost(t, wtNewModel(t, wtNewFixture()), "feat/x")
+		m, _ = wtUpdate(m, tea.WindowSizeMsg{Width: 50, Height: 20})
+		m, cmd := wtPress(t, m, wtEnterKey)
+		m, _ = driveRun(t, m, cmd)
+		lines := strings.Split(wtFrame(m), "\n")
+		var body strings.Builder
+		for _, l := range lines[1 : len(lines)-1] {
+			body.WriteString(strings.TrimPrefix(strings.TrimRight(l, " "), " "))
+		}
+		if m.nw.stage != nwErr || body.String() != long || !strings.HasSuffix(strings.TrimRight(lines[len(lines)-1], " "), "enter retry · esc back") {
+			t.Errorf("error not wrapped whole:\n%s", wtFrame(m))
+		}
+	})
+	t.Run("created status", func(t *testing.T) {
+		stubNewFn(t, func(context.Context, io.Writer, io.Writer, project.Config, project.ScriptRunner, project.NewOptions) error {
+			return &project.CreatedError{Host: "lab", Path: "/w/feat-x", Err: errors.New(long)}
+		})
+		m := wtNewAtHost(t, wtNewModel(t, wtNewFixture()), "feat/x")
+		m, _ = wtUpdate(m, tea.WindowSizeMsg{Width: 50, Height: 20})
+		m, cmd := wtPress(t, m, wtEnterKey)
+		m, _ = driveRun(t, m, cmd)
+		if last := lastFrameLine(m); visibleWidth(last) != 50 || !strings.HasSuffix(stripANSI(last), " — enter on its row opens it") {
+			t.Errorf("hint cut: %q", stripANSI(last))
+		}
+	})
+	t.Run("status keeps the key hints", func(t *testing.T) {
+		m := wtNewAtHost(t, wtNewModel(t, wtNewFixture()), "feat/x")
+		m.status, m.width = strings.Repeat("s", 120), 50
+		if last := m.renderNewHints(); visibleWidth(last) != 50 || !strings.HasSuffix(stripANSI(last), "esc back") {
+			t.Errorf("key hints pushed off: %q", stripANSI(last))
+		}
+	})
 }
 
 // --- end to end: the real New, PendingApprovals and ApproveHooks ---

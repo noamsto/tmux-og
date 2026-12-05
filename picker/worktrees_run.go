@@ -8,7 +8,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"errors"
 	"io"
 	"os"
 	"strconv"
@@ -48,6 +47,10 @@ type wtJob func(ctx context.Context, phase func(string), stdout, stderr io.Write
 type wtResult struct {
 	err  error
 	warn string // sanitized last line of the job's stderr
+	// cancelled is a failure of a run whose context was cancelled. The error
+	// alone cannot tell: a group-killed command returns "signal: killed", not
+	// context.Canceled.
+	cancelled bool
 }
 
 type wtRun struct {
@@ -94,12 +97,16 @@ func (r *wtRun) exec(job wtJob) tea.Msg {
 	}
 	defer close(r.exited)
 	if err := r.ctx.Err(); err != nil {
-		r.done <- wtResult{err: err}
+		r.done <- wtResult{err: err, cancelled: true}
 		return nil
 	}
 	var stdout, stderr bytes.Buffer
 	err := job(r.ctx, r.emit, &stdout, &stderr)
-	r.done <- wtResult{err: err, warn: probekit.SanitizeStatusText(lastNonEmptyLine(stderr.String()))}
+	r.done <- wtResult{
+		err:       err,
+		warn:      probekit.SanitizeStatusText(lastNonEmptyLine(stderr.String())),
+		cancelled: err != nil && r.ctx.Err() != nil,
+	}
 	return nil
 }
 
@@ -272,15 +279,18 @@ func (m wtModel) updateRun(msg tea.Msg) (wtModel, tea.Cmd) {
 		}
 		m.run, m.runNote = nil, ""
 		if m.nw != nil {
-			return m.newDone(msg.res.err)
+			return m.newDone(msg.res)
 		}
 		switch {
-		case msg.res.err == nil:
+		case msg.res.err == nil && msg.res.warn == "":
 			return m, tea.Quit
-		case errors.Is(msg.res.err, context.Canceled):
-			m.status = "cancelled"
+		case msg.res.err == nil:
+			// The window exists; enter again only re-runs the idempotent open.
+			m.status, m.statusHint = msg.res.warn, "esc to close"
+		case msg.res.cancelled:
+			m.status, m.statusHint = "cancelled", ""
 		default:
-			m.status = probekit.SanitizeStatusText(msg.res.err.Error()) + " — enter to retry"
+			m.status, m.statusHint = probekit.SanitizeStatusText(msg.res.err.Error()), "enter to retry"
 		}
 	}
 	return m, nil
@@ -306,4 +316,14 @@ func (m wtModel) renderRunStatus() string {
 		return fitVisibleWidth(" "+head+suffix, m.width)
 	}
 	return fitVisibleWidth(" "+head, m.width-w) + suffix
+}
+
+// fitWithSuffix fits " "+msg+sfx into width with sfx reserved first, so msg is
+// what truncates and the action a line ends on stays readable.
+func fitWithSuffix(msg, sfx string, width int) string {
+	w := visibleWidth(sfx)
+	if w >= width || 1+visibleWidth(msg)+w <= width {
+		return fitVisibleWidth(" "+msg+sfx, width)
+	}
+	return truncateVisibleWidth(" "+msg, width-w) + sfx
 }

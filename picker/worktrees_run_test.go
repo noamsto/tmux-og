@@ -75,9 +75,13 @@ func isQuit(cmd tea.Cmd) bool {
 	return ok
 }
 
+// errKilled is what a cancelled ExecRunner returns once it has group-killed
+// the command: an exit error, not context.Canceled.
+var errKilled = errors.New("lab: signal: killed: ")
+
 func blockUntilCancelled(ctx context.Context, _, _ io.Writer, _ project.Config, _ project.ScriptRunner, _ project.OpenOptions) error {
 	<-ctx.Done()
-	return ctx.Err()
+	return errKilled
 }
 
 // driveRun feeds the run's phase and done messages back into Update until the
@@ -166,7 +170,7 @@ func TestWtPhaseCancelAndStale(t *testing.T) {
 		ctxCh <- ctx
 		opt.Phase("probe")
 		<-ctx.Done()
-		return ctx.Err()
+		return errKilled
 	})
 	m := wtRunModel(t, wtFixture(), "lab", "feature-a")
 	m, cmd := wtPress(t, m, wtEnterKey)
@@ -248,12 +252,13 @@ func TestWtWarnPhaseSetsWarnNotPhase(t *testing.T) {
 
 func TestWtOutcomes(t *testing.T) {
 	for _, tc := range []struct {
-		name       string
-		err        error
-		wantStatus string
+		name             string
+		err              error
+		wantStatus, hint string
 	}{
-		{"error", errors.New("boom \x1b[31mred\x1b[0m"), "boom red — enter to retry"},
-		{"cancelled", fmt.Errorf("open: %w", context.Canceled), "cancelled"},
+		{"error", errors.New("boom \x1b[31mred\x1b[0m"), "boom red", "enter to retry"},
+		// Only the run's own cancel classifies: an error wrapping Canceled is a failure.
+		{"canceled error", fmt.Errorf("open: %w", context.Canceled), "open: context canceled", "enter to retry"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			stubOpenFn(t, func(context.Context, io.Writer, io.Writer, project.Config, project.ScriptRunner, project.OpenOptions) error {
@@ -262,13 +267,86 @@ func TestWtOutcomes(t *testing.T) {
 			m := wtRunModel(t, wtFixture(), "lab", "feature-a")
 			m, cmd := wtPress(t, m, wtEnterKey)
 			m, cmd = driveRun(t, m, cmd)
-			if m.run != nil || m.status != tc.wantStatus || isQuit(cmd) {
-				t.Errorf("run=%v status=%q quit=%v, want status %q", m.run, m.status, isQuit(cmd), tc.wantStatus)
+			if m.run != nil || m.status != tc.wantStatus || m.statusHint != tc.hint || isQuit(cmd) {
+				t.Errorf("run=%v status=%q hint=%q quit=%v, want %q / %q", m.run, m.status, m.statusHint, isQuit(cmd), tc.wantStatus, tc.hint)
 			}
-			if got := wtFrame(m); !strings.Contains(got, tc.wantStatus) {
+			if got := wtFrame(m); !strings.Contains(got, tc.wantStatus+" — "+tc.hint) {
 				t.Errorf("frame lacks status:\n%s", got)
 			}
 		})
+	}
+}
+
+func TestWtRetryHintSurvivesALongError(t *testing.T) {
+	long := "ssh: connect to host lab: " + strings.Repeat("x", 94)
+	stubOpenFn(t, func(context.Context, io.Writer, io.Writer, project.Config, project.ScriptRunner, project.OpenOptions) error {
+		return errors.New(long)
+	})
+	m := wtRunModel(t, wtFixture(), "lab", "feature-a")
+	m, _ = wtUpdate(m, tea.WindowSizeMsg{Width: 50, Height: 20})
+	m, cmd := wtPress(t, m, wtEnterKey)
+	m, _ = driveRun(t, m, cmd)
+	lines := strings.Split(m.View().Content, "\n")
+	last := lines[len(lines)-1]
+	if w := visibleWidth(last); w != 50 || !strings.HasSuffix(stripANSI(last), " — enter to retry") {
+		t.Errorf("%d cells, hint cut off: %q", w, stripANSI(last))
+	}
+}
+
+func TestWtExecCancelledFlag(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		cancelBefore bool
+		cancelDuring bool
+		err          error
+		want         bool
+	}{
+		{"killed after cancel", false, true, errKilled, true},
+		{"failure without cancel", false, false, errKilled, false},
+		{"success after cancel", false, true, nil, false},
+		{"cancel before start", true, false, nil, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newWtRun(1)
+			if tc.cancelBefore {
+				r.cancel()
+			}
+			r.exec(func(context.Context, func(string), io.Writer, io.Writer) error {
+				if tc.cancelDuring {
+					r.cancel()
+				}
+				return tc.err
+			})
+			if res := <-r.done; res.cancelled != tc.want {
+				t.Errorf("cancelled = %v, want %v (err %v)", res.cancelled, tc.want, res.err)
+			}
+		})
+	}
+}
+
+// A successful open whose stderr carried a warning stays open on it; enter
+// re-runs the idempotent open, esc closes.
+func TestWtOpenWarnStaysOpen(t *testing.T) {
+	var calls int
+	stubOpenFn(t, func(_ context.Context, _, se io.Writer, _ project.Config, _ project.ScriptRunner, _ project.OpenOptions) error {
+		calls++
+		_, _ = io.WriteString(se, "og project: could not switch to tmux-og\n")
+		return nil
+	})
+	m := wtRunModel(t, wtFixture(), "lab", "feature-a")
+	m, cmd := wtPress(t, m, wtEnterKey)
+	m, cmd = driveRun(t, m, cmd)
+	want := "og project: could not switch to tmux-og — esc to close"
+	if isQuit(cmd) || m.run != nil || !strings.Contains(wtFrame(m), want) {
+		t.Fatalf("quit=%v status %q hint %q\n%s", isQuit(cmd), m.status, m.statusHint, wtFrame(m))
+	}
+	if again, cmd := wtPress(t, m, wtEnterKey); again.run == nil || cmd == nil {
+		t.Error("enter did not re-run the open")
+	} else if _, cmd = driveRun(t, again, cmd); isQuit(cmd) || calls != 2 {
+		t.Errorf("re-run: quit=%v calls=%d", isQuit(cmd), calls)
+	}
+	if _, cmd = wtPress(t, m, wtEscKey); !isQuit(cmd) {
+		t.Error("esc did not close")
 	}
 }
 
@@ -338,7 +416,7 @@ func TestWtSupervisorStopCancelsAndIsBounded(t *testing.T) {
 	go r.exec(func(ctx context.Context, _ func(string), _, _ io.Writer) error {
 		close(started)
 		<-ctx.Done()
-		return ctx.Err()
+		return errKilled
 	})
 	<-started
 	t0 := time.Now()
@@ -503,8 +581,8 @@ func TestWtOpenNativeWindowGone(t *testing.T) {
 	m := wtOpenRealModel(t, f)
 	m, cmd := wtPress(t, m, wtEnterKey)
 	m, cmd = driveRun(t, m, cmd)
-	if isQuit(cmd) || !strings.Contains(m.status, "window @7 is gone on lab") || !strings.HasSuffix(m.status, "enter to retry") {
-		t.Errorf("status %q", m.status)
+	if isQuit(cmd) || !strings.Contains(m.status, "window @7 is gone on lab") || m.statusHint != "enter to retry" {
+		t.Errorf("status %q hint %q", m.status, m.statusHint)
 	}
 	if f.has("/fake/og-remote-open") {
 		t.Error("pickup ran for a gone window")

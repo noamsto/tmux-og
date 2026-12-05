@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/noamsto/tmux-og/picker/probekit"
 )
@@ -14,11 +16,15 @@ import (
 // approvalTemplateMax is the raw template size, in bytes, the approval list can show in full.
 const approvalTemplateMax = 4096
 
+// approvalUnreviewable replaces a template the terminal cannot show byte for byte.
+const approvalUnreviewable = "(contains control or invisible characters — review on the host)"
+
 // approvalDigestFunc defines dg, the digest both approval scripts take of the listed JSON. The tool
-// is chosen once, so PendingApprovals and ApproveHooks on one host always agree.
+// is chosen once, so PendingApprovals and ApproveHooks on one host always agree. A host without
+// SHA-256 refuses: a checksum such as cksum's CRC32 can be forged to match an edited list.
 const approvalDigestFunc = `if command -v sha256sum >/dev/null 2>&1; then dg() { sha256sum | cut -d" " -f1; }
 elif command -v shasum >/dev/null 2>&1; then dg() { shasum -a 256 | cut -d" " -f1; }
-else dg() { cksum | cut -d" " -f1; }
+else echo "err|no-digest"; exit 0
 fi
 `
 
@@ -28,17 +34,20 @@ var approvalDigestRE = regexp.MustCompile(`^[0-9A-Za-z ]{1,80}$`)
 // pending hooks.
 var ErrApprovalsChanged = errors.New("pending hooks changed")
 
-// ApprovalCommand is one pending worktrunk hook command, sanitized for display.
+// ApprovalCommand is one pending worktrunk hook command. Phase and Name are sanitized for display;
+// Template is the raw template with tabs expanded and newlines kept, or approvalUnreviewable.
 type ApprovalCommand struct{ Phase, Name, Template string }
 
 // Approvals is the pending hook commands of one checkout and the digest that binds an approval to
-// exactly that list. TooLong marks a template cut at approvalTemplateMax, which must not be
-// approved from the list.
+// exactly that list. TooLong marks a template cut at approvalTemplateMax, and Unreviewable a field
+// holding a byte the list cannot show; neither list may be approved, since the digest covers bytes
+// the user never saw.
 type Approvals struct {
 	Host, RepoPath string
 	Commands       []ApprovalCommand
 	Digest         string
 	TooLong        bool
+	Unreviewable   bool
 }
 
 type approvalsList struct {
@@ -128,12 +137,15 @@ func approvalsScriptError(token, host string) error {
 		return fmt.Errorf("the checkout is gone on %s", host)
 	case "wt-not-found":
 		return fmt.Errorf("wt not found on %s", host)
+	case "no-digest":
+		return fmt.Errorf("no sha256 tool on %s — approve there with wt config approvals add", host)
 	}
 	return nil
 }
 
 // parseApprovals maps PendingApprovals' output to the pending commands. No remote byte reaches an
-// error, and every kept field passes the sanitizer.
+// error; a kept template is shown verbatim only when reviewable, and the other fields pass the
+// sanitizer.
 func parseApprovals(out, host, repoPath string) (Approvals, error) {
 	unreadable := fmt.Errorf("could not read pending hooks on %s", host)
 	var doc, digest []string
@@ -166,11 +178,51 @@ func parseApprovals(out, host, repoPath string) (Approvals, error) {
 		if len(c.Template) > approvalTemplateMax {
 			a.TooLong = true
 		}
+		if !approvalReviewable(c.Phase) || !approvalReviewable(c.Name) {
+			a.Unreviewable = true
+		}
+		tmpl := approvalUnreviewable
+		if approvalReviewable(c.Template) {
+			tmpl = strings.ReplaceAll(truncateRunes(c.Template, approvalTemplateMax), "\t", "    ")
+		} else {
+			a.Unreviewable = true
+		}
 		a.Commands = append(a.Commands, ApprovalCommand{
 			Phase:    probekit.SanitizeStatusText(c.Phase),
 			Name:     probekit.SanitizeStatusText(c.Name),
-			Template: probekit.SanitizeText(c.Template, approvalTemplateMax),
+			Template: tmpl,
 		})
 	}
 	return a, nil
+}
+
+// approvalReviewable reports whether a terminal shows every byte of s: no control (bar tab and
+// newline), format, bidi or line/paragraph-separator rune. json.Unmarshal turns invalid UTF-8 and
+// lone surrogates into U+FFFD, so that rune stands for bytes the user would not see. A space other
+// than U+0020 looks like one but does not split shell words, so the shown text would read
+// differently from what runs.
+func approvalReviewable(s string) bool {
+	if !utf8.ValidString(s) {
+		return false
+	}
+	for _, r := range s {
+		switch {
+		case r == '\t' || r == '\n':
+		case unicode.IsControl(r), r == utf8.RuneError, r == '\u2028', r == '\u2029',
+			unicode.Is(unicode.Cf, r), unicode.Is(unicode.Bidi_Control, r),
+			unicode.Is(unicode.Zs, r) && r != ' ':
+			return false
+		}
+	}
+	return true
+}
+
+func truncateRunes(s string, n int) string {
+	for i := range s {
+		if n == 0 {
+			return s[:i]
+		}
+		n--
+	}
+	return s
 }

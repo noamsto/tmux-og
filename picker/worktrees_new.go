@@ -175,12 +175,12 @@ func (m wtModel) newApproveKey(key string) (tea.Model, tea.Cmd) {
 	switch key {
 	case "ctrl+j", "down":
 		_, lines, listH := m.approveGeom()
-		nw.scroll = min(nw.scroll+1, max(len(lines)-listH, 0))
+		nw.scroll = min(nw.scroll+1, max(len(lines)-max(listH, 1), 0))
 		m.markSeen()
 	case "ctrl+k", "up":
 		nw.scroll = max(nw.scroll-1, 0)
 	case "a":
-		if nw.approvals.TooLong || !nw.seenEnd {
+		if nw.approvals.TooLong || nw.approvals.Unreviewable || !m.approveFits() || !nw.seenEnd {
 			return m, nil
 		}
 		return m.startApprove()
@@ -190,9 +190,19 @@ func (m wtModel) newApproveKey(key string) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// markSeen latches seenEnd once the list's last line is on screen.
+// wtApproveMinWidth is the narrowest popup the approval list is reviewed in.
+const wtApproveMinWidth = 8
+
+// approveFits reports whether the popup draws at least one list row at a
+// readable width.
+func (m wtModel) approveFits() bool {
+	_, _, listH := m.approveGeom()
+	return listH >= 1 && m.width >= wtApproveMinWidth
+}
+
+// markSeen latches seenEnd once the list's last line is drawn on screen.
 func (m *wtModel) markSeen() {
-	if m.nw == nil || m.nw.stage != nwApprove {
+	if m.nw == nil || m.nw.stage != nwApprove || !m.approveFits() {
 		return
 	}
 	if _, lines, listH := m.approveGeom(); m.nw.scroll+listH >= len(lines) {
@@ -200,6 +210,18 @@ func (m *wtModel) markSeen() {
 		nw.seenEnd = true
 		m.nw = &nw
 	}
+}
+
+// clampApproveScroll keeps the list's scroll within the lines a resize left,
+// so a wider popup never scrolls past the end into a blank list.
+func (m *wtModel) clampApproveScroll() {
+	if m.nw == nil || m.nw.stage != nwApprove {
+		return
+	}
+	nw := *m.nw
+	_, lines, listH := m.approveGeom()
+	nw.scroll = min(nw.scroll, max(len(lines)-max(listH, 1), 0))
+	m.nw = &nw
 }
 
 func (m wtModel) newHost() wtNewHost {
@@ -249,13 +271,20 @@ func (m wtModel) startApprove() (wtModel, tea.Cmd) {
 
 // newDone maps a finished ^n run to the next stage. A run that created the
 // worktree reports it, whatever cancel was asked for meanwhile.
-func (m wtModel) newDone(err error) (wtModel, tea.Cmd) {
+func (m wtModel) newDone(res wtResult) (wtModel, tea.Cmd) {
 	nw := *m.nw
 	m.nw = &nw
+	err := res.err
 	switch nw.job {
 	case nwCreate:
-		if err == nil {
+		if err == nil && res.warn == "" {
 			return m, tea.Quit
+		}
+		// The new worktree is not in the cache yet: each outcome below that may
+		// have created it refreshes so its row appears.
+		if err == nil {
+			m.status, m.statusHint, m.nw = res.warn, "esc to close", nil
+			return m, m.refreshCmd()
 		}
 		if ae, ok := errors.AsType[*project.ApprovalNeededError](err); ok {
 			nw.approvals = project.Approvals{Host: ae.Host, RepoPath: ae.RepoPath}
@@ -263,17 +292,21 @@ func (m wtModel) newDone(err error) (wtModel, tea.Cmd) {
 		}
 		if ce, ok := errors.AsType[*project.CreatedError](err); ok {
 			what := "open failed: " + probekit.SanitizeStatusText(ce.Err.Error())
-			if errors.Is(ce.Err, context.Canceled) {
+			if res.cancelled {
 				what = "open cancelled"
 			}
-			m.status = "created " + nw.branch + " on " + m.newHost().host + "; " + what + " — enter on its row opens it"
-			m.nw = nil
-			// The new worktree is not in the cache yet: refresh so its row appears.
+			m.status = "created " + nw.branch + " on " + m.newHost().host + "; " + what
+			m.statusHint, m.nw = "enter on its row opens it", nil
 			return m, m.refreshCmd()
 		}
-		if errors.Is(err, context.Canceled) {
-			m.status = "cancelled — nothing was created"
-			m.nw = nil
+		if _, ok := errors.AsType[*project.CreateUnknownError](err); ok {
+			// wt switch may have finished: a retry could create it twice.
+			m.status = nw.branch + " may have been created on " + m.newHost().host + ": " + probekit.SanitizeStatusText(err.Error())
+			m.statusHint, m.nw = "its row appears after refresh", nil
+			return m, m.refreshCmd()
+		}
+		if res.cancelled {
+			m.status, m.nw = "cancelled — nothing was created", nil
 			return m, nil
 		}
 	case nwPending:
@@ -291,7 +324,7 @@ func (m wtModel) newDone(err error) (wtModel, tea.Cmd) {
 			return m.startPending()
 		}
 	}
-	if errors.Is(err, context.Canceled) {
+	if res.cancelled {
 		nw.stage, nw.err = nwHost, ""
 		m.status = "cancelled"
 		if nw.job == nwApproving {
@@ -323,10 +356,12 @@ func (m wtModel) renderNew() []string {
 		lines = m.note("new worktree " + m.nw.branch + " on " + m.newHost().host)
 	case nwApprove:
 		head, list, listH := m.approveGeom()
-		end := min(m.nw.scroll+listH, len(list))
+		end := min(m.nw.scroll+max(listH, 0), len(list))
 		lines = append(head, list[min(m.nw.scroll, end):end]...)
 	case nwErr:
-		lines = []string{" " + m.style(palette.Warn).Render(m.nw.err)}
+		for _, l := range wrapCells(m.nw.err, m.width-1, m.width-1) {
+			lines = append(lines, " "+m.style(palette.Warn).Render(l))
+		}
 	}
 	rows := make([]string, 0, h)
 	for i := 0; i < min(h, len(lines)); i++ {
@@ -406,15 +441,17 @@ func (m wtModel) approveGeom() (head, lines []string, listH int) {
 		if c.Name != "" {
 			text += " " + c.Name
 		}
-		for i, l := range wrapCells(text+": "+c.Template, m.width-1, m.width-3) {
-			if i == 0 {
-				lines = append(lines, " "+l)
-			} else {
-				lines = append(lines, "   "+l)
+		indent, first := " ", m.width-1
+		for seg := range strings.SplitSeq(text+": "+c.Template, "\n") {
+			for _, l := range wrapCells(seg, first, m.width-3) {
+				lines = append(lines, indent+l)
+				indent, first = "   ", m.width-3
 			}
 		}
 	}
-	return head, lines, max(m.newBodyHeight()-len(head), 1)
+	// Unfloored: the list may get no row at all, and markSeen must then never
+	// latch. renderNew draws exactly newBodyHeight rows, head first.
+	return head, lines, m.newBodyHeight() - len(head)
 }
 
 // wrapCells hard-wraps plain s into lines of at most first display cells,
@@ -454,21 +491,27 @@ func (m wtModel) renderNewHints() string {
 		line = hint("⏎", "create") + sep + hint("^j/^k", "move") + sep + hint("esc", "back")
 	case nwApprove:
 		a := m.nw.approvals
-		host := probekit.SanitizeStatusText(a.Host)
+		elsewhere := warn.Render(" — approve on " + probekit.SanitizeStatusText(a.Host) + " with wt config approvals add")
 		switch {
 		case a.TooLong:
-			line = warn.Render("a template is too long to review here — approve on " + host + " with wt config approvals add")
+			return fitWithSuffix(warn.Render("a template is too long to review here"), elsewhere, m.width)
+		case a.Unreviewable:
+			return fitWithSuffix(warn.Render("a hook holds control or invisible characters"), elsewhere, m.width)
+		case !m.approveFits():
+			line = warn.Render("popup too small to review the hooks")
 		case !m.nw.seenEnd:
 			line = warn.Render("scroll to review all "+strconv.Itoa(len(a.Commands))+" commands") + sep + hint("^j/^k", "scroll")
 		default:
-			line = hint("a", "approve on "+host+" and retry") + sep + hint("esc", "back")
+			line = hint("a", "approve on "+probekit.SanitizeStatusText(a.Host)+" and retry") + sep + hint("esc", "back")
 		}
 	case nwErr:
 		line = hint("enter", "retry") + sep + hint("esc", "back")
 	case nwRun:
 	}
 	if m.status != "" {
-		line = warn.Render(m.status) + sep + line
+		// The stage's key hints are reserved: the status is what truncates.
+		msg, sfx := m.renderStatus()
+		return fitWithSuffix(msg+sfx, sep+line, m.width)
 	}
 	return fitVisibleWidth(" "+line, m.width)
 }

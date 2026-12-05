@@ -796,3 +796,81 @@ func TestNewCreateWorktreeCancellation(t *testing.T) {
 		})
 	}
 }
+
+// A failure once the create script started may leave the worktree behind, so it is typed apart
+// from a failure before it; its text stays the failure's own.
+func TestNewCreateFailureAfterStartIsUnknown(t *testing.T) {
+	for name, tc := range map[string]struct {
+		create fakeReply
+		want   string
+	}{
+		"runner error":  {fakeFail("Connection reset\x1b[2J", errors.New("exit status 255")), "lab: exit status 255: Connection reset"},
+		"timeout":       {fakeFail("", context.DeadlineExceeded), "lab: context deadline exceeded: "},
+		"create failed": {fakeOut("err|create-failed\n"), "wt switch failed on lab (a repo with unapproved project hooks needs 'wt config approvals add' on that host)"},
+		"no worktree":   {fakeOut(newPorcelain("/srv/wt/other", "feat/other")), "the worktree was not created"},
+		"unsafe path":   {fakeOut(newPorcelain("/srv/wt/$(evil)", "feat/x")), "refusing an unsafe worktree path on lab"},
+		"relative path": {fakeOut(newPorcelain("wt/created", "feat/x")), "refusing an unsafe worktree path on lab"},
+		"no output":     {fakeOut(""), "the worktree was not created"},
+		"unknown token": {fakeOut("err|secret-remote-bytes\n"), "wt failed on lab"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFakeTmux(t)
+			f.on([]string{"ssh"}, prepScriptMark, fakeOut(prepScriptMark+"\n"))
+			f.on([]string{"ssh"}, createScriptMark, tc.create)
+			o := newOpener(io.Discard, io.Discard, Config{}, f, OpenOptions{Branch: "feat/x", Phase: func(string) {}})
+			_, err := o.createWorktree(context.Background(), "lab", "/srv/tmux-og")
+			unknown, ok := errors.AsType[*CreateUnknownError](err)
+			if !ok || unknown.Host != "lab" || unknown.Branch != "feat/x" {
+				t.Fatalf("err = %v, CreateUnknownError %+v %v", err, unknown, ok)
+			}
+			if err == nil {
+				t.Fatal("err = nil")
+			}
+			if err.Error() != tc.want || unknown.Err.Error() != tc.want {
+				t.Errorf("error text = %q, want %q", err.Error(), tc.want)
+			}
+			if _, created := errors.AsType[*CreatedError](err); created {
+				t.Error("a create of unknown outcome is typed CreatedError")
+			}
+		})
+	}
+	if !errors.Is(&CreateUnknownError{Err: context.DeadlineExceeded}, context.DeadlineExceeded) {
+		t.Error("CreateUnknownError does not unwrap to its cause")
+	}
+}
+
+// A failure before the create script starts created nothing and stays untyped.
+func TestNewFailureBeforeCreateIsNotUnknown(t *testing.T) {
+	for name, prep := range map[string]fakeReply{
+		"prep runner error": fakeFail("", errors.New("exit status 255")),
+		"fetch failed":      fakeOut("err|fetch-failed\n"),
+		"approval needed":   fakeOut("err|approval-needed\n"),
+	} {
+		f := newFakeTmux(t)
+		f.on([]string{"ssh"}, prepScriptMark, prep)
+		o := newOpener(io.Discard, io.Discard, Config{}, f, OpenOptions{Branch: "feat/x", Phase: func(string) {}})
+		_, err := o.createWorktree(context.Background(), "lab", "/srv/tmux-og")
+		if _, ok := errors.AsType[*CreateUnknownError](err); err == nil || ok {
+			t.Errorf("%s: err = %v, want a plain failure", name, err)
+		}
+	}
+}
+
+func TestNewCreateUnknownKeepsTheCLIText(t *testing.T) {
+	x := newNewFixture(t, newLabProbe("trunk"))
+	x.opt.Host = "lab"
+	x.onCreate(newPorcelain("/srv/wt/$(evil)", "feat/x"))
+	err := RunNew(context.Background(), &x.stdout, &x.stderr, Config{BridgeHosts: []string{"lab"}}, x.f, x.opt)
+	if _, ok := errors.AsType[*CreateUnknownError](err); !ok {
+		t.Fatalf("RunNew error = %v, want a CreateUnknownError", err)
+	}
+	y := newNewFixture(t, newLabProbe("trunk"))
+	y.opt.Host = "lab"
+	y.onCreate(newPorcelain("/srv/wt/$(evil)", "feat/x"))
+	if code := y.run(); code != 1 {
+		t.Fatalf("exit %d, want 1", code)
+	}
+	if got, want := y.stderr.String(), "og project: refusing an unsafe worktree path on lab\n"; got != want {
+		t.Errorf("New printed %q, want %q", got, want)
+	}
+}

@@ -41,6 +41,18 @@ func (e *CreatedError) Error() string { return e.Err.Error() }
 
 func (e *CreatedError) Unwrap() error { return e.Err }
 
+// CreateUnknownError is a failure once the create script had started: the runner, its timeout or
+// the parse of its output failed while wt switch may have created Branch's worktree on Host anyway,
+// so a caller must not offer a blind retry. Its text is the failure's own.
+type CreateUnknownError struct {
+	Host, Branch string
+	Err          error
+}
+
+func (e *CreateUnknownError) Error() string { return e.Err.Error() }
+
+func (e *CreateUnknownError) Unwrap() error { return e.Err }
+
 // NewOptions selects the branch New creates a worktree for, on which host, and carries its seams.
 type NewOptions struct {
 	Branch      string
@@ -192,16 +204,17 @@ func (o *opener) createWorktree(ctx context.Context, host, repoPath string) (str
 		return "", err
 	}
 	o.opt.Phase("create")
+	unknown := func(err error) error { return &CreateUnknownError{Host: host, Branch: o.opt.Branch, Err: err} }
 	// Once started, wt switch is never group-killed half-way: the create ignores the caller's cancel.
 	if out, err = o.runNewScript(context.WithoutCancel(ctx), host, argv, create); err != nil {
-		return "", err
+		return "", unknown(err)
 	}
 	path, err := parseNewWorktree(out, o.opt.Branch, host)
 	if err != nil {
-		return "", err
+		return "", unknown(err)
 	}
 	if !SafePath(path) {
-		return "", fmt.Errorf("refusing an unsafe worktree path on %s", host)
+		return "", unknown(fmt.Errorf("refusing an unsafe worktree path on %s", host))
 	}
 	return path, nil
 }

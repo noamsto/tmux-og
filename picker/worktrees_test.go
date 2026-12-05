@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -202,6 +203,56 @@ func TestWtTabCycleAndChip(t *testing.T) {
 	}
 	if got, want := stripANSI(renderScopeChip(m.scope, hostColorFunc(m.opts), nil)), "lab"; got != want {
 		t.Errorf("chip = %q", got)
+	}
+}
+
+// The chip is drawn after a leading space: it shows only when that space fits too.
+func TestWtScopeChipFitsWithLeadingSpace(t *testing.T) {
+	fixedWtCaches(t, wtFixture())
+	m := wtKey(t, newWt(t, testProjectKey, 100, 30), "tab", "tab") // lab
+	led := "› " + stripANSI(renderScopeChip(m.scope, hostColorFunc(m.opts), nil)) + " │ type to filter... "
+	for _, tc := range []struct {
+		width int
+		chip  bool
+	}{{1 + visibleWidth(led), true}, {visibleWidth(led), false}} {
+		m.width = tc.width
+		got := stripANSI(m.renderSearch())
+		if strings.Contains(got, "lab │") != tc.chip || visibleWidth(got) != tc.width {
+			t.Errorf("width %d: chip=%v, want %v: %q", tc.width, strings.Contains(got, "lab │"), tc.chip, got)
+		}
+	}
+}
+
+// Rows carry no host cell: a section scrolled past its header keeps the
+// header pinned as the first body line.
+func TestWtPinsTheCursorSectionHeader(t *testing.T) {
+	var wts []project.Worktree
+	for i := range 40 {
+		wts = append(wts, project.Worktree{Path: fmt.Sprintf("/w/b%02d", i), Branch: fmt.Sprintf("b%02d", i)})
+	}
+	fixedWtCaches(t, []project.HostCache{
+		wmCache("local", project.CacheOK, wmSnap(testProjectKey, "main", project.Worktree{Path: "/r", Branch: "main"})),
+		wmCache("lab", project.CacheOK, wmSnap(testProjectKey, "main", wts...)),
+	})
+	m := newWt(t, testProjectKey, 100, 20)
+	for range 38 {
+		m = wtKey(t, m, "down")
+	}
+	lines := strings.Split(wtFrame(m), "\n")
+	if len(lines) != 20 {
+		t.Fatalf("frame is %d lines, want 20", len(lines))
+	}
+	if strings.TrimSpace(lines[1]) != "lab" {
+		t.Errorf("first body line %q, want the lab header:\n%s", lines[1], wtFrame(m))
+	}
+	headers := 0
+	for _, l := range lines[1:18] {
+		if strings.TrimSpace(l) == "lab" {
+			headers++
+		}
+	}
+	if body := strings.Join(lines[1:18], "\n"); !strings.Contains(body, "▶ b37") || headers != 1 {
+		t.Errorf("cursor row missing or header drawn %d times:\n%s", headers, body)
 	}
 }
 

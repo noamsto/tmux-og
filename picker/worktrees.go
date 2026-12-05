@@ -87,6 +87,7 @@ type wtModel struct {
 	cursor int // index into the visible selectable rows (or keys)
 
 	status     string
+	statusHint string // the action status leads to, kept whole when the line truncates
 	client     string
 	remoteOpen string
 	now        func() time.Time
@@ -298,6 +299,7 @@ func (m wtModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height, m.ready = msg.Width, msg.Height, true
+		m.clampApproveScroll()
 		m.markSeen()
 	case wtLocalMsg:
 		m.local = parseLocalRead(msg.out)
@@ -318,7 +320,7 @@ func (m wtModel) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if m.run != nil {
 		return m.handleRunKey(key)
 	}
-	m.status = ""
+	m.status, m.statusHint = "", ""
 	if m.nw != nil {
 		return m.handleNewKey(key)
 	}
@@ -428,7 +430,7 @@ func (m wtModel) renderSearch() string {
 	row := icon + queryStr
 	if chip := renderScopeChip(m.scope, hostColorFunc(m.opts), lipgloss.Color(m.colorHex(palette.Highlight))); chip != "" {
 		// Dropped, never truncated: the query being typed outranks it.
-		if led := icon + chip + dim.Render(" │ ") + queryStr; visibleWidth(led) <= m.width {
+		if led := icon + chip + dim.Render(" │ ") + queryStr; 1+visibleWidth(led) <= m.width {
 			row = led
 		}
 	}
@@ -440,7 +442,8 @@ func (m wtModel) renderHints() string {
 		return m.renderRunStatus()
 	}
 	if m.status != "" {
-		return fitVisibleWidth(" "+m.style(palette.Warn).Render(m.status), m.width)
+		msg, sfx := m.renderStatus()
+		return fitWithSuffix(msg, sfx, m.width)
 	}
 	dim, key := m.style(palette.Dim), m.style(palette.Accent)
 	hint := func(k, desc string) string { return key.Render(k) + dim.Render(" "+desc) }
@@ -451,16 +454,39 @@ func (m wtModel) renderHints() string {
 	return fitVisibleWidth(" "+strings.Join(parts, dim.Render(" · ")), m.width)
 }
 
+// renderStatus is the status message and its hint suffix, both styled.
+func (m wtModel) renderStatus() (msg, sfx string) {
+	warn := m.style(palette.Warn)
+	if m.statusHint != "" {
+		sfx = warn.Render(" — " + m.statusHint)
+	}
+	return warn.Render(m.status), sfx
+}
+
+// renderBody windows the body around the cursor. Rows carry no host cell, so
+// when the cursor's section header has scrolled above the window it is pinned
+// as the first line, and the window shrinks by one.
 func (m wtModel) renderBody() []string {
 	h := m.bodyHeight()
-	lines, curLine := m.bodyLines()
-	start := max(curLine-h/2, 0)
-	if start+h > len(lines) {
-		start = max(len(lines)-h, 0)
+	lines, curLine, hdr := m.bodyLines()
+	window := func(h int) int {
+		start := max(curLine-h/2, 0)
+		if start+h > len(lines) {
+			start = max(len(lines)-h, 0)
+		}
+		return start
+	}
+	start := window(h)
+	pin := hdr >= 0 && hdr < start && h > 1
+	if pin {
+		start = max(window(h-1), hdr+1)
 	}
 	rows := make([]string, 0, h)
-	for i := start; i < min(start+h, len(lines)); i++ {
-		rows = append(rows, fitVisibleWidth(lines[i], m.width))
+	for i, l := range lines {
+		// hdr < start, so the pinned header is always the first row.
+		if (pin && i == hdr) || (i >= start && len(rows) < h) {
+			rows = append(rows, fitVisibleWidth(l, m.width))
+		}
 	}
 	for len(rows) < h {
 		rows = append(rows, fitVisibleWidth("", m.width))
@@ -472,31 +498,34 @@ func (m wtModel) note(s string) []string {
 	return []string{" " + m.style(palette.Dim).Render(s)}
 }
 
-// bodyLines is every body line, with the index of the cursor's line.
-func (m wtModel) bodyLines() (lines []string, curLine int) {
+// bodyLines is every body line, with the index of the cursor's line and of
+// its section header (-1 when there is none).
+func (m wtModel) bodyLines() (lines []string, curLine, curHdr int) {
 	if m.key == "" {
-		return m.keyLines()
+		lines, curLine = m.keyLines()
+		return lines, curLine, -1
 	}
 	if len(m.sections) == 0 {
-		return m.note("No worktrees of " + probekit.SanitizeStatusText(m.key) + " in the cache — run og project refresh"), 0
+		return m.note("No worktrees of " + probekit.SanitizeStatusText(m.key) + " in the cache — run og project refresh"), 0, -1
 	}
 	refs := m.refs()
 	if len(refs) == 0 {
-		return m.note("no matches"), 0
+		return m.note("no matches"), 0, -1
 	}
 	cells, widths := m.cells(refs)
-	lastSec := -1
+	lastSec, hdr, curHdr := -1, -1, -1
 	for i, r := range refs {
 		if r.sec != lastSec {
+			hdr = len(lines)
 			lines = append(lines, m.renderHeader(m.sections[r.sec]))
 			lastSec = r.sec
 		}
 		if i == m.cursor {
-			curLine = len(lines)
+			curLine, curHdr = len(lines), hdr
 		}
 		lines = append(lines, m.renderRow(m.sections[r.sec].rows[r.row], cells[i], widths, i == m.cursor))
 	}
-	return lines, curLine
+	return lines, curLine, curHdr
 }
 
 func (m wtModel) keyLines() (lines []string, curLine int) {

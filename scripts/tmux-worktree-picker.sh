@@ -27,15 +27,21 @@ TITLE=" Worktrees "
 
 HOST_ARGS=()
 [[ -n $CLIENT ]] && HOST_ARGS=(-t "$CLIENT")
-OPTS=$(tmux display -p "${HOST_ARGS[@]}" '#{@thm_overlay_1}|#{@picker_layout}|#{window_id}' 2>/dev/null || true)
+OPTS=$(tmux display -p "${HOST_ARGS[@]}" '#{@thm_overlay_1}|#{@picker_layout}|#{window_id}|#{session_id}' 2>/dev/null || true)
 BORDER_FG=${OPTS%%|*}
 [[ -n $BORDER_FG ]] || BORDER_FG="#7f849c"
 REST=${OPTS#*|}
 HEIGHT=85%
 [[ ${REST%%|*} == list ]] && HEIGHT=60%
+IDS=${REST#*|}
+[[ $IDS == "$REST" ]] && IDS=""
 HOST_WINDOW=""
-[[ -n $CLIENT ]] && HOST_WINDOW=${REST#*|}
-[[ $HOST_WINDOW == "$REST" ]] && HOST_WINDOW=""
+[[ -n $CLIENT ]] && HOST_WINDOW=${IDS%%|*}
+SESSION_ID=${IDS#*|}
+[[ $SESSION_ID == "$IDS" ]] && SESSION_ID=""
+# `og pick worktrees` passes no --current: the session the launcher runs in is
+# the current project's.
+[[ -z $CURRENT && $SESSION_ID =~ ^\$[0-9]+$ ]] && CURRENT=$SESSION_ID
 POPUP_CLIENT=()
 [[ -n $CLIENT ]] && POPUP_CLIENT=(-c "$CLIENT" -t "$CLIENT:")
 # $CURRENT is a session id ($N), so the picker's `show-options -t` cannot read
