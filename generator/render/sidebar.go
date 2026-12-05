@@ -119,8 +119,8 @@ func newSideRowPieces(base string) sideRowPieces {
 // The title is the elastic part: its budget is the inner width less the cells of
 // "N: ", charged only while the prefix is held (#{client_prefix}, measured), and
 // one cell for the ellipsis (#{=/N/…:} appends the marker after N cells,
-// measured). Line 2 has no index, so its budget is the inner width less the
-// frame and the ellipsis. A budget under
+// measured). Line 2 has no index, so its budget is the inner width less one cell
+// for the ellipsis (`side-status-width - 7`). A budget under
 // 2 hides it: a 0 limit means "no clip", a negative one keeps the tail, and 1
 // cell is only the ellipsis. Line 1 drops the repo tag when its segments alone
 // overflow the inner width and another segment remains, so the right end (age, PR
@@ -170,12 +170,12 @@ func sideRow(current bool) string {
 
 	// The title's leading space (reflow's rest after an issue id) is trimmed so
 	// the content edge alone positions it. Line 2 has no index, so its budget is
-	// the inner width less the frame and the ellipsis; line 1 charges the index.
+	// the inner width less one cell for the ellipsis; line 1 charges the index.
 	budgetFull := "#{e|-:#{side-status-width},7}"
 	budgetIdx := "#{e|-:" + budgetFull + ",#{w:" + idx + "}}"
-	// The one-row icon sits right after "N: " and its cell and following space are
-	// charged to the title. The probe is the icon without its colour restore, which
-	// has no width.
+	// The one-row icon sits right after the index (or at the content edge when it
+	// is released), and its cell and following space are charged to the title.
+	// The probe is the icon without its colour restore, which has no width.
 	iconProbe := "#{@window_icon_display}#{?#{@window_icon_display}, ,}"
 	iconDrawn := iconProbe + base
 	budget1 := "#{e|-:" + budgetIdx + ",#{e|+:#{w:" + sideZoom + "},#{w:" + iconProbe + "}}}"

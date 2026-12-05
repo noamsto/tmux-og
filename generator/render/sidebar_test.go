@@ -798,8 +798,8 @@ func TestSideStatusRowTitleClips(t *testing.T) {
 	if n := utf8.RuneCountInString(got); n > innerWidth {
 		t.Errorf("line 1 is %d cells, want <= %d: %q", n, innerWidth, got)
 	}
-	if n := utf8.RuneCountInString(title); n > innerWidth {
-		t.Errorf("line 2 is %d cells, want <= %d: %q", n, innerWidth, title)
+	if n := utf8.RuneCountInString(title); n != innerWidth {
+		t.Errorf("line 2 is %d cells, want exactly %d: %q", n, innerWidth, title)
 	}
 	if !strings.HasSuffix(title, "…") || strings.Contains(title, strings.Repeat("x", 100)) {
 		t.Errorf("title not clipped with an ellipsis: %q", title)
