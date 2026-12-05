@@ -129,10 +129,21 @@ setup() {
 		printf '#!/bin/sh\nexit 0\n' >"$FAKEBIN/$stub"
 	done
 
-	# Stub `wt`: records its argv and creates the branch from --base through
-	# git worktree add. ${branch##*/} keeps the worktree path flat.
+	# Stub `wt`: answers the approvals pre-check from $WT_APPROVAL_JSON (logged to
+	# WT_CFG_LOG, so WT_LOG holds only switch calls), records its argv and creates
+	# the branch from --base through git worktree add. ${branch##*/} keeps the
+	# worktree path flat.
 	cat >"$FAKEBIN/wt" <<-'EOF'
 		#!/bin/sh
+		if [ "$1 $2 $3" = "config approvals list" ]; then
+			printf '%s\n' "$*" >>"$WT_CFG_LOG"
+			if [ -n "${WT_APPROVAL_JSON:-}" ]; then
+				printf '%s\n' "$WT_APPROVAL_JSON"
+			else
+				printf '%s\n' '{"state": "no_commands", "commands": [], "stale": []}'
+			fi
+			exit 0
+		fi
 		printf '%s\n' "$*" >>"$WT_LOG"
 		printf 'TMUX=%s|PANE=%s\n' "${TMUX:-}" "${TMUX_PANE:-}" >>"$WT_ENV_LOG"
 		[ "$1" = switch ] || exit 1
@@ -155,6 +166,8 @@ setup() {
 
 	export WT_LOG=$D/wt.log
 	: >"$WT_LOG"
+	export WT_CFG_LOG=$D/wt-cfg.log
+	: >"$WT_CFG_LOG"
 	export WT_ENV_LOG=$D/wt-env.log
 	: >"$WT_ENV_LOG"
 	# origin has tip2; the host's clone is at tip1 (local main and origin/main stale).
@@ -277,4 +290,15 @@ wait_hub_mirrors() {
 	run ! grep -q -- '--no-hooks' "$WT_LOG"
 	run ! grep -q -- '--yes' "$WT_LOG"
 	grep -q -- '--base origin/main' "$WT_LOG"
+}
+
+@test "new refuses a repo with unapproved project hooks before any switch" {
+	WT_APPROVAL_JSON='{"state": "approval_required", "commands": [{"phase": "pre-start", "name": "setup", "template": "true", "approved": false}], "stale": []}' \
+		run bash "$SHIM" new feat/unapproved --project demo --host lab
+	[ "$status" -eq 1 ]
+	[[ $output == *"has unapproved worktrunk project hooks"* ]]
+	grep -q -- 'config approvals list --format=json' "$WT_CFG_LOG"
+	run ! grep -q switch "$WT_LOG"
+	[ ! -e "$D/repo.worktree-unapproved" ]
+	run ! git -C "$D/repo" rev-parse --verify -q refs/heads/feat/unapproved
 }

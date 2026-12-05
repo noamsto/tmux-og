@@ -11,11 +11,24 @@ import (
 	"time"
 )
 
-// newScriptTimeout bounds the create script: it fetches over the network and runs the host's
-// blocking worktrunk hooks (pre-switch/pre-start), so it gets far more time than the routing
-// scripts' remoteScriptTimeout. The fetch keeps its own 60 s cap inside the script where timeout(1)
-// is present.
+// newScriptTimeout bounds each of the prep and create scripts: the prep fetches over the network and
+// the create runs the host's blocking worktrunk hooks (pre-switch/pre-start), so each gets far more
+// time than the routing scripts' remoteScriptTimeout. The fetch keeps its own 60 s cap inside the
+// prep where timeout(1) is present.
 const newScriptTimeout = 10 * time.Minute
+
+// ErrApprovalNeeded matches an *ApprovalNeededError under errors.Is.
+var ErrApprovalNeeded = errors.New("unapproved worktrunk project hooks")
+
+// ApprovalNeededError reports a checkout whose worktrunk project hooks are unapproved on its host,
+// so a non-interactive wt switch there would refuse to create the worktree.
+type ApprovalNeededError struct{ Host, RepoPath string }
+
+func (e *ApprovalNeededError) Error() string {
+	return e.Host + ": " + clean(e.RepoPath) + " has unapproved worktrunk project hooks — approve them there with 'wt config approvals add' (or from the worktree picker), then re-run"
+}
+
+func (*ApprovalNeededError) Unwrap() error { return ErrApprovalNeeded }
 
 // NewOptions selects the branch New creates a worktree for, on which host, and carries its seams.
 type NewOptions struct {
@@ -129,7 +142,6 @@ func (o *opener) new(ctx context.Context) error {
 			return err
 		}
 	}
-	o.opt.Phase("create")
 	path, err := o.createWorktree(ctx, host, repoPath)
 	if err != nil {
 		return err
@@ -138,22 +150,37 @@ func (o *opener) new(ctx context.Context) error {
 	return o.openRoute(ctx, p, Route{Host: host, Path: path}, remoteOpen)
 }
 
-// createWorktree runs the create script on host and returns the worktree path git reports. A
-// created worktree is never rolled back: creation order is create then open (design 7).
+// createWorktree runs the prep script then the create script on host and returns the worktree path
+// git reports. A created worktree is never rolled back: creation order is create then open (design
+// 7).
 func (o *opener) createWorktree(ctx context.Context, host, repoPath string) (string, error) {
-	script, err := newWorktreeScript(repoPath, o.opt.Branch)
+	prep, err := newPrepScript(repoPath)
 	if err != nil {
 		return "", err
 	}
-	ctx, cancel := context.WithTimeout(ctx, newScriptTimeout)
-	defer cancel()
+	create, err := newCreateScript(repoPath, o.opt.Branch)
+	if err != nil {
+		return "", err
+	}
 	argv := []string{"sh", "-s"}
 	if host != LocalHost {
 		argv = remoteScriptArgv(host)
 	}
-	out, stderr, err := o.r.RunScript(ctx, argv, script)
+	out, err := o.runNewScript(ctx, host, argv, prep)
 	if err != nil {
-		return "", fmt.Errorf("%s: %w: %s", host, err, clean(stderr))
+		return "", err
+	}
+	if err := parsePrep(out, host, repoPath); err != nil {
+		return "", err
+	}
+	// A cancel that lands as the prep exits must still create nothing.
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	o.opt.Phase("create")
+	// Once started, wt switch is never group-killed half-way: the create ignores the caller's cancel.
+	if out, err = o.runNewScript(context.WithoutCancel(ctx), host, argv, create); err != nil {
+		return "", err
 	}
 	path, err := parseNewWorktree(out, o.opt.Branch, host)
 	if err != nil {
@@ -165,31 +192,97 @@ func (o *opener) createWorktree(ctx context.Context, host, repoPath string) (str
 	return path, nil
 }
 
-// newWorktreeScript creates branch from the host's freshly fetched origin/<default branch> and runs
-// the host's worktrunk hooks (TMUX/TMUX_PANE unset so a tmux post-switch hook stays out of the way).
-// The remote symbolic-ref output is validated inside the script before any fetch, and only ever
-// expanded as "$d"; the branch passed SafeBranch in Go and is quoted here.
-func newWorktreeScript(repo, branch string) (string, error) {
-	if !SafePath(repo) || !SafeBranch(branch) {
-		return "", errors.New("unsafe worktree script argument")
+func (o *opener) runNewScript(ctx context.Context, host string, argv []string, script string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, newScriptTimeout)
+	defer cancel()
+	out, stderr, err := o.r.RunScript(ctx, argv, script)
+	if err != nil {
+		return "", fmt.Errorf("%s: %w: %s", host, err, clean(stderr))
 	}
-	return `repo=` + shQuote(repo) + `
-branch=` + shQuote(branch) + `
-cd "$repo" 2>/dev/null || { echo "err|repo-missing"; exit 0; }
+	return out, nil
+}
+
+// newScriptPreamble enters $repo, finds wt and resolves the host's default branch into d. The
+// remote symbolic-ref output is validated here, before any fetch or wt call, and only ever expanded
+// as "$d".
+const newScriptPreamble = `cd "$repo" 2>/dev/null || { echo "err|repo-missing"; exit 0; }
 wt_bin=$(command -v wt 2>/dev/null || echo /etc/profiles/per-user/$(id -un)/bin/wt)
 [ -x "$wt_bin" ] || { echo "err|wt-not-found"; exit 0; }
 d=$(git symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null); d=${d#origin/}; [ -n "$d" ] || d=main
 case "$d" in *[!A-Za-z0-9._/-]*) echo "err|bad-default-branch"; exit 0;; esac
 git check-ref-format --branch "$d" >/dev/null 2>&1 || { echo "err|bad-default-branch"; exit 0; }
+`
+
+// newPrepScript is the cancellable half of creation: it refuses a repo with unapproved worktrunk
+// project hooks, which a non-interactive wt switch cannot prompt for, then fetches the host's
+// origin/<default branch> with every credential prompt refused. The approval match is on the state
+// field itself: a template quoting that text carries its quotes escaped as \" in the JSON, and an
+// older wt without --format prints nothing that matches.
+func newPrepScript(repo string) (string, error) {
+	if !SafePath(repo) {
+		return "", errors.New("unsafe worktree script argument")
+	}
+	return `repo=` + shQuote(repo) + "\n" + newScriptPreamble +
+		`a=$("$wt_bin" config approvals list --format=json 2>/dev/null </dev/null)
+case "$a" in *'"state": "approval_required"'*|*'"state":"approval_required"'*) echo "err|approval-needed"; exit 0;; esac
 t=; command -v timeout >/dev/null 2>&1 && t="timeout 60"
 GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=true SSH_ASKPASS=true SSH_ASKPASS_REQUIRE=never GCM_INTERACTIVE=never $t git fetch origin "+refs/heads/$d:refs/remotes/origin/$d" >/dev/null 2>&1 </dev/null || { echo "err|fetch-failed"; exit 0; }
-# TMUX/TMUX_PANE are unset so a tmux post-switch hook guarded by '[ -z "$TMUX" ]' stays out of the
-# way — the routing's openRoute owns the window. wt cannot prompt to approve an unapproved project
-# hook here, so a repo with one must be approved beforehand; an approved project hook runs.
+echo "ok|fetched"
+`, nil
+}
+
+// newCreateScript creates branch from the origin/<default branch> the prep fetched and runs the
+// host's worktrunk hooks. Hangup and a broken pipe are ignored (and inherited by wt), so a caller
+// that goes away mid-create never cuts wt switch short. TMUX/TMUX_PANE are unset so a tmux
+// post-switch hook guarded by '[ -z "$TMUX" ]' stays out of the way: openRoute owns the window.
+// The branch passed SafeBranch in Go and is quoted here.
+func newCreateScript(repo, branch string) (string, error) {
+	if !SafePath(repo) || !SafeBranch(branch) {
+		return "", errors.New("unsafe worktree script argument")
+	}
+	return `repo=` + shQuote(repo) + `
+branch=` + shQuote(branch) + "\n" + newScriptPreamble + `trap "" HUP PIPE
 unset TMUX TMUX_PANE
 "$wt_bin" switch -c "$branch" --base "origin/$d" --no-cd >/dev/null 2>&1 </dev/null || { echo "err|create-failed"; exit 0; }
 git worktree list --porcelain 2>/dev/null
 `, nil
+}
+
+// parsePrep maps the prep script's output to nil once it fetched, or to a fixed error naming host;
+// an unknown remote value is never echoed back.
+func parsePrep(out, host, repoPath string) error {
+	for line := range strings.SplitSeq(out, "\n") {
+		if line == "ok|fetched" {
+			return nil
+		}
+		msg, ok := strings.CutPrefix(line, "err|")
+		if !ok {
+			continue
+		}
+		if msg == "approval-needed" {
+			return &ApprovalNeededError{Host: host, RepoPath: repoPath}
+		}
+		return newScriptError(msg, host)
+	}
+	return fmt.Errorf("wt failed on %s", host)
+}
+
+// newScriptError renders a new-worktree script's fixed err| reason.
+func newScriptError(msg, host string) error {
+	switch msg {
+	case "wt-not-found":
+		return fmt.Errorf("wt not found on %s", host)
+	case "bad-default-branch":
+		return fmt.Errorf("refusing to create on %s: its default branch is not a safe name", host)
+	case "fetch-failed":
+		return fmt.Errorf("git fetch failed on %s", host)
+	case "create-failed":
+		return fmt.Errorf("wt switch failed on %s (a repo with unapproved project hooks needs 'wt config approvals add' on that host)", host)
+	case "repo-missing":
+		return fmt.Errorf("the checkout is gone on %s", host)
+	default:
+		return fmt.Errorf("wt failed on %s", host)
+	}
 }
 
 // parseNewWorktree maps the create script's output to the created worktree path, or to a fixed
@@ -198,20 +291,7 @@ func parseNewWorktree(out, branch, host string) (string, error) {
 	candidate := ""
 	for line := range strings.SplitSeq(out, "\n") {
 		if msg, ok := strings.CutPrefix(line, "err|"); ok {
-			switch msg {
-			case "wt-not-found":
-				return "", fmt.Errorf("wt not found on %s", host)
-			case "bad-default-branch":
-				return "", fmt.Errorf("refusing to create on %s: its default branch is not a safe name", host)
-			case "fetch-failed":
-				return "", fmt.Errorf("git fetch failed on %s", host)
-			case "create-failed":
-				return "", fmt.Errorf("wt switch failed on %s (a repo with unapproved project hooks needs 'wt config approvals add' on that host)", host)
-			case "repo-missing":
-				return "", fmt.Errorf("the checkout is gone on %s", host)
-			default:
-				return "", fmt.Errorf("wt failed on %s", host)
-			}
+			return "", newScriptError(msg, host)
 		}
 		switch {
 		case strings.HasPrefix(line, "worktree "):
