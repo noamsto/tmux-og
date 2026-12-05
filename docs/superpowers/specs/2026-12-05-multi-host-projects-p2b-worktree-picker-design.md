@@ -94,17 +94,16 @@ existing golden and scope tests pin it.
     found with the same local read as the badges (below), never with ssh.
 - **Badges:** one local `tmux list-windows -a` read, started from `Init` off the
   first-frame path and merged when it lands. It takes, per window:
-  - for local windows: `@git_root`, `@pr_number`/`@pr_glyph`/`@pr_url` and `@issue_url`/`@issue_branch`;
-  - for mirror windows: `@bridge_host`, `@bridge_dir`, `@bridge_pr_*` and
-    `@bridge_issue_*`;
+  - for local windows: `@git_root`, `@issue_id` and `@pr_number`;
+  - for mirror windows: `@bridge_host`, `@bridge_dir`, `@bridge_issue_id` and
+    `@bridge_pr_number`;
   - plus the session-scoped `@og_project`, to find the hub.
 
   A local window's badge applies to the local row whose path equals its
   `@git_root`. A mirror's badge applies to the row whose (host, path) equals
   (`@bridge_host`, `@bridge_dir`). The read also upgrades a remote row's open
   state to `open` when a hub mirror exists for it. All values pass
-  `probekit.SanitizeStatusText` (badges and titles through `DisplayName`)
-  before any width math. Formats are `|`-delimited with the free-form field
+  `probekit.SanitizeStatusText` before any width math. Formats are `|`-delimited with the free-form field
   last (`tmuxformat`).
 - **Sanitising:** every cache-derived string (host, branch, path, session) goes
   through `probekit.DisplayName` or `SanitizeStatusText` before render. The cache
@@ -341,17 +340,20 @@ Design:
   - It `cd`s into the `SafePath`-validated repo and captures
     `j=$(wt config approvals list --format=json | head -c 65536 | tr -d "\n")`.
   - It prints `json|$j` and `digest|<d>`, where `<d>` is the first field of
-    `sha256sum`, else `shasum -a 256`, else `cksum`, over `printf "%s" "$j"`:
+    `sha256sum`, else `shasum -a 256` (with neither the prelude prints
+    `err|no-digest` and the picker refuses), over `printf "%s" "$j"`:
     the exact bytes Go parses.
   - A truncated document fails to parse and is an error, so the user can never
     approve something cut off.
   - Go parses the JSON with `encoding/json` and keeps the `approved == false`
-    commands. `phase` and `name` pass `probekit.SanitizeStatusText`; a
-    `template` gets the same control and escape stripping without the 200-rune
-    cap (see the sub-state below): `probekit` gains
-    `SanitizeText(s, maxRunes)`, and `SanitizeStatusText` becomes
-    `SanitizeText(s, StatusTextMaxRunes)` with byte-identical output (its tests
-    pin it). Whitespace runs, newlines included, still collapse to one space.
+    commands. `phase` and `name` pass `probekit.SanitizeStatusText` for
+    display. `approvalReviewable` marks the list `Unreviewable` when any raw
+    phase, name or template holds invalid UTF-8, U+FFFD, a control other than
+    tab or newline, a `unicode.Cf` rune, a bidi control, U+2028/2029 or a `Zs`
+    space other than U+0020: a stripped or invisible byte would let the list
+    show different text from what `add --yes` approves. A reviewable template is
+    shown verbatim (tabs expanded to 4 spaces, newlines kept, no 200-rune cap); an
+    unreviewable one is replaced by a fixed placeholder.
   - The digest must match `^[0-9A-Za-z ]{1,80}$`, else the result is an error.
     Malformed JSON → `could not read pending hooks on <host>`, with no remote
     text echoed.
@@ -364,9 +366,7 @@ Design:
     review all N commands`, and `a` is a no-op.
   - A template wider than the popup wraps onto continuation lines (each line
     sized with `visibleWidth`) rather than truncating, so every byte that will
-    be approved is shown. The 200-rune `SanitizeStatusText` cap is not applied
-    to templates; the sanitiser's control and escape stripping is, under a
-    4096-byte per-template ceiling. A template above the ceiling makes the
+    be approved is shown, under a 4096-byte per-template ceiling. A template above the ceiling makes the
     list refuse approval: `a template is too long to review here — approve
     on <host> with wt config approvals add`.
   - Only the literal `a` key approves; esc and every other non-scroll key
