@@ -386,7 +386,11 @@ wait_for() {
 	local symroot
 	symroot="$TDIR/symroot"
 	mkdir -p "$symroot/.git"
-	ln -s "$TDIR/nowhere" "$symroot/.git/HEAD"
+	# A real target so the symlink is resolvable: were `! -L` dropped, the guard
+	# would read this branch instead of rejecting the symlinked HEAD.
+	printf 'ref: refs/heads/other\n' >"$TDIR/realhead"
+	ln -s "$TDIR/realhead" "$symroot/.git/HEAD"
+	symroot="$(physical "$symroot")"
 	tmux respawn-pane -k -t "$WIN" -c "$symroot"
 	tmux set -w -t "$WIN" @worktree "$symroot"
 	tmux set -w -t "$WIN" @git_root "$symroot"
