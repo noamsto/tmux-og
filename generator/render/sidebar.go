@@ -133,8 +133,10 @@ func newSideRowPieces(base string) sideRowPieces {
 // the ellipsis (#{=/N/…:} appends the marker after N cells). A budget under 2
 // hides it: a 0 limit means "no clip", a negative one keeps the tail, and 1 cell
 // is only the ellipsis. Line 1 drops the repo tag when its segments alone
-// overflow the inner width and another line-1 segment remains, so the PR chip is
-// not what the clip trims while a droppable repo tag remains. Whatever is left
+// overflow the inner width and another line-1 segment remains, so the repo tag
+// absorbs the overflow first: the clip trims the chip's last cell only once the
+// line still reaches the inner width after the drop — including the exact-fit
+// width, where the `> inner` drop test does not fire. Whatever is left
 // (codename, host, issue id, chip, a repo tag that is line 1's only segment, and
 // on a two-row card the icon, zoom marker and age) the clip trims to the inner
 // width.
