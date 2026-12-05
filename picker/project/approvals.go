@@ -14,7 +14,7 @@ import (
 // approvalTemplateMax is the raw template size, in bytes, the approval list can show in full.
 const approvalTemplateMax = 4096
 
-// approvalUnreviewable replaces a template that is not printable ASCII, tab and newline.
+// approvalUnreviewable replaces a template that approvalTemplateReviewable refuses.
 const approvalUnreviewable = "(contains control or non-ASCII characters — review on the host)"
 
 // approvalDigestFunc defines dg, the digest both approval scripts take of the listed JSON. The tool
@@ -33,7 +33,7 @@ var approvalDigestRE = regexp.MustCompile(`^[0-9A-Za-z ]{1,80}$`)
 var ErrApprovalsChanged = errors.New("pending hooks changed")
 
 // ApprovalCommand is one pending worktrunk hook command. Phase and Name are sanitized for display;
-// Template is the raw template with tabs expanded and newlines kept, or approvalUnreviewable.
+// Template is the raw template with newlines kept, or approvalUnreviewable.
 type ApprovalCommand struct{ Phase, Name, Template string }
 
 // Approvals is the pending hook commands of one checkout and the digest that binds an approval to
@@ -180,8 +180,8 @@ func parseApprovals(out, host, repoPath string) (Approvals, error) {
 			a.Unreviewable = true
 		}
 		tmpl := approvalUnreviewable
-		if approvalReviewable(c.Template) {
-			tmpl = strings.ReplaceAll(truncateRunes(c.Template, approvalTemplateMax), "\t", "    ")
+		if approvalTemplateReviewable(c.Template) {
+			tmpl = truncateRunes(c.Template, approvalTemplateMax)
 		} else {
 			a.Unreviewable = true
 		}
@@ -205,6 +205,13 @@ func approvalReviewable(s string) bool {
 		}
 	}
 	return true
+}
+
+// approvalTemplateReviewable is approvalReviewable without a tab and without a space ending a line.
+// The list pads rows with spaces and cannot show either, yet sh reads both: a tab ends a <<- heredoc,
+// and a space after a trailing backslash turns a line continuation into an escaped space.
+func approvalTemplateReviewable(s string) bool {
+	return approvalReviewable(s) && !strings.ContainsRune(s, '\t') && !strings.Contains(s, " \n") && !strings.HasSuffix(s, " ")
 }
 
 func truncateRunes(s string, n int) string {

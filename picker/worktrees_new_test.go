@@ -911,7 +911,7 @@ func TestWtNewEscDuringApproveCreatesNothing(t *testing.T) {
 	m, _ = wtPress(t, m, wtEscKey)
 	close(release)
 	m, cmd = driveRunFrom(t, m, ch)
-	want := "hooks approved on lab; cancelled — nothing was created"
+	want := "cancelled — nothing was created; hooks approved on lab"
 	if news, reads, _ := s.counts(); news != 1 || reads != 1 || m.run != nil || cmd != nil {
 		t.Errorf("news=%d reads=%d run=%v cmd=%v, want no create", news, reads, m.run != nil, cmd != nil)
 	}
@@ -958,6 +958,121 @@ func TestWtNewEscDuringPendingReadCancels(t *testing.T) {
 	<-entered
 	m, _ = wtPress(t, m, wtEscKey)
 	close(release)
+	m, _ = driveRunFrom(t, m, ch)
+	if m.run != nil || m.nw == nil || m.nw.stage != nwHost || m.status != "cancelled" {
+		t.Errorf("run=%v status %q\n%s", m.run != nil, m.status, wtFrame(m))
+	}
+}
+
+// The approve-cancel status leads with its outcome: the host stage reserves its
+// key hints, so a long host would otherwise push "nothing was created" off.
+func TestWtNewApproveCancelStatusKeepsOutcome(t *testing.T) {
+	long := "box.tail1234.ts.net"
+	for _, host := range []string{"lab", long} {
+		t.Run(host, func(t *testing.T) {
+			stubApprovalFlow(t, approvalsFixture{n: 1}, nil)
+			entered, release := make(chan struct{}), make(chan struct{})
+			stubApproveFn(t, func(context.Context, project.ScriptRunner, string, string, string) error {
+				close(entered)
+				<-release
+				return nil
+			})
+			caches := append(wtNewFixture(), wmCache(long, project.CacheOK, wmSnap(testProjectKey, "main", project.Worktree{Path: "/t", Branch: "main"})))
+			m := wtNewSelect(t, wtNewAtHost(t, wtNewModel(t, caches), "feat/x"), host)
+			m, _ = wtUpdate(m, tea.WindowSizeMsg{Width: 70, Height: 20})
+			m, cmd := wtPress(t, m, wtEnterKey)
+			m, cmd = driveRun(t, m, cmd)
+			m, _ = driveRun(t, m, cmd)
+			m, cmd = wtPress(t, scrollToEnd(t, m), wtAKey)
+			ch := runBatchAsync(cmd)
+			<-entered
+			m, _ = wtPress(t, m, wtEscKey)
+			close(release)
+			m, _ = driveRunFrom(t, m, ch)
+			if f := wtFrame(m); m.status != "cancelled — nothing was created; hooks approved on "+host || !strings.Contains(f, "cancelled — nothing was created") {
+				t.Errorf("status %q\n%s", m.status, f)
+			}
+		})
+	}
+}
+
+// startedAfterExit starts the run cmd and waits for its job to return, so an
+// esc pressed next lands before the done message: cancelled stays false and
+// only cancelReq is set.
+func startedAfterExit(t *testing.T, m wtModel, cmd tea.Cmd) <-chan tea.Msg {
+	t.Helper()
+	ch := runBatchAsync(cmd)
+	select {
+	case <-m.run.exited:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the job did not return")
+	}
+	return ch
+}
+
+func TestWtNewEscAfterPrepReturnedNoPendingRead(t *testing.T) {
+	s := stubApprovalFlow(t, approvalsFixture{n: 1}, nil)
+	m := wtNewSelect(t, wtNewAtHost(t, wtNewModel(t, wtNewFixture()), "feat/x"), "lab")
+	m, cmd := wtPress(t, m, wtEnterKey)
+	ch := startedAfterExit(t, m, cmd)
+	m, _ = wtPress(t, m, wtEscKey)
+	m, cmd = driveRunFrom(t, m, ch)
+	if _, reads, _ := s.counts(); reads != 0 || m.run != nil || cmd != nil {
+		t.Errorf("reads=%d run=%v cmd=%v, want no pending read", reads, m.run != nil, cmd != nil)
+	}
+	if m.nw != nil || m.status != "cancelled — nothing was created" {
+		t.Errorf("status %q", m.status)
+	}
+}
+
+func TestWtNewEscAfterApproveReturnedNoReread(t *testing.T) {
+	s := stubApprovalFlow(t, approvalsFixture{n: 1}, errApprovalsChanged)
+	m := scrollToEnd(t, wtAtApproval(t))
+	m, cmd := wtPress(t, m, wtAKey)
+	ch := startedAfterExit(t, m, cmd)
+	m, _ = wtPress(t, m, wtEscKey)
+	m, cmd = driveRunFrom(t, m, ch)
+	if _, reads, _ := s.counts(); reads != 1 || m.run != nil || cmd != nil {
+		t.Errorf("reads=%d run=%v cmd=%v, want no second read", reads, m.run != nil, cmd != nil)
+	}
+	if m.nw == nil || m.nw.stage != nwHost || !strings.HasPrefix(m.status, "cancelled") {
+		t.Errorf("status %q\n%s", m.status, wtFrame(m))
+	}
+}
+
+// esc while the approval is in flight: a changed list is not re-read.
+func TestWtNewEscDuringApproveNoReread(t *testing.T) {
+	s := stubApprovalFlow(t, approvalsFixture{n: 1}, nil)
+	entered := make(chan struct{})
+	stubApproveFn(t, func(ctx context.Context, _ project.ScriptRunner, _, _, _ string) error {
+		close(entered)
+		<-ctx.Done()
+		return errApprovalsChanged
+	})
+	m := scrollToEnd(t, wtAtApproval(t))
+	m, cmd := wtPress(t, m, wtAKey)
+	ch := runBatchAsync(cmd)
+	<-entered
+	m, _ = wtPress(t, m, wtEscKey)
+	m, cmd = driveRunFrom(t, m, ch)
+	if _, reads, _ := s.counts(); reads != 1 || m.run != nil || cmd != nil {
+		t.Errorf("reads=%d run=%v cmd=%v, want no second read", reads, m.run != nil, cmd != nil)
+	}
+	if m.nw == nil || m.nw.stage != nwHost || !strings.HasPrefix(m.status, "cancelled") {
+		t.Errorf("status %q\n%s", m.status, wtFrame(m))
+	}
+}
+
+func TestWtNewEscAfterPendingFailedCancels(t *testing.T) {
+	stubApprovalFlow(t, approvalsFixture{n: 1}, nil)
+	stubPendingFn(t, func(context.Context, project.ScriptRunner, string, string) (project.Approvals, error) {
+		return project.Approvals{}, errors.New("could not read pending hooks on lab")
+	})
+	m := wtNewSelect(t, wtNewAtHost(t, wtNewModel(t, wtNewFixture()), "feat/x"), "lab")
+	m, cmd := wtPress(t, m, wtEnterKey)
+	m, cmd = driveRun(t, m, cmd)
+	ch := startedAfterExit(t, m, cmd)
+	m, _ = wtPress(t, m, wtEscKey)
 	m, _ = driveRunFrom(t, m, ch)
 	if m.run != nil || m.nw == nil || m.nw.stage != nwHost || m.status != "cancelled" {
 		t.Errorf("run=%v status %q\n%s", m.run != nil, m.status, wtFrame(m))

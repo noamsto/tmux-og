@@ -276,6 +276,9 @@ func (m wtModel) newDone(res wtResult) (wtModel, tea.Cmd) {
 	nw := *m.nw
 	m.nw = &nw
 	err := res.err
+	// cancelled is fixed when the job returns; an esc handled after that but
+	// before this message arrives sets only cancelReq.
+	stop := res.cancelled || res.cancelReq
 	switch nw.job {
 	case nwCreate:
 		if err == nil && res.openWarn == "" {
@@ -302,7 +305,7 @@ func (m wtModel) newDone(res wtResult) (wtModel, tea.Cmd) {
 			m.statusHint, m.nw = "its row appears after refresh", nil
 			return m, m.refreshCmd()
 		}
-		if res.cancelled {
+		if stop {
 			m.status, m.nw = "cancelled — nothing was created", nil
 			return m, nil
 		}
@@ -324,18 +327,18 @@ func (m wtModel) newDone(res wtResult) (wtModel, tea.Cmd) {
 	case nwApproving:
 		if err == nil && res.cancelReq {
 			nw.stage, nw.err = nwHost, ""
-			m.status = "hooks approved on " + m.newHost().host + "; cancelled — nothing was created"
+			m.status = "cancelled — nothing was created; hooks approved on " + m.newHost().host
 			return m, nil
 		}
 		if err == nil {
 			return m.startCreate()
 		}
-		if !res.cancelled && errors.Is(err, project.ErrApprovalsChanged) {
+		if !stop && errors.Is(err, project.ErrApprovalsChanged) {
 			nw.err = probekit.SanitizeStatusText(err.Error())
 			return m.startPending()
 		}
 	}
-	if res.cancelled {
+	if stop {
 		nw.stage, nw.err = nwHost, ""
 		m.status = "cancelled"
 		if nw.job == nwApproving {
