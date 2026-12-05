@@ -980,9 +980,13 @@ func (m tuiModel) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			m.killConfirm = []listItem{item}
 			return m, nil
 		}
-		if isKillableRemoteSession(item) {
-			targets := m.killableMarkedRemoteItems()
+		mirrorTarget, isMirror := m.mirrorKillTarget(item)
+		if isMirror || isKillableRemoteSession(item) {
+			targets := m.markedKillTargets()
 			if len(targets) == 0 {
+				if isMirror {
+					item = mirrorTarget
+				}
 				targets = []listItem{item}
 			}
 			for _, t := range targets {
@@ -1081,6 +1085,17 @@ func (m tuiModel) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.scope = nextScope(m.scope, hosts)
+		// A mirror row's mark is a kill-only mark that exists in host scope alone:
+		// left behind it would still draw but no longer toggle or kill.
+		if len(m.marked) > 0 {
+			keep := make(map[string]bool, len(m.marked))
+			for _, item := range m.remoteItems {
+				if m.marked[item.target] {
+					keep[item.target] = true
+				}
+			}
+			m.marked = keep
+		}
 		m = m.recombine().withFilter()
 		m.cursor = m.firstSelectable(0)
 		if m.wantsRemoteZoxide() {
@@ -1641,10 +1656,21 @@ func (m tuiModel) isSelectable(item listItem) bool {
 }
 
 // markable reports whether item can hold a ^t mark: a resolvable Remote-
-// section session row on a host the probe hasn't ruled out. Host rows,
-// local sessions and zoxide rows are never markable — none of them set
-// remoteSess — and neither are window rows: opening N windows means N mirrors.
+// section session row on a host the probe hasn't ruled out, or, in single-host
+// session scope, a local mirror row of that host (a kill-only mark; Tab drops
+// it). Host rows, other local sessions and zoxide rows are never markable, and
+// neither are window rows: opening N windows means N mirrors.
 func (m tuiModel) markable(item listItem) bool {
+	if _, ok := m.mirrorKillTarget(item); ok {
+		return true
+	}
+	return markableRemote(item)
+}
+
+// markableRemote is markable's Remote-section half. Enter's batch open resolves
+// marks through it alone: a mirror row's mark is kill-only, since the session is
+// already open.
+func markableRemote(item listItem) bool {
 	return item.isRemoteRow && item.remoteSess != "" && item.remoteWindowID == "" &&
 		!item.remoteInert && !item.remoteNeedsAuth && !item.remoteTailscaleCheck && !item.remoteUnreachable &&
 		item.remoteMirrorTarget == ""
@@ -1667,12 +1693,12 @@ func (m tuiModel) markedRemoteItems() []listItem {
 	}
 	var out []listItem
 	for _, item := range m.sessionItems {
-		if m.marked[item.target] && m.markable(item) {
+		if m.marked[item.target] && markableRemote(item) {
 			out = append(out, item)
 		}
 	}
 	for _, item := range m.remoteItems {
-		if m.marked[item.target] && m.markable(item) {
+		if m.marked[item.target] && markableRemote(item) {
 			out = append(out, item)
 		}
 	}
@@ -2104,6 +2130,49 @@ func (m tuiModel) killableMarkedRemoteItems() []listItem {
 	for _, it := range marked {
 		if !it.remoteRestore {
 			out = append(out, it)
+		}
+	}
+	return out
+}
+
+// mirrorKillTarget reports whether item is a local mirror row of the scoped host
+// in single-host session scope, and returns the remote session row ^x kills for
+// it: the raw @bridge_session name (not the sanitized local mirror name) with the
+// host probe's id and created, as scopedItems fills them for an all-hosts
+// "(mirrored)" row. The row's target stays the local mirror's name so the kill
+// clears its mark. With no live probe id the ids stay empty and ^x refuses at
+// stage time; it never falls back to the local kill.
+func (m tuiModel) mirrorKillTarget(item listItem) (listItem, bool) {
+	if m.scope.kind != scopeHost || m.windowMode || m.emitPath != "" ||
+		item.isRemoteRow || item.target == "" || item.bridgeHost == "" || item.bridgeHost != m.scope.host {
+		return listItem{}, false
+	}
+	row := listItem{isRemoteRow: true, target: item.target, remoteHost: item.bridgeHost, remoteSess: item.target}
+	for _, bm := range m.mirrors {
+		if bm.host != item.bridgeHost || bm.target != item.target {
+			continue
+		}
+		row.remoteSess = bm.sess
+		if block, _ := m.remoteHostBlock(bm.host); len(block) > 0 {
+			row.remoteSessionID = block[0].remoteHostSessionIDs[bm.sess]
+			row.remoteSessionCreated = block[0].remoteHostSessionCreated[bm.sess]
+		}
+		break
+	}
+	return row, true
+}
+
+// markedKillTargets is the batch ^x kills: every killable marked remote row plus,
+// in host scope, every marked local mirror row of the scoped host as its remote
+// session. Nil when nothing is marked.
+func (m tuiModel) markedKillTargets() []listItem {
+	out := m.killableMarkedRemoteItems()
+	for _, item := range m.sessionItems {
+		if !m.marked[item.target] {
+			continue
+		}
+		if t, ok := m.mirrorKillTarget(item); ok {
+			out = append(out, t)
 		}
 	}
 	return out

@@ -280,7 +280,8 @@ func (m tuiModel) renderHints() string {
 	// A row whose kill lands on another machine has to say so before it is
 	// pressed. Remote session, remote window and mirror window kills are all
 	// y/N confirmed.
-	if hasItem && (item.bridgePane != "" || isKillableRemoteSession(item) || item.remoteWindowID != "") {
+	_, mirrorKill := m.mirrorKillTarget(item)
+	if hasItem && (item.bridgePane != "" || isKillableRemoteSession(item) || item.remoteWindowID != "" || mirrorKill) {
 		killLabel = "kill remote"
 	}
 
@@ -298,8 +299,8 @@ func (m tuiModel) renderHints() string {
 	switch {
 	case m.emitPath != "":
 		enterLabel = "pick"
-	case len(m.marked) > 0:
-		enterLabel = "open " + strconv.Itoa(len(m.marked))
+	case len(m.markedRemoteItems()) > 0:
+		enterLabel = "open " + strconv.Itoa(len(m.markedRemoteItems()))
 	case onRemoteWindow && m.canPlace:
 		enterLabel = "place"
 	}
