@@ -133,11 +133,11 @@ func newSideRowPieces(base string) sideRowPieces {
 // the ellipsis (#{=/N/…:} appends the marker after N cells). A budget under 2
 // hides it: a 0 limit means "no clip", a negative one keeps the tail, and 1 cell
 // is only the ellipsis. Line 1 drops the repo tag when its segments alone
-// overflow the inner width and another line-1 segment remains, so the right end
-// (age, PR chip) is never what tmux cuts and the repo tag is never the lone
-// casualty. Only the always-kept segments (codename, host, issue id, icon, age,
-// chip, and a repo tag that is line 1's only segment) can still overflow; the
-// clip then trims them.
+// overflow the inner width and another line-1 segment remains, so the PR chip is
+// not what the clip trims while a droppable repo tag remains. Whatever is left
+// (codename, host, issue id, chip, a repo tag that is line 1's only segment, and
+// on a two-row card the icon, zoom marker and age) the clip trims to the inner
+// width.
 func sideRow(current bool) string {
 	rangeOpen := "#[range=window|#{window_index}]"
 	topOpen, bottomEnd := rangeOpen, "#[norange]"
