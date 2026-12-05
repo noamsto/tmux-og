@@ -23,12 +23,14 @@ contains = ["run this command?", "no, cancel"]
 # back to "? for shortcuts" while the main agent awaits the subagents it
 # spawned, but the footer's right side keeps a live count of the running ones
 # ("2 subagent(s)"). That count is agy-owned chrome on the footer row, so this
-# rule reads the last non-empty row of the screen alone: a leftover "● Agent(…)"
-# panel row — and any "subagent(s)" inside its free-text summary or the
-# transcript — cannot pin an idle pane to processing. A footer that is not the
-# bottom-most non-empty row (chrome drawn below it, a wrapped footer in a narrow
-# pane) is a miss: the pane reads idle while the batch runs, the safe direction.
-# Priority sits under the approval dialog (80), so a pending tool approval still
+# rule reads the bottom-most non-empty row of the screen alone: with the footer
+# there, a leftover "● Agent(…)" panel row — and any "subagent(s)" inside its
+# free-text summary or the transcript — cannot pin an idle pane to processing.
+# The guarantee is exactly that layout: if something else is drawn below the
+# footer (a wrapped footer in a narrow pane, chrome under it), the row read is
+# not the footer — a miss while a batch runs, or a false positive when that row
+# is itself a stale "● Agent(…)" row carrying the literal. Priority sits under
+# the approval dialog (80), so a pending tool approval still
 # wins, and above idle (10). The collapsed transcript line "● Spawned 3
 # subagents" carries no count at all.
 state = "processing"
