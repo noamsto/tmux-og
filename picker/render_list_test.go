@@ -397,3 +397,30 @@ func TestRenderListCursorRowEndsFaintAfterDimSpan(t *testing.T) {
 		t.Errorf("a non-selected row keeps its display untouched: %q", lines[1])
 	}
 }
+
+func TestRemoteCollapseCaptureFrame(t *testing.T) {
+	m, _ := unreachableCollapseModel(t)
+	m.width = 46
+	m.height = 12
+	lines := renderedLines(m)
+	frame := strings.Join(lines, "\n")
+	t.Logf("collapsed remote frame:\n%s", frame)
+	live, down := -1, -1
+	for i, l := range lines {
+		if strings.TrimSpace(l) == "live" { // the host row itself, not its "╰─ s" child
+			live = i
+		}
+		if strings.Contains(l, "down") && strings.Contains(l, "cached") {
+			down = i
+		}
+	}
+	if live < 0 || down < 0 {
+		t.Fatalf("host rows not both rendered:\n%s", frame)
+	}
+	if live >= down {
+		t.Fatalf("live host line %d must precede collapsed down host line %d:\n%s", live, down, frame)
+	}
+	if !strings.Contains(lines[down], "3 cached, → expand") {
+		t.Errorf("down line = %q", lines[down])
+	}
+}

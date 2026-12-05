@@ -349,3 +349,130 @@ func TestPendingRemoteItemsGarbageCacheYieldsNoRows(t *testing.T) {
 		}
 	}
 }
+
+// unreachableCollapseModel is a probed model whose Remote section has a live
+// host "live" (session "s") then an unreachable host "down" over three cached
+// sessions (a, b, c) — collectRemoteItems's sorted, live-first order. It
+// returns the filtered model and the raw probed rows.
+func unreachableCollapseModel(t *testing.T) (tuiModel, []listItem) {
+	t.Helper()
+	useRemoteCache(t)
+	seedRemoteCache(t, "down", time.Now(), "a", "b", "c")
+	opts := map[string]string{"@remote_bridge_hosts": "down live"}
+	probe := func(host string) (remoteProbeResult, error) {
+		if host == "live" {
+			return probeWithSessions("s"), nil
+		}
+		return remoteProbeResult{}, errors.New("down")
+	}
+	items := collectRemoteItems(opts, nil, probe, noRestore)
+	m := tuiModel{tmuxOpts: opts, remoteItems: items}
+	return m.recombine().withFilter(), items
+}
+
+// An unreachable host's cached children are collapsed behind its host row by
+// default, and the note names how many are hidden. Expanding brings them back
+// (the raw remoteItems slice is untouched either way).
+func TestCollapsedUnreachableHostHidesCachedRows(t *testing.T) {
+	m, items := unreachableCollapseModel(t)
+
+	downIdx := findVisible(t, m, func(it listItem) bool {
+		return it.remoteHost == "down" && it.remoteSess == ""
+	})
+	down := m.visible[downIdx]
+	if !down.remoteCollapsed {
+		t.Fatalf("down host row is not collapsed: %+v", down)
+	}
+	if !strings.Contains(down.plain, "(unreachable — 3 cached, → expand)") {
+		t.Errorf("down host row plain = %q, want the cached-count note", down.plain)
+	}
+	for _, it := range m.visible {
+		if it.remoteHost == "down" && it.remoteSess != "" {
+			t.Fatalf("cached child %q visible while collapsed", it.remoteSess)
+		}
+	}
+	findVisible(t, m, func(it listItem) bool { return it.remoteHost == "live" && it.remoteSess == "" })
+	findVisible(t, m, func(it listItem) bool { return it.remoteHost == "live" && it.remoteSess == "s" })
+	if len(m.remoteItems) != len(items) {
+		t.Fatalf("remoteItems shrank to %d, want the original %d", len(m.remoteItems), len(items))
+	}
+
+	m.remoteExpanded = map[string]bool{"down": true}
+	m = m.withFilter()
+	for _, sess := range []string{"a", "b", "c"} {
+		findVisible(t, m, func(it listItem) bool {
+			return it.remoteHost == "down" && it.remoteSess == sess
+		})
+	}
+	downIdx = findVisible(t, m, func(it listItem) bool {
+		return it.remoteHost == "down" && it.remoteSess == ""
+	})
+	if m.visible[downIdx].remoteCollapsed {
+		t.Errorf("down host row still collapsed after expanding")
+	}
+}
+
+// An unreachable host with no cache keeps its plain open-default note: there
+// is nothing to collapse, so it must not claim a cached count.
+func TestUnreachableHostWithoutCacheKeepsOpenDefaultNote(t *testing.T) {
+	opts := map[string]string{"@remote_bridge_hosts": "down"}
+	probe := func(string) (remoteProbeResult, error) {
+		return remoteProbeResult{}, errors.New("down")
+	}
+	items := collectRemoteItems(opts, nil, probe, noRestore)
+	m := tuiModel{tmuxOpts: opts, remoteItems: items}
+	m = m.recombine().withFilter()
+
+	idx := findVisible(t, m, func(it listItem) bool {
+		return it.remoteHost == "down" && it.remoteSess == ""
+	})
+	row := m.visible[idx]
+	if !strings.Contains(row.plain, "(unreachable — open default)") {
+		t.Errorf("plain = %q, want the open-default note", row.plain)
+	}
+	if strings.Contains(row.plain, "cached") {
+		t.Errorf("plain = %q, must not mention cached", row.plain)
+	}
+}
+
+// A query is not collapsed: a cached row matching the query surfaces under its
+// host row, even though the host is collapsed in the no-query view.
+func TestQuerySurfacesCachedRowOfCollapsedHost(t *testing.T) {
+	m, _ := unreachableCollapseModel(t)
+	downIdx := findVisible(t, m, func(it listItem) bool {
+		return it.remoteHost == "down" && it.remoteSess == ""
+	})
+	if !m.visible[downIdx].remoteCollapsed {
+		t.Fatalf("setup: down host is not collapsed")
+	}
+
+	m.query = "a"
+	m = m.withFilter()
+	findVisible(t, m, func(it listItem) bool {
+		return it.remoteHost == "down" && it.remoteSess == "a"
+	})
+	findVisible(t, m, func(it listItem) bool {
+		return it.remoteHost == "down" && it.remoteSess == ""
+	})
+}
+
+// Host scope always shows a host's children uncollapsed, collapsed state or
+// not — the scope itself is the expansion.
+func TestHostScopeShowsCachedRowsUncollapsed(t *testing.T) {
+	m, _ := unreachableCollapseModel(t)
+	m.query = ""
+	m.scope = hostScope{kind: scopeHost, host: "down"}
+	m = m.recombine().withFilter()
+
+	for _, sess := range []string{"a", "b", "c"} {
+		findVisible(t, m, func(it listItem) bool {
+			return it.remoteHost == "down" && it.remoteSess == sess
+		})
+	}
+	idx := findVisible(t, m, func(it listItem) bool {
+		return it.remoteHost == "down" && it.remoteSess == ""
+	})
+	if m.visible[idx].remoteCollapsed {
+		t.Errorf("host row collapsed in host scope")
+	}
+}

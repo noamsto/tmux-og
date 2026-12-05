@@ -78,6 +78,8 @@ type listItem struct {
 	remoteNote               string            // remote host/session row: the dim trailing note, kept so a host scope can re-render the row flat
 	remoteDim                bool              // remote session row: the name is dimmed too (a cached row no probe just confirmed)
 	remoteHostOK             bool              // remote host row: the probe answered live — the row only repeats the scope, so a host scope drops it
+	remoteCachedCount        int               // remote host row: number of cached child rows that would show if the host resolved unreachable
+	remoteCollapsed          bool              // remote host row: stands in for its collapsed unreachable cached children
 	nameW                    int               // column header: width of the session-name column, which a host scope aligns its remote rows to
 	hostW                    int               // column header: width of the Host column (0 when no mirror exists)
 }
@@ -117,8 +119,10 @@ type tuiModel struct {
 	mirrors      []bridgeMirror // local sessions mirroring a remote host+session, refreshed on the data-refresh tick
 	// remoteZoxide caches each host's zoxide dirs for the popup's lifetime.
 	remoteZoxide map[string]remoteZoxideEntry
-	visible      []listItem // after query + mode filter
-	cursor       int
+	// remoteExpanded records unreachable hosts the user expanded: nil means every host is collapsed, keyed by host, survives a probe result.
+	remoteExpanded map[string]bool
+	visible        []listItem // after query + mode filter
+	cursor         int
 
 	// scope is Tab's host-scope cycle (local -> hosts... -> all -> local).
 	// Zero value is scopeLocal, today's exact behavior when Tab is never
@@ -941,6 +945,12 @@ func (m tuiModel) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m = m.moveCursor(-1)
 		return m, m.loadPreviewCmd()
 
+	case "right":
+		return m.expandRemoteScopeRow()
+
+	case "left":
+		return m.collapseRemoteScopeRow()
+
 	case "enter":
 		return m.activateCurrent()
 
@@ -1165,6 +1175,47 @@ func (m tuiModel) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 	}
 	return m, nil
+}
+
+// expandRemoteScopeRow reveals a collapsed unreachable host's cached children.
+// The cursor rides the host row (its target is unchanged by the rebuild).
+func (m tuiModel) expandRemoteScopeRow() (tuiModel, tea.Cmd) {
+	item, ok := m.currentItem()
+	if !ok || item.remoteSess != "" || !item.remoteCollapsed {
+		return m, nil
+	}
+	if m.remoteExpanded == nil { // nil map write panics: initialise before the first write
+		m.remoteExpanded = map[string]bool{}
+	}
+	m.remoteExpanded[item.remoteHost] = true
+	keep := item.target
+	m = m.withFilter()
+	m = m.restoreCursor(keep)
+	return m, m.loadPreviewCmd()
+}
+
+// collapseRemoteScopeRow hides an unreachable host's cached children again,
+// whether the cursor is on the host row or one of its children (the cursor
+// lands on the host row either way). A query view is never collapsed.
+func (m tuiModel) collapseRemoteScopeRow() (tuiModel, tea.Cmd) {
+	if m.query != "" {
+		return m, nil
+	}
+	item, ok := m.currentItem()
+	if !ok || item.remoteHost == "" || !item.remoteUnreachable {
+		return m, nil
+	}
+	if item.remoteSess == "" && item.remoteCachedCount == 0 {
+		return m, nil
+	}
+	if !m.remoteExpanded[item.remoteHost] {
+		return m, nil
+	}
+	m.remoteExpanded[item.remoteHost] = false
+	host := item.remoteHost
+	m = m.withFilter()
+	m = m.restoreCursor("remote:" + host)
+	return m, m.loadPreviewCmd()
 }
 
 // printableKeyText returns the literal character a key press types, and whether
@@ -2615,7 +2666,7 @@ func (m tuiModel) withFilter() tuiModel {
 			}
 			out = append(out, item)
 		}
-		m.visible = markRemoteTreeEnds(pruneOrphanHeaders(out))
+		m.visible = markRemoteTreeEnds(pruneOrphanHeaders(m.collapseRemoteHosts(out)))
 		return m
 	}
 
@@ -2709,6 +2760,44 @@ func (m tuiModel) withFilter() tuiModel {
 		m.visible = markRemoteTreeEnds(out)
 	}
 	return m
+}
+
+// collapseRemoteHosts hides the cached children of an unreachable host behind
+// its host row unless the user expanded it. It returns items unchanged in host
+// scope (which always shows children) and outside list mode (the wall's grid
+// keys own left/right, so its too-small fallback list must not show a collapse
+// the wall cannot expand). Only the no-query view is collapsed: a query must
+// still surface a matching cached row under its host. Only consecutive
+// remoteUnreachable children are counted, so all-hosts scope's synthesized
+// (mirrored) rows — remoteUnreachable false — stay visible after a collapsed
+// host instead of being hidden with it. items is never mutated.
+func (m tuiModel) collapseRemoteHosts(items []listItem) []listItem {
+	if m.scope.kind == scopeHost || m.mode != modeList {
+		return items
+	}
+	out := make([]listItem, 0, len(items))
+	for i := 0; i < len(items); i++ {
+		it := items[i]
+		if it.remoteHost == "" || it.remoteSess != "" || !it.remoteUnreachable || it.remoteCachedCount <= 0 || m.remoteExpanded[it.remoteHost] {
+			out = append(out, it)
+			continue
+		}
+		n := 0
+		for j := i + 1; j < len(items); j++ {
+			child := items[j]
+			if child.remoteHost != it.remoteHost || child.remoteSess == "" || !child.remoteUnreachable {
+				break
+			}
+			n++
+		}
+		if n == 0 {
+			out = append(out, it)
+			continue
+		}
+		out = append(out, collapsedRemoteHostRow(m.tmuxOpts, it.remoteHost, n, it.remoteHostSessionIDs, it.remoteHostSessionCreated))
+		i += n
+	}
+	return out
 }
 
 // remoteMatches inserts the Remote section's scaffolding around filtered
@@ -2981,7 +3070,20 @@ func (m tuiModel) scopedItems(hostMatches func(string) bool) []listItem {
 	hostColor := hostColorFunc(m.tmuxOpts)
 	cDim := ansiFg(roleHex(m.tmuxOpts, palette.Primary))
 	header := false
-	for _, host := range configuredHosts(m.tmuxOpts) {
+	// Walk the distinct host rows in m.remoteItems, not configuredHosts, so
+	// all-hosts scope inherits the collector's probe-group order. hostMatches
+	// stays load-bearing: a cached self-alias host can be present in
+	// remoteItems while configuredHosts drops it.
+	seenHosts := map[string]bool{}
+	for _, hostRow := range m.remoteItems {
+		if hostRow.remoteHost == "" || hostRow.remoteSess != "" {
+			continue
+		}
+		host := hostRow.remoteHost
+		if seenHosts[host] {
+			continue
+		}
+		seenHosts[host] = true
 		if !hostMatches(host) {
 			continue
 		}

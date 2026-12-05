@@ -1,0 +1,39 @@
+direction: down
+
+probe: "probe each host (concurrent)\nOK | NoServer | auth | tailscale | hostkey | unreachable" {
+  shape: rectangle
+}
+
+group: "remoteProbeGroup + sort.SliceStable\npicker/remote.go, remote_wins.go" {
+  shape: rectangle
+}
+
+cached: "hostRow.remoteCachedCount\n= cached rows (unreachable only)" {
+  shape: rectangle
+}
+
+scoped: "scopedItems walks m.remoteItems\nhost-row order (all-hosts scope)" {
+  shape: rectangle
+}
+
+filter: "withFilter (modeList, no query)\ncollapseRemoteHosts\nskip consecutive remoteUnreachable children" {
+  shape: rectangle
+}
+
+keys: "left / right\nhandleKey -> expand/collapse\ncursor -> host row" {
+  shape: rectangle
+}
+
+protect: "kept: m.remoteItems and m.allItems\n(query, marks, restoreCursor,\n(mirrored) rows, host scope)" {
+  style.stroke-dash: 3
+}
+
+probe -> group
+group -> cached
+group -> scoped
+cached -> filter
+scoped -> filter
+filter -> keys
+filter -> protect: "reads state, never mutates" {
+  style.stroke-dash: 3
+}

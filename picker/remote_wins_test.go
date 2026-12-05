@@ -402,6 +402,45 @@ func TestCollectRemoteWindowItems(t *testing.T) {
 	}
 }
 
+// Window mode orders probed hosts the same way session mode does: OK/NoServer
+// first, then unreachable, config order within each group (#1399).
+func TestCollectRemoteWindowItemsOrdersByProbeGroup(t *testing.T) {
+	useRemoteCache(t)
+	writeRemoteWindowCache("down1", sampleRemoteWindows(), time.Now())
+
+	opts := map[string]string{"@remote_bridge_hosts": "live1 down1 serverless1 live2"}
+	probe := func(host string) (remoteProbeResult, error) {
+		switch host {
+		case "live1", "live2":
+			return probeWithWindows(remoteIdentity{}, sampleRemoteWindows()...), nil
+		case "serverless1":
+			return remoteProbeResult{}, probekit.ErrRemoteNoServer
+		default:
+			return remoteProbeResult{}, errors.New("down")
+		}
+	}
+
+	items := collectRemoteWindowItems(opts, nil, probe)
+	var hosts []string
+	cached := map[string]int{}
+	for _, it := range items {
+		if it.remoteHost != "" && it.remoteSess == "" {
+			hosts = append(hosts, it.remoteHost)
+			cached[it.remoteHost] = it.remoteCachedCount
+		}
+	}
+	want := []string{"live1", "serverless1", "live2", "down1"}
+	if strings.Join(hosts, ",") != strings.Join(want, ",") {
+		t.Fatalf("host order = %v, want %v", hosts, want)
+	}
+	if cached["down1"] != 3 {
+		t.Errorf("down1 row must carry its cached window count, got %d want 3", cached["down1"])
+	}
+	if cached["live1"] != 0 {
+		t.Errorf("a live host row must not carry a cached count, got %d", cached["live1"])
+	}
+}
+
 func TestCollectRemoteWindowItemsBridgedSessions(t *testing.T) {
 	useRemoteCache(t)
 	opts := map[string]string{"@remote_bridge_hosts": "lab"}

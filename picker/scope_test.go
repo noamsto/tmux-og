@@ -627,3 +627,63 @@ func TestRenderScopeChipKinds(t *testing.T) {
 		t.Errorf("scopeAll chip = %q, want %q", got, want)
 	}
 }
+
+// All-hosts scope inherits the collector's probe-group order (live before
+// unreachable), not config order, so its host blocks match local scope.
+func TestScopeAllOrdersHostsByProbeGroup(t *testing.T) {
+	useRemoteCache(t)
+	seedRemoteCache(t, "down", time.Now(), "a")
+	opts := map[string]string{"@remote_bridge_hosts": "down live"}
+	probe := func(host string) (remoteProbeResult, error) {
+		if host == "live" {
+			return probeWithSessions("s"), nil
+		}
+		return remoteProbeResult{}, fmt.Errorf("down")
+	}
+	items := collectRemoteItems(opts, nil, probe, noRestore)
+
+	m := tuiModel{tmuxOpts: opts, remoteItems: items}
+	m.scope = hostScope{kind: scopeAll}
+	m = m.recombine().withFilter()
+
+	liveIdx := findVisible(t, m, func(it listItem) bool {
+		return it.remoteHost == "live" && it.remoteSess == ""
+	})
+	downIdx := findVisible(t, m, func(it listItem) bool {
+		return it.remoteHost == "down" && it.remoteSess == ""
+	})
+	if liveIdx >= downIdx {
+		t.Fatalf("live host row at %d must precede down host row at %d: %v", liveIdx, downIdx, rowKinds(m))
+	}
+}
+
+// A collapsed unreachable host keeps the synthesized (mirrored) rows that are
+// not part of its cached children — they are remoteUnreachable=false, so the
+// collapse walk must not treat them as children to hide.
+func TestCollapsedHostKeepsMirroredRowsInScopeAll(t *testing.T) {
+	useRemoteCache(t)
+	seedRemoteCache(t, "down", time.Now(), "a", "b", "c")
+	opts := map[string]string{"@remote_bridge_hosts": "down live"}
+	probe := func(host string) (remoteProbeResult, error) {
+		if host == "live" {
+			return probeWithSessions("s"), nil
+		}
+		return remoteProbeResult{}, fmt.Errorf("down")
+	}
+	items := collectRemoteItems(opts, nil, probe, noRestore)
+
+	m := tuiModel{
+		tmuxOpts:    opts,
+		remoteItems: items,
+		mirrors:     []bridgeMirror{{host: "down", sess: "m", target: "down-m"}},
+	}
+	m.scope = hostScope{kind: scopeAll}
+	m = m.recombine().withFilter()
+
+	findVisible(t, m, func(it listItem) bool { return it.remoteMirrorTarget == "down-m" })
+	for _, it := range m.visible {
+		if it.remoteMirrorTarget == "" && it.remoteHost == "down" && it.remoteSess != "" {
+			t.Fatalf("cached child %q visible while collapsed", it.remoteSess)
+		}
+	}
+}

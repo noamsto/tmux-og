@@ -2813,3 +2813,72 @@ func TestAgentOnlyNoAgentsSelectsNoRow(t *testing.T) {
 		t.Errorf("currentTarget = %q, want empty while nothing is selectable", got)
 	}
 }
+
+// left/right expand and collapse an unreachable host's cached children in the
+// list, leaving h/l to the query. The cursor rides the host row across both.
+func TestRemoteCollapseArrowKeys(t *testing.T) {
+	m, _ := unreachableCollapseModel(t)
+	m.cursor = findVisible(t, m, func(it listItem) bool {
+		return it.remoteHost == "down" && it.remoteSess == ""
+	})
+
+	next, _ := m.handleKey(wallKey("right"))
+	m = next.(tuiModel)
+	for _, sess := range []string{"a", "b", "c"} {
+		findVisible(t, m, func(it listItem) bool {
+			return it.remoteHost == "down" && it.remoteSess == sess
+		})
+	}
+	if got := m.visible[m.cursor].target; got != "remote:down" {
+		t.Fatalf("cursor target after right = %q, want remote:down", got)
+	}
+
+	before := len(m.visible)
+	next, _ = m.handleKey(wallKey("right"))
+	m = next.(tuiModel)
+	if len(m.visible) != before {
+		t.Fatalf("second right changed visible: %d -> %d", before, len(m.visible))
+	}
+
+	// left from a cached child collapses and moves the cursor to the host row.
+	m.cursor = findVisible(t, m, func(it listItem) bool {
+		return it.remoteHost == "down" && it.remoteSess == "a"
+	})
+	next, _ = m.handleKey(wallKey("left"))
+	m = next.(tuiModel)
+	for _, it := range m.visible {
+		if it.remoteHost == "down" && it.remoteSess != "" {
+			t.Fatalf("cached child %q visible after left", it.remoteSess)
+		}
+	}
+	if got := m.visible[m.cursor].target; got != "remote:down" {
+		t.Fatalf("cursor target after left = %q, want remote:down", got)
+	}
+
+	// left from the expanded host row collapses it too.
+	m.cursor = findVisible(t, m, func(it listItem) bool {
+		return it.remoteHost == "down" && it.remoteSess == ""
+	})
+	next, _ = m.handleKey(wallKey("right"))
+	m = next.(tuiModel)
+	next, _ = m.handleKey(wallKey("left"))
+	m = next.(tuiModel)
+	for _, it := range m.visible {
+		if it.remoteHost == "down" && it.remoteSess != "" {
+			t.Fatalf("cached child visible after left on host row: %q", it.remoteSess)
+		}
+	}
+
+	// h and l are ordinary query text, never expand/collapse.
+	m.query = ""
+	next, _ = m.handleKey(wallKey("h"))
+	m = next.(tuiModel)
+	if m.query != "h" {
+		t.Fatalf("h produced query %q, want h", m.query)
+	}
+	next, _ = m.handleKey(wallKey("l"))
+	m = next.(tuiModel)
+	if m.query != "hl" {
+		t.Fatalf("l produced query %q, want hl", m.query)
+	}
+}

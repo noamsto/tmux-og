@@ -1,0 +1,35 @@
+direction: down
+
+hosts: "@remote_bridge_hosts\n(config order)" {
+  shape: rectangle
+}
+
+probe: "probe each host (concurrent)\nOK | NoServer | auth | tailscale | hostkey | unreachable" {
+  shape: rectangle
+}
+
+collect: "collectRemoteItems\ncollectRemoteWindowItems\npicker/remote.go, remote_wins.go" {
+  shape: rectangle
+}
+
+emit: "emit results in config order\nhost row + live/restore rows + cached rows" {
+  shape: rectangle
+}
+
+view: "withFilter / scopedItems\npicker/tui.go" {
+  shape: rectangle
+}
+
+broken: "BREAK: an unreachable host's cached rows\npush live hosts below it; every cached\nrow always renders" {
+  style.fill: "#f38ba8"
+  style.font-color: "#11111b"
+}
+
+hosts -> probe
+probe -> collect
+collect -> emit
+emit -> view
+view -> broken
+view -> scoped: "all-hosts scope re-iterates\nconfiguredHosts — re-imposes config order" {
+  style.stroke-dash: 3
+}

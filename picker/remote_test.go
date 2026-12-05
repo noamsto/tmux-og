@@ -174,6 +174,53 @@ func TestCollectRemoteItems(t *testing.T) {
 	}
 }
 
+// Probed hosts are grouped: OK/NoServer first, then auth/tailscale/host-key,
+// then unreachable, each group keeping config order (#1399).
+func TestCollectRemoteItemsOrdersByProbeGroup(t *testing.T) {
+	useRemoteCache(t)
+	now := time.Now()
+	seedRemoteCache(t, "down1", now.Add(-time.Minute), "s1")
+	seedRemoteCache(t, "down2", now.Add(-time.Minute), "s1")
+
+	opts := map[string]string{"@remote_bridge_hosts": "down1 live1 auth1 hostkey1 ts1 live2 serverless1 down2"}
+	probe := func(host string) (remoteProbeResult, error) {
+		switch host {
+		case "live1", "live2":
+			return probeWithSessions("x"), nil
+		case "serverless1":
+			return remoteProbeResult{}, probekit.ErrRemoteNoServer
+		case "auth1":
+			return remoteProbeResult{}, probekit.ErrRemoteNeedsAuth
+		case "hostkey1":
+			return remoteProbeResult{}, probekit.ErrRemoteHostKeyChanged
+		case "ts1":
+			return remoteProbeResult{}, &probekit.TailscaleCheckErr{}
+		default:
+			return remoteProbeResult{}, errors.New("down")
+		}
+	}
+
+	items := collectRemoteItems(opts, nil, probe, noRestore)
+	var hosts []string
+	cached := map[string]int{}
+	for _, it := range items {
+		if it.remoteHost != "" && it.remoteSess == "" {
+			hosts = append(hosts, it.remoteHost)
+			cached[it.remoteHost] = it.remoteCachedCount
+		}
+	}
+	want := []string{"live1", "live2", "serverless1", "auth1", "hostkey1", "ts1", "down1", "down2"}
+	if strings.Join(hosts, ",") != strings.Join(want, ",") {
+		t.Fatalf("host order = %v, want %v", hosts, want)
+	}
+	if cached["down1"] != 1 || cached["down2"] != 1 {
+		t.Errorf("unreachable hosts must carry their cached child count: down1=%d down2=%d, want 1", cached["down1"], cached["down2"])
+	}
+	if cached["live1"] != 0 {
+		t.Errorf("a live host row must not carry a cached count, got %d", cached["live1"])
+	}
+}
+
 // A reachable host with no tmux server gets its own row: honest label, and
 // selectable, because the launcher cold-starts the host's startup session (#287).
 func TestCollectRemoteItemsNoServerRow(t *testing.T) {
@@ -419,6 +466,21 @@ func TestPendingRemoteItems(t *testing.T) {
 		if !strings.Contains(row.plain, remotePendingNote) {
 			t.Errorf("row %d: plain=%q missing pending note %q", i, row.plain, remotePendingNote)
 		}
+	}
+}
+
+// Reachability is unknown before a probe, so the first paint keeps config order.
+func TestPendingRemoteItemsKeepsConfigOrder(t *testing.T) {
+	opts := map[string]string{"@remote_bridge_hosts": "zebra alpha mid"}
+	items := pendingRemoteItems(opts, nil)
+	var hosts []string
+	for _, it := range items {
+		if it.remoteHost != "" && it.remoteSess == "" {
+			hosts = append(hosts, it.remoteHost)
+		}
+	}
+	if strings.Join(hosts, ",") != "zebra,alpha,mid" {
+		t.Fatalf("host order = %v, want config order zebra,alpha,mid", hosts)
 	}
 }
 
