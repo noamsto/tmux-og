@@ -1,0 +1,16 @@
+direction: down
+
+classes: {
+  new: {
+    style.stroke: green
+  }
+}
+
+verb: "og project new <branch>\n[--project <p>] [--host <H>] [--force]\nnew: newwt.go" {class: new}
+resolve: "resolve project; refuse when the branch\nis a worktree on any host (union), --force overrides\nnew: same-branch refusal" {class: new}
+script: "one remote script (10 min; fetch capped at 60 s)\nresolve default from origin/HEAD -> validate ->\ngit fetch origin +refs/heads/<d>:refs/remotes/origin/<d> -> wt switch -c <branch>\n--base origin/<d>; wt required (D5)" {class: new}
+path: "created path from\ngit worktree list --porcelain\nnew: never computed" {class: new}
+open: "openRoute\nlocal: window in the hub at the new path\n--host H: leaf -> pickup -> wait -> select"
+mirror: "hub window\n@bridge_host = H (H != local)"
+
+verb -> resolve -> script -> path -> open -> mirror

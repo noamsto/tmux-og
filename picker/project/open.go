@@ -59,18 +59,13 @@ type opener struct {
 	cfg            Config
 	r              ScriptRunner
 	opt            OpenOptions
+	force          bool // New: create a branch already checked out elsewhere
 	tmpdir         string
 }
 
 // Open opens or focuses the worktree of opt.Branch on the host that owns it and returns the exit
 // code. Every tmux, ssh and og-remote-open call goes through r.
 func Open(ctx context.Context, stdout, stderr io.Writer, cfg Config, r ScriptRunner, opt OpenOptions) int {
-	if opt.Wait == 0 {
-		opt.Wait = mirrorWait
-	}
-	if opt.Poll == 0 {
-		opt.Poll = mirrorPoll
-	}
 	o := newOpener(stdout, stderr, cfg, r, opt)
 	return exitCode(stderr, o.open(ctx))
 }
@@ -84,6 +79,12 @@ func newOpener(stdout, stderr io.Writer, cfg Config, r ScriptRunner, opt OpenOpt
 	}
 	if opt.HostVisible == nil {
 		opt.HostVisible = func(string) {}
+	}
+	if opt.Wait == 0 {
+		opt.Wait = mirrorWait
+	}
+	if opt.Poll == 0 {
+		opt.Poll = mirrorPoll
 	}
 	return &opener{stdout: stdout, stderr: stderr, cfg: cfg, r: r, opt: opt}
 }
@@ -111,7 +112,7 @@ func (o *opener) open(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	projects, unreachable, err := o.discover(ctx)
+	projects, _, unreachable, err := o.discover(ctx, routeHosts(o.cfg, o.opt.Host), o.opt.Host)
 	if err != nil {
 		return err
 	}
@@ -125,16 +126,22 @@ func (o *opener) open(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if !validHostAlias(route.Host) || !SafePath(route.Path) {
-		return fmt.Errorf("unsafe worktree %s on %s", strconv.Quote(route.Path), strconv.Quote(route.Host))
-	}
 	var remoteOpen string
 	if route.Host != LocalHost {
 		if remoteOpen, err = o.remoteOpenBin(); err != nil {
 			return err
 		}
 	}
+	return o.openRoute(ctx, p, route, remoteOpen)
+}
 
+// openRoute opens a resolved route: it validates the worktree, ensures the hub, opens the local
+// window, the native mirror or the leaf, waits for a mirror, then focuses it. It is shared by Open
+// and New.
+func (o *opener) openRoute(ctx context.Context, p Project, route Route, remoteOpen string) error {
+	if !validHostAlias(route.Host) || !SafePath(route.Path) {
+		return fmt.Errorf("unsafe worktree %s on %s", strconv.Quote(route.Path), strconv.Quote(route.Host))
+	}
 	release, err := o.lock(ctx, p.Key)
 	if err != nil {
 		return err
@@ -145,6 +152,7 @@ func (o *opener) open(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	leaf := LeafName(p.Key)
 	var target focusTarget
 	var wait *mirrorWaitSpec
 	switch {
@@ -180,22 +188,30 @@ func (o *opener) checkEnv() error {
 	return nil
 }
 
-// discover probes the hosts routeHosts names and merges them into projects. With --host set, an
-// unreachable host fails with its state text; otherwise it only lands in unreachable.
-func (o *opener) discover(ctx context.Context) (projects []Project, unreachable []string, err error) {
-	probes, unreachable := o.opt.Probe(ctx, o.cfg, o.r, routeHosts(o.cfg, o.opt.Host))
-	if o.opt.Host != "" {
+// discover probes hosts, merges them into projects, and returns the host asked resolves to: the
+// probe whose Host is asked, or the probe whose Aliases contains it (a folded machine). A failed
+// probe of asked fails the whole command with its state text; any other failed probe only lands in
+// unreachable.
+func (o *opener) discover(ctx context.Context, hosts []string, asked string) (projects []Project, resolved string, unreachable []string, err error) {
+	probes, unreachable := o.opt.Probe(ctx, o.cfg, o.r, hosts)
+	resolved = asked
+	if asked != "" {
 		for _, p := range probes {
-			if p.Err != nil {
-				return nil, nil, fmt.Errorf("%s: %s", p.Host, probeState(p))
+			if p.Host != asked && !slices.Contains(p.Aliases, asked) {
+				continue
 			}
+			if p.Err != nil {
+				return nil, "", nil, fmt.Errorf("%s: %s", asked, probeState(p))
+			}
+			resolved = p.Host
+			break
 		}
 	}
 	projects, errs := Merge(o.cfg, probes)
 	for _, err := range errs {
 		_, _ = fmt.Fprintf(o.stderr, "og project: %s\n", clean(err.Error()))
 	}
-	return projects, unreachable, nil
+	return projects, resolved, unreachable, nil
 }
 
 // lock takes the project's per-key lock and returns an idempotent release; the caller defers it
