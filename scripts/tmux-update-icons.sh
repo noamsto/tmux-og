@@ -69,6 +69,49 @@ under() {
 	[[ $p == "$base"/* && $p != "$base"/.worktrees/* ]]
 }
 
+# read_head_branch ROOT
+# Resolve the branch ROOT's checkout has checked out by reading git's own HEAD
+# directly — no git fork, so the client-independent sweep can afford to check
+# every window each tick. Sets REPLY: the branch name, or "" for a readable
+# detached/other HEAD. Returns 1 on any read failure or unexpected shape, so
+# the caller skips rather than guessing. Mirrors the safety intent of
+# picker/gitbranch.go's gitDirOf/readHead (pure bash).
+read_head_branch() {
+	local root="$1" dotgit gitdir head ref name line
+	dotgit="$root/.git"
+	if [[ -d $dotgit ]]; then
+		gitdir="$dotgit"
+	elif [[ -f $dotgit ]]; then
+		# Linked worktree: .git is a file holding a single "gitdir: <path>"
+		# line, possibly relative to the worktree root.
+		IFS= read -r line <"$dotgit" || return 1
+		[[ $line == "gitdir: "* ]] || return 1
+		gitdir="${line#gitdir: }"
+		[[ -n $gitdir ]] || return 1
+		[[ $gitdir == /* ]] || gitdir="$root/$gitdir"
+	else
+		return 1
+	fi
+	# -f guards a FIFO/huge file: opening one for read would stall the sweep.
+	[[ -f $gitdir/HEAD ]] || return 1
+	IFS= read -r head <"$gitdir/HEAD" || return 1
+	if [[ $head == "ref: "* ]]; then
+		ref="${head#ref: }"
+		name=""
+		[[ $ref == refs/heads/* ]] && name="${ref#refs/heads/}"
+		[[ -n $name ]] || {
+			REPLY=""
+			return 0
+		}
+		REPLY="$name"
+		return 0
+	fi
+	# Any other readable HEAD (a detached object id, or a shape we do not
+	# recognize) is "not a branch": REPLY stays empty, success.
+	REPLY=""
+	return 0
+}
+
 # Arms `agent-detect` on agent panes that don't already have a live pipe,
 # stamps each agent pane's presence for lib-claude's dead-agent floor, and (for
 # the per-tick status-format caller only, see below) reaps claude-status state
@@ -119,7 +162,7 @@ arm_agent_detect() {
 	# task/session_name with nothing left to catch it. #{session_name} is last
 	# because it may contain '|'.
 	local rows
-	rows=$(tmux list-panes -a -F '#{pane_id}|#{pane_current_command}|#{pane_pipe}|#{window_id}|#{@bridge_win}|#{@window_has_agent}|#{@window_manual_name}|#{@og_birth_size}|#{@og_birth_seen}|#{s/[|]/ /:@window_ai_name}|#{s/[|]/ /:@window_task}|#{session_name}' 2>/dev/null) || return 0
+	rows=$(tmux list-panes -a -F '#{pane_id}|#{pane_current_command}|#{pane_pipe}|#{window_id}|#{@bridge_win}|#{@window_has_agent}|#{@window_manual_name}|#{@og_birth_size}|#{@og_birth_seen}|#{s/[|]/ /:pane_current_path}|#{pane_floating_flag}|#{s/[|]/ /:@worktree}|#{s/[|]/ /:@git_root}|#{s/[|]/ /:@branch}|#{s/[|]/ /:@window_head_seen}|#{s/[|]/ /:@window_ai_name}|#{s/[|]/ /:@window_task}|#{session_name}' 2>/dev/null) || return 0
 	# claude_reap_dead_panes deletes under CLAUDE_STATUS_DIR -- a per-user dir
 	# shared by every tmux server of this uid, which TMUX_TMPDIR/-L isolation
 	# does not touch -- by checking each pane id against THIS CALLER's own
@@ -145,7 +188,11 @@ arm_agent_detect() {
 	# (the old `((arm || stamp)) || return 0` short-circuit is gone) so the sweep
 	# caller can reconcile occupancy from the same rows.
 	local -A win_has=() win_cur=() win_manual=() win_bridge=() win_sess=() win_ai=() win_task=()
-	local pid cmd piped wid bridge ha manual birth seen ai task sname
+	# In-place checkout re-stamp (#1404): the first NON-floating pane's cwd,
+	# pane id, @worktree, @git_root, @branch and @window_head_seen memo, keyed by
+	# window id — the same launcher window the check below re-derives from.
+	local -A win_head_cwd=() win_head_pane=() win_head_wt=() win_head_root=() win_head_br=() win_head_memo=()
+	local pid cmd piped wid bridge ha manual birth seen pcur_path pfloat worktree git_root branch head_seen ai task sname
 	# This server's pid for the launcher-hosted evidence check (#1091): $SERVER_PID
 	# on the per-tick path, else parsed out of $TMUX (`sock,pid,idx`), which the
 	# run-shell sweep inherits. Empty fails closed against a `server=` line.
@@ -159,7 +206,7 @@ arm_agent_detect() {
 	}
 	# Guarded so a suite sourcing this script without lib-claude stays quiet.
 	declare -F claude_pane_hosts_agent >/dev/null && hosted_ok=1
-	while IFS='|' read -r pid cmd piped wid bridge ha manual birth seen ai task sname; do
+	while IFS='|' read -r pid cmd piped wid bridge ha manual birth seen pcur_path pfloat worktree git_root branch head_seen ai task sname; do
 		# A here-string of an empty result still yields one blank line.
 		[[ -n $pid ]] || continue
 		# A shifted row (see the format comment above) leaves nothing here, so
@@ -171,6 +218,18 @@ arm_agent_detect() {
 			win_sess[$wid]="$sname"
 			win_ai[$wid]="$ai"
 			win_task[$wid]="$task"
+			# First non-floating pane wins, exactly like the #596 cwd authority
+			# (a floating scratch pane commonly sits in another directory). A
+			# window that is all float contributes no entry, so the HEAD check
+			# skips it.
+			if [[ $pfloat != 1 && -z ${win_head_cwd[$wid]+x} ]]; then
+				win_head_cwd[$wid]="$pcur_path"
+				win_head_pane[$wid]="$pid"
+				win_head_wt[$wid]="$worktree"
+				win_head_root[$wid]="$git_root"
+				win_head_br[$wid]="$branch"
+				win_head_memo[$wid]="$head_seen"
+			fi
 		fi
 		normalize_wrapped_cmd "$cmd"
 		# agent-host-* is the versioned agent-host binary: same occupancy hit
@@ -243,7 +302,7 @@ arm_agent_detect() {
 	# Mirrors are daemon-owned and skipped, matching the per-tick loop.
 	if [[ -n ${1:-} ]]; then
 		local -A sess_reflow=()
-		local wid stale
+		local wid stale head_key memo wt root
 		for wid in "${!win_cur[@]}"; do
 			[[ ${win_bridge[$wid]:-} == 1 ]] && continue
 			if [[ -n ${win_has[$wid]:-} ]]; then
@@ -269,6 +328,32 @@ arm_agent_detect() {
 			[[ -n $s && $REFLOW_BIN != @* ]] || continue
 			"$REFLOW_BIN" "$s" --force >/dev/null 2>&1 &
 			disown 2>/dev/null || true
+		done
+
+		# In-place checkout re-stamp (#1404): a `git checkout`/`git switch`
+		# inside an already-tagged worktree moves HEAD but not the cwd, so the
+		# #596 cwd-move gate never sees it. Read git's HEAD for free (no fork)
+		# from the same batched rows and re-stamp only when it differs from the
+		# @window_head_seen memo. The memo is sentinel-aware ("detached HEAD"
+		# when HEAD is not a branch — a space is illegal in a ref name) and
+		# bounds a re-fire when the reconciler cannot write, like
+		# @window_cwd_seen. Scope: mirrors are daemon-owned; a moved cwd is the
+		# #596 gate's job, so only a cwd still under @worktree is considered.
+		for wid in "${!win_head_cwd[@]}"; do
+			[[ ${win_bridge[$wid]:-} == 1 ]] && continue
+			wt="${win_head_wt[$wid]:-}"
+			root="${win_head_root[$wid]:-}"
+			[[ -n $wt && -n $root ]] || continue
+			under "${win_head_cwd[$wid]:-}" "$wt" || continue
+			read_head_branch "$root" || continue
+			head_key="${REPLY:-detached HEAD}"
+			memo="${win_head_memo[$wid]:-${win_head_br[$wid]:-detached HEAD}}"
+			[[ $head_key != "$memo" ]] || continue
+			tmux set-option -t "$wid" -w @window_head_seen "$head_key"
+			if [[ $RECONCILE_BIN != @* ]]; then
+				"$RECONCILE_BIN" "${win_head_pane[$wid]}" --cwd-move >/dev/null 2>&1 &
+				disown 2>/dev/null || true
+			fi
 		done
 	fi
 	return 0

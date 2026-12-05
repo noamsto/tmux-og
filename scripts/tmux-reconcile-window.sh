@@ -69,13 +69,14 @@ elif [[ -n $cur_wt ]]; then
 	tmux set-option -t "$target" -wu @branch 2>/dev/null
 fi
 
-if [[ -n $cur_wt && $cur_wt != "$top" ]]; then
-	# @worktree actually changed on a re-tag: only a successful fetch
-	# overwrites these, and nothing reads @pr_branch, so the old repo's PR
-	# badge/URL would otherwise survive the move. Clearing @pr_state and
-	# @pr_check_state specifically also keeps notify_pr_change from firing a
-	# false "PR merged"/"checks failed" toast on the next fetch, since it reads
-	# an empty prior field as discovery.
+if [[ -n $cur_wt && ($cur_wt != "$top" || $cur_br != "$br") ]]; then
+	# @worktree or @branch actually changed on a re-tag: only a successful
+	# fetch overwrites these, and nothing reads @pr_branch, so the old repo's
+	# PR badge/URL would otherwise survive the move. A same-worktree checkout
+	# that changes @branch is a different PR's branch, so its @pr_* are just as
+	# stale. Clearing @pr_state and @pr_check_state specifically also keeps
+	# notify_pr_change from firing a false "PR merged"/"checks failed" toast on
+	# the next fetch, since it reads an empty prior field as discovery.
 	tmux set-option -t "$target" -wu @pr_number 2>/dev/null
 	tmux set-option -t "$target" -wu @pr_title 2>/dev/null
 	tmux set-option -t "$target" -wu @pr_state 2>/dev/null

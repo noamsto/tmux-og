@@ -17,8 +17,9 @@ source of truth.
 - **Clearing.** The poller stamps `none` as the number of a window with no PR
   (its `prValues{number: "none"}`) and writes empty strings for absent flags.
   `tmux-reconcile-window` unsets the whole window set (`-wu`) when a window
-  moves to another repo, so a stale badge does not survive the move. Readers
-  treat unset and empty alike.
+  moves to another repo **or changes branch in place** (a same-worktree `git
+  checkout`/`git switch`, no `cd`), so a stale badge does not survive either.
+  Readers treat unset and empty alike.
 - **Branch tag.** `@pr_branch` records which branch the other values describe.
   Nothing reads it (`scripts/tmux-reconcile-window.sh:74`); it is written and
   cleared so the record is there when a reader needs it.

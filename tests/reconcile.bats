@@ -192,11 +192,15 @@ wait_for() {
 	done
 }
 
-@test "re-tag that does not change @worktree leaves @pr_* alone" {
+@test "re-tag that changes @branch (same @worktree) unsets all twelve @pr_* options" {
 	printf '%s' "$TOP" >"$STATE/opt_@worktree"
 	printf '%s' "old-branch" >"$STATE/opt_@branch"
-	printf 'keep' >"$STATE/opt_@pr_number"
+	for opt in @pr_number @pr_title @pr_state @pr_check_state @pr_url @pr_mergeable @pr_draft @pr_branch @pr_review @pr_auto_merge @pr_check_progress @pr_glyph; do
+		printf 'x' >"$STATE/opt_$opt"
+	done
 	FAKE_CWD="$REPO" run bash "$RECONCILE" @1
 	[ "$status" -eq 0 ]
-	[ "$(cat "$STATE/opt_@pr_number")" = "keep" ]
+	for opt in @pr_number @pr_title @pr_state @pr_check_state @pr_url @pr_mergeable @pr_draft @pr_branch @pr_review @pr_auto_merge @pr_check_progress @pr_glyph; do
+		[ ! -f "$STATE/opt_$opt" ]
+	done
 }
