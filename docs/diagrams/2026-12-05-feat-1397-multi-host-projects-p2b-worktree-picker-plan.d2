@@ -1,0 +1,34 @@
+direction: down
+
+key: "prefix P\ntmux-worktree-picker.sh (popup)" {class: good}
+
+picker: "picker --worktrees (worktrees.go)" {
+  class: good
+  rows: "worktrees_rows.go\nsections per host, open state,\nbadges, ⚠ also on, dim"
+  scope: "Tab scope\nrenderScopeChip (lifted)"
+  run: "wtRun + supervisor\nEnter / ^n off Update"
+  approve: "approval sub-state\nreview all, then a" {class: accent}
+}
+
+cache: "projects/*.json cache" {shape: cylinder}
+
+project: "picker/project" {
+  open: "RunOpen (Phase, Client)\nopenLocal / openNative / openLeaf"
+  new: "RunNew\nprep script (cancellable)\ncreate script (WithoutCancel)" {class: good}
+  appr: "approvals.go\nPendingApprovals / ApproveHooks" {class: good}
+}
+
+host: "target host: wt" {
+  list: "wt config approvals list --format=json"
+  add: "wt config approvals add --yes" {class: accent}
+  sw: "wt switch -c --base origin/<d>"
+}
+
+key -> picker: "-e session, client,\nregistry, og-remote-open"
+cache -> picker.rows: "first paint, no ssh"
+picker.run -> project.open: "Enter" {style.animated: true}
+picker.run -> project.new: "^n" {style.animated: true}
+project.new -> host.list: "pre-check"
+project.new -> host.sw: "after fetch"
+picker.approve -> project.appr: "a keypress"
+project.appr -> host.add: "digest match"

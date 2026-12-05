@@ -1,0 +1,23 @@
+direction: down
+
+cache: "~/.cache/tmux-og/projects/*.json\n(@og-project-tick, og project refresh)" {shape: cylinder}
+
+session: "session picker (prefix s)\nHosts column only" {
+  rows: "projectrows.go\nloadProjectViews"
+}
+
+cli: "og project CLI (cmd/project)" {
+  open: "open.go Open\nopenLocal / openNative / openLeaf"
+  new: "newwt.go New\none create script"
+}
+
+wt: "wt switch -c (non-interactive)" {class: warn}
+
+missing: "no worktree list across hosts\nno picker Enter / ^n" {class: warn}
+approval: "unapproved project hooks\n=> create-failed, nothing created" {class: warn}
+
+cache -> session.rows: "chips, drift"
+cache -> missing: "worktrees unused by any picker"
+cli.new -> wt: "ssh sh -s"
+wt -> approval: "exit 1"
+cli.new -> cli.open: "openRoute"
