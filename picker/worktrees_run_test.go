@@ -88,7 +88,13 @@ func blockUntilCancelled(ctx context.Context, _, _ io.Writer, _ project.Config, 
 // run ends, returning the model and the Cmd the done message produced.
 func driveRun(t *testing.T, m wtModel, cmd tea.Cmd) (wtModel, tea.Cmd) {
 	t.Helper()
-	ch := runBatchAsync(cmd)
+	return driveRunFrom(t, m, runBatchAsync(cmd))
+}
+
+// driveRunFrom is driveRun on a Cmd already started with runBatchAsync, so a
+// test can act between the job starting and the run being driven.
+func driveRunFrom(t *testing.T, m wtModel, ch <-chan tea.Msg) (wtModel, tea.Cmd) {
+	t.Helper()
 	for {
 		msg := awaitAttachMsg(t, ch, 5*time.Second, func(msg tea.Msg) bool {
 			switch msg.(type) {
@@ -324,19 +330,21 @@ func TestWtExecCancelledFlag(t *testing.T) {
 	}
 }
 
-// A successful open whose stderr carried a warning stays open on it; enter
-// re-runs the idempotent open, esc closes.
+// A warning after the open phase means the window exists but a step around it
+// failed: the popup stays open on it; enter re-runs the idempotent open, esc
+// closes.
 func TestWtOpenWarnStaysOpen(t *testing.T) {
 	var calls int
-	stubOpenFn(t, func(_ context.Context, _, se io.Writer, _ project.Config, _ project.ScriptRunner, _ project.OpenOptions) error {
+	stubOpenFn(t, func(_ context.Context, _, _ io.Writer, _ project.Config, _ project.ScriptRunner, opt project.OpenOptions) error {
 		calls++
-		_, _ = io.WriteString(se, "og project: could not switch to tmux-og\n")
+		opt.Phase("open")
+		opt.Phase("warn|could not switch to tmux-og: no current client")
 		return nil
 	})
 	m := wtRunModel(t, wtFixture(), "lab", "feature-a")
 	m, cmd := wtPress(t, m, wtEnterKey)
 	m, cmd = driveRun(t, m, cmd)
-	want := "og project: could not switch to tmux-og — esc to close"
+	want := "could not switch to tmux-og: no current client — esc to close"
 	if isQuit(cmd) || m.run != nil || !strings.Contains(wtFrame(m), want) {
 		t.Fatalf("quit=%v status %q hint %q\n%s", isQuit(cmd), m.status, m.statusHint, wtFrame(m))
 	}
@@ -350,14 +358,45 @@ func TestWtOpenWarnStaysOpen(t *testing.T) {
 	}
 }
 
-func TestWtStderrKeptAsWarn(t *testing.T) {
-	r := newWtRun(1)
-	r.exec(func(_ context.Context, _ func(string), _, se io.Writer) error {
-		_, _ = io.WriteString(se, "first\nog project: \x1b[31mwarning: x\x1b[0m\n\n")
+// Every open prints each probed host's declaration errors on stderr; a
+// successful open still closes the popup.
+func TestWtOpenDeclarationErrorQuits(t *testing.T) {
+	stubOpenFn(t, func(_ context.Context, _, se io.Writer, _ project.Config, _ project.ScriptRunner, opt project.OpenOptions) error {
+		opt.Phase("probe")
+		_, _ = io.WriteString(se, "og project: lab: duplicate project key tmux-og\n")
+		opt.Phase("open")
 		return nil
 	})
-	if res := <-r.done; res.err != nil || res.warn != "og project: warning: x" {
-		t.Errorf("res = %+v", res)
+	m := wtRunModel(t, wtFixture(), "lab", "feature-a")
+	m, cmd := wtPress(t, m, wtEnterKey)
+	if m, cmd = driveRun(t, m, cmd); !isQuit(cmd) {
+		t.Errorf("open with a declaration error did not quit: status %q", m.status)
+	}
+}
+
+func TestWtExecOpenWarn(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		phases []string
+		want   string
+	}{
+		{"none", []string{"probe", "open"}, ""},
+		{"before open", []string{"fetch", "warn|could not check box", "create", "open"}, ""},
+		{"after open", []string{"probe", "open", "warn|first", "warn|could not \x1b[31mswitch"}, "could not switch"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newWtRun(1)
+			r.exec(func(_ context.Context, phase func(string), _, se io.Writer) error {
+				_, _ = io.WriteString(se, "og project: warning: from stderr\n")
+				for _, p := range tc.phases {
+					phase(p)
+				}
+				return nil
+			})
+			if res := <-r.done; res.err != nil || res.openWarn != tc.want {
+				t.Errorf("res = %+v, want openWarn %q", res, tc.want)
+			}
+		})
 	}
 }
 

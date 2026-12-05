@@ -270,25 +270,22 @@ func (m wtModel) startApprove() (wtModel, tea.Cmd) {
 }
 
 // newDone maps a finished ^n run to the next stage. A run that created the
-// worktree reports it, whatever cancel was asked for meanwhile.
+// worktree reports it, whatever cancel was asked for meanwhile; a cancel asked
+// for during a read or an approval stops the chain even if that step succeeded.
 func (m wtModel) newDone(res wtResult) (wtModel, tea.Cmd) {
 	nw := *m.nw
 	m.nw = &nw
 	err := res.err
 	switch nw.job {
 	case nwCreate:
-		if err == nil && res.warn == "" {
+		if err == nil && res.openWarn == "" {
 			return m, tea.Quit
 		}
 		// The new worktree is not in the cache yet: each outcome below that may
 		// have created it refreshes so its row appears.
 		if err == nil {
-			m.status, m.statusHint, m.nw = res.warn, "esc to close", nil
+			m.status, m.statusHint, m.nw = res.openWarn, "esc to close", nil
 			return m, m.refreshCmd()
-		}
-		if ae, ok := errors.AsType[*project.ApprovalNeededError](err); ok {
-			nw.approvals = project.Approvals{Host: ae.Host, RepoPath: ae.RepoPath}
-			return m.startPending()
 		}
 		if ce, ok := errors.AsType[*project.CreatedError](err); ok {
 			what := "open failed: " + probekit.SanitizeStatusText(ce.Err.Error())
@@ -309,17 +306,31 @@ func (m wtModel) newDone(res wtResult) (wtModel, tea.Cmd) {
 			m.status, m.nw = "cancelled — nothing was created", nil
 			return m, nil
 		}
+		if ae, ok := errors.AsType[*project.ApprovalNeededError](err); ok {
+			nw.approvals = project.Approvals{Host: ae.Host, RepoPath: ae.RepoPath}
+			return m.startPending()
+		}
 	case nwPending:
+		if err == nil && res.cancelReq {
+			nw.stage, nw.err = nwHost, ""
+			m.status = "cancelled"
+			return m, nil
+		}
 		if err == nil {
 			nw.approvals, nw.pending, nw.stage, nw.scroll, nw.seenEnd = *nw.pending, nil, nwApprove, 0, false
 			m.markSeen()
 			return m, nil
 		}
 	case nwApproving:
+		if err == nil && res.cancelReq {
+			nw.stage, nw.err = nwHost, ""
+			m.status = "hooks approved on " + m.newHost().host + "; cancelled — nothing was created"
+			return m, nil
+		}
 		if err == nil {
 			return m.startCreate()
 		}
-		if errors.Is(err, project.ErrApprovalsChanged) {
+		if !res.cancelled && errors.Is(err, project.ErrApprovalsChanged) {
 			nw.err = probekit.SanitizeStatusText(err.Error())
 			return m.startPending()
 		}
@@ -435,6 +446,9 @@ func (m wtModel) approveGeom() (head, lines []string, listH int) {
 	if m.nw.err != "" {
 		head = append(head, " "+m.style(palette.Warn).Render(m.nw.err))
 	}
+	// A hard-wrapped piece is marked apart from a real newline, so a run of
+	// spaces that wraps never reads as a line break. Both prefixes are 3 cells.
+	wrapped := "  " + m.style(palette.Dim).Render("↪")
 	lines = []string{}
 	for _, c := range a.Commands {
 		text := c.Phase
@@ -443,10 +457,13 @@ func (m wtModel) approveGeom() (head, lines []string, listH int) {
 		}
 		indent, first := " ", m.width-1
 		for seg := range strings.SplitSeq(text+": "+c.Template, "\n") {
-			for _, l := range wrapCells(seg, first, m.width-3) {
+			for i, l := range wrapCells(seg, first, m.width-3) {
+				if i > 0 {
+					indent = wrapped
+				}
 				lines = append(lines, indent+l)
-				indent, first = "   ", m.width-3
 			}
+			indent, first = "   ", m.width-3
 		}
 	}
 	// Unfloored: the list may get no row at all, and markSeen must then never
@@ -496,7 +513,7 @@ func (m wtModel) renderNewHints() string {
 		case a.TooLong:
 			return fitWithSuffix(warn.Render("a template is too long to review here"), elsewhere, m.width)
 		case a.Unreviewable:
-			return fitWithSuffix(warn.Render("a hook holds control or invisible characters"), elsewhere, m.width)
+			return fitWithSuffix(warn.Render("a hook holds control or non-ASCII characters"), elsewhere, m.width)
 		case !m.approveFits():
 			line = warn.Render("popup too small to review the hooks")
 		case !m.nw.seenEnd:

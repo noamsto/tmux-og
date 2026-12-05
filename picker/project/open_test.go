@@ -571,6 +571,8 @@ func TestOpenFocusOutsideAndInsideTmux(t *testing.T) {
 		x := setup(t)
 		x.env["TMUX"] = "/tmp/tmux-1000/default,1,0"
 		x.f.on([]string{"tmux", "switch-client"}, "", fakeFail("no current client\n", errors.New("exit 1")))
+		var phases []string
+		x.opt.Phase = func(p string) { phases = append(phases, p) }
 		if code := x.run(); code != 0 {
 			t.Fatalf("exit %d, want 0 despite switch-client failing; stderr %q", code, x.stderr.String())
 		}
@@ -578,6 +580,14 @@ func TestOpenFocusOutsideAndInsideTmux(t *testing.T) {
 			t.Errorf("last call = %q", got)
 		}
 		x.f.assertNoCallBefore(t, []string{"tmux", "select-window"}, []string{"tmux", "switch-client"})
+		// The picker keeps its popup open on a warn phase after "open"; the CLI reads stderr.
+		msg := "could not switch to " + openHubID + ": no current client"
+		if want := []string{"probe", "open", "warn|" + msg}; !slices.Equal(phases, want) {
+			t.Errorf("phases = %q, want %q", phases, want)
+		}
+		if want := "og project: warning: " + msg + "\n"; x.stderr.String() != want {
+			t.Errorf("stderr = %q, want %q", x.stderr.String(), want)
+		}
 	})
 }
 
@@ -588,11 +598,16 @@ func TestOpenStampFailWarnsAndContinues(t *testing.T) {
 	x.scan(fakeOut(""), fakeOut(openScanRow(openHubID, leafMirrorWindow, "%30", "lab", openLeaf, "%1", openLabPath)))
 	x.f.on([]string{"ssh"}, leafScriptMark, fakeOut("stampfail\ncreated|@1|%1\n"))
 	x.f.on([]string{openRO}, "", fakeOut(""))
+	var phases []string
+	x.opt.Phase = func(p string) { phases = append(phases, p) }
 	if code := x.run(); code != 0 {
 		t.Fatalf("exit %d; stderr %q", code, x.stderr.String())
 	}
 	if !strings.Contains(x.stderr.String(), "warning") || !strings.Contains(x.stderr.String(), "@git_root") {
 		t.Errorf("stderr %q lacks the stamp warning", x.stderr.String())
+	}
+	if want := []string{"probe", "open", "warn|could not stamp @git_root on lab window @1; it is matched by its pane path"}; !slices.Equal(phases, want) {
+		t.Errorf("phases = %q, want %q", phases, want)
 	}
 }
 

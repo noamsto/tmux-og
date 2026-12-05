@@ -6,7 +6,6 @@ package main
 // the job is a Go function, so cancel is a context and not a signal.
 
 import (
-	"bytes"
 	"context"
 	"io"
 	"os"
@@ -41,16 +40,24 @@ func wtGetenv(k string) string {
 }
 
 // wtJob is one supervised run's body. phase is lossy and safe to call from any
-// goroutine; stderr carries warnings, not the failure.
+// goroutine; a "warn|<text>" phase is a warning, not a step. stdout and stderr
+// are discarded: stderr also carries every probed host's declaration errors.
 type wtJob func(ctx context.Context, phase func(string), stdout, stderr io.Writer) error
 
 type wtResult struct {
-	err  error
-	warn string // sanitized last line of the job's stderr
+	err error
+	// openWarn is the sanitized last warning the job reported after its "open"
+	// phase: the window exists but a step around it failed. It is recorded as
+	// the job emits it, since the lossy phase channel may drop it or deliver it
+	// after done.
+	openWarn string
 	// cancelled is a failure of a run whose context was cancelled. The error
 	// alone cannot tell: a group-killed command returns "signal: killed", not
 	// context.Canceled.
 	cancelled bool
+	// cancelReq is set by updateRun when esc was pressed during the run, which
+	// may still have succeeded.
+	cancelReq bool
 }
 
 type wtRun struct {
@@ -100,11 +107,25 @@ func (r *wtRun) exec(job wtJob) tea.Msg {
 		r.done <- wtResult{err: err, cancelled: true}
 		return nil
 	}
-	var stdout, stderr bytes.Buffer
-	err := job(r.ctx, r.emit, &stdout, &stderr)
+	var mu sync.Mutex
+	var phase, openWarn string
+	emit := func(p string) {
+		mu.Lock()
+		if text, ok := strings.CutPrefix(p, "warn|"); !ok {
+			phase = p
+		} else if phase == "open" {
+			openWarn = text
+		}
+		mu.Unlock()
+		r.emit(p)
+	}
+	err := job(r.ctx, emit, io.Discard, io.Discard)
+	mu.Lock()
+	warn := openWarn
+	mu.Unlock()
 	r.done <- wtResult{
 		err:       err,
-		warn:      probekit.SanitizeStatusText(lastNonEmptyLine(stderr.String())),
+		openWarn:  probekit.SanitizeStatusText(warn),
 		cancelled: err != nil && r.ctx.Err() != nil,
 	}
 	return nil
@@ -277,16 +298,17 @@ func (m wtModel) updateRun(msg tea.Msg) (wtModel, tea.Cmd) {
 		if m.run == nil || msg.id != m.run.id {
 			return m, nil
 		}
+		msg.res.cancelReq = m.run.cancelling
 		m.run, m.runNote = nil, ""
 		if m.nw != nil {
 			return m.newDone(msg.res)
 		}
 		switch {
-		case msg.res.err == nil && msg.res.warn == "":
+		case msg.res.err == nil && msg.res.openWarn == "":
 			return m, tea.Quit
 		case msg.res.err == nil:
 			// The window exists; enter again only re-runs the idempotent open.
-			m.status, m.statusHint = msg.res.warn, "esc to close"
+			m.status, m.statusHint = msg.res.openWarn, "esc to close"
 		case msg.res.cancelled:
 			m.status, m.statusHint = "cancelled", ""
 		default:

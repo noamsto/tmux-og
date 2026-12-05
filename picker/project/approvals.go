@@ -7,8 +7,6 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/noamsto/tmux-og/picker/probekit"
 )
@@ -16,8 +14,8 @@ import (
 // approvalTemplateMax is the raw template size, in bytes, the approval list can show in full.
 const approvalTemplateMax = 4096
 
-// approvalUnreviewable replaces a template the terminal cannot show byte for byte.
-const approvalUnreviewable = "(contains control or invisible characters — review on the host)"
+// approvalUnreviewable replaces a template that is not printable ASCII, tab and newline.
+const approvalUnreviewable = "(contains control or non-ASCII characters — review on the host)"
 
 // approvalDigestFunc defines dg, the digest both approval scripts take of the listed JSON. The tool
 // is chosen once, so PendingApprovals and ApproveHooks on one host always agree. A host without
@@ -196,21 +194,13 @@ func parseApprovals(out, host, repoPath string) (Approvals, error) {
 	return a, nil
 }
 
-// approvalReviewable reports whether a terminal shows every byte of s: no control (bar tab and
-// newline), format, bidi or line/paragraph-separator rune. json.Unmarshal turns invalid UTF-8 and
-// lone surrogates into U+FFFD, so that rune stands for bytes the user would not see. A space other
-// than U+0020 looks like one but does not split shell words, so the shown text would read
-// differently from what runs.
+// approvalReviewable reports whether s is printable ASCII, tab and newline only. Any other rune can
+// render invisibly (a combining mark, a variation selector, a blank-glyph letter) or as a lookalike
+// (a Cyrillic і), so the list would read differently from what `add --yes` approves. Checking bytes
+// also refuses invalid UTF-8, and the U+FFFD json.Unmarshal puts in its place.
 func approvalReviewable(s string) bool {
-	if !utf8.ValidString(s) {
-		return false
-	}
-	for _, r := range s {
-		switch {
-		case r == '\t' || r == '\n':
-		case unicode.IsControl(r), r == utf8.RuneError, r == '\u2028', r == '\u2029',
-			unicode.Is(unicode.Cf, r), unicode.Is(unicode.Bidi_Control, r),
-			unicode.Is(unicode.Zs, r) && r != ' ':
+	for i := 0; i < len(s); i++ {
+		if c := s[i]; (c < 0x20 || c > 0x7e) && c != '\t' && c != '\n' {
 			return false
 		}
 	}

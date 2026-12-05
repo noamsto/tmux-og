@@ -729,7 +729,7 @@ func TestWtNewApprovalUnreviewableRefused(t *testing.T) {
 	if !strings.Contains(f, "review on the host") {
 		t.Errorf("no placeholder for the hidden template:\n%s", f)
 	}
-	if want := "a hook holds control or invisible characters — approve on lab with wt config approvals add"; !strings.Contains(f, want) {
+	if want := "a hook holds control or non-ASCII characters — approve on lab with wt config approvals add"; !strings.Contains(f, want) {
 		t.Errorf("no unreviewable hint:\n%s", f)
 	}
 	if !m.nw.seenEnd {
@@ -766,6 +766,36 @@ func TestWtNewApprovalMultiLineTemplate(t *testing.T) {
 	}
 	if m = scrollToEnd(t, m); !strings.Contains(wtFrame(m), "   END") {
 		t.Errorf("last line not shown at the end:\n%s", wtFrame(m))
+	}
+}
+
+// A hard-wrapped run of spaces must not read as a newline: the wrapped piece is
+// marked with ↪, a newline's line is not, and both keep a 3-cell prefix.
+func TestWtNewApprovalWrapMarkedApartFromNewline(t *testing.T) {
+	frame := func(tmpl string) []string {
+		stubFixedApprovals(t, project.Approvals{Host: "lab", RepoPath: "/srv/r", Digest: wtDigest,
+			Commands: []project.ApprovalCommand{{Phase: "post-create", Template: tmpl}}})
+		m := wtAtApprovalIn(t, 40, 20)
+		for l := range strings.SplitSeq(m.View().Content, "\n") {
+			if w := visibleWidth(l); w != 40 {
+				t.Errorf("line %d cells wide in a 40 popup: %q", w, stripANSI(l))
+			}
+		}
+		return strings.Split(wtFrame(m), "\n")
+	}
+	wrapped := frame("rm -rf ~/" + strings.Repeat(" ", 17) + "build")
+	newline := frame("rm -rf ~/\nbuild")
+	if slices.Equal(wrapped, newline) {
+		t.Fatalf("wrapped and newline templates render alike:\n%s", strings.Join(wrapped, "\n"))
+	}
+	hasLine := func(lines []string, want string) bool {
+		return slices.ContainsFunc(lines, func(l string) bool { return strings.TrimRight(l, " ") == want })
+	}
+	if !hasLine(wrapped, "  ↪build") {
+		t.Errorf("wrapped piece not marked:\n%s", strings.Join(wrapped, "\n"))
+	}
+	if !hasLine(newline, "   build") || slices.ContainsFunc(newline, func(l string) bool { return strings.Contains(l, "↪") }) {
+		t.Errorf("newline line marked as a wrap:\n%s", strings.Join(newline, "\n"))
 	}
 }
 
@@ -825,14 +855,15 @@ func TestWtNewApprovalResizeKeepsListVisible(t *testing.T) {
 }
 
 func TestWtNewSuccessWarnStaysOpen(t *testing.T) {
-	stubNewFn(t, func(_ context.Context, _, se io.Writer, _ project.Config, _ project.ScriptRunner, _ project.NewOptions) error {
-		_, _ = io.WriteString(se, "og project: could not switch to tmux-og\n")
+	stubNewFn(t, func(_ context.Context, _, _ io.Writer, _ project.Config, _ project.ScriptRunner, opt project.NewOptions) error {
+		opt.Phase("open")
+		opt.Phase("warn|could not switch to tmux-og: no current client")
 		return nil
 	})
 	m := wtNewAtHost(t, wtNewModel(t, wtNewFixture()), "feat/x")
 	m, cmd := wtPress(t, m, wtEnterKey)
 	m, cmd = driveRun(t, m, cmd)
-	if isQuit(cmd) || m.nw != nil || !strings.Contains(wtFrame(m), "og project: could not switch to tmux-og — esc to close") {
+	if isQuit(cmd) || m.nw != nil || !strings.Contains(wtFrame(m), "could not switch to tmux-og: no current client — esc to close") {
 		t.Fatalf("quit=%v nw=%v\n%s", isQuit(cmd), m.nw != nil, wtFrame(m))
 	}
 	before := wtNewRefreshes.Load()
@@ -841,6 +872,95 @@ func TestWtNewSuccessWarnStaysOpen(t *testing.T) {
 	}
 	if _, ok := cmd().(wtRefreshedMsg); !ok || wtNewRefreshes.Load() != before+1 {
 		t.Error("the Cmd after a warned create is not the refresh")
+	}
+}
+
+// A warning before the create (a host new could not check) and declaration
+// errors on stderr do not keep a successful create open.
+func TestWtNewCheckWarnBeforeCreateQuits(t *testing.T) {
+	stubNewFn(t, func(_ context.Context, _, se io.Writer, _ project.Config, _ project.ScriptRunner, opt project.NewOptions) error {
+		opt.Phase("fetch")
+		_, _ = io.WriteString(se, "og project: lab: duplicate project key tmux-og\n")
+		opt.Phase("warn|could not check box for feat/x; it may be checked out there")
+		_, _ = io.WriteString(se, "og project: warning: could not check box for feat/x; it may be checked out there\n")
+		opt.Phase("create")
+		opt.Phase("open")
+		return nil
+	})
+	m := wtNewAtHost(t, wtNewModel(t, wtNewFixture()), "feat/x")
+	m, cmd := wtPress(t, m, wtEnterKey)
+	if m, cmd = driveRun(t, m, cmd); !isQuit(cmd) {
+		t.Errorf("create with a pre-create warning did not quit: status %q", m.status)
+	}
+}
+
+// esc while the approval is in flight: wt may still save it, but no create
+// follows.
+func TestWtNewEscDuringApproveCreatesNothing(t *testing.T) {
+	s := stubApprovalFlow(t, approvalsFixture{n: 1}, nil)
+	entered, release := make(chan struct{}), make(chan struct{})
+	stubApproveFn(t, func(context.Context, project.ScriptRunner, string, string, string) error {
+		close(entered)
+		<-release
+		return nil
+	})
+	m := scrollToEnd(t, wtAtApproval(t))
+	m, cmd := wtPress(t, m, wtAKey)
+	ch := runBatchAsync(cmd)
+	<-entered
+	m, _ = wtPress(t, m, wtEscKey)
+	close(release)
+	m, cmd = driveRunFrom(t, m, ch)
+	want := "hooks approved on lab; cancelled — nothing was created"
+	if news, reads, _ := s.counts(); news != 1 || reads != 1 || m.run != nil || cmd != nil {
+		t.Errorf("news=%d reads=%d run=%v cmd=%v, want no create", news, reads, m.run != nil, cmd != nil)
+	}
+	if m.nw == nil || m.nw.stage != nwHost || m.status != want || !strings.Contains(wtFrame(m), want) {
+		t.Errorf("status %q\n%s", m.status, wtFrame(m))
+	}
+}
+
+// A prep that reports approval needed after esc must not chain a pending read.
+func TestWtNewEscDuringPrepNoPendingRead(t *testing.T) {
+	s := stubApprovalFlow(t, approvalsFixture{n: 1}, nil)
+	stubNewFn(t, func(ctx context.Context, _, _ io.Writer, _ project.Config, _ project.ScriptRunner, opt project.NewOptions) error {
+		opt.Phase("fetch")
+		<-ctx.Done()
+		return &project.ApprovalNeededError{Host: "lab", RepoPath: "/srv/r"}
+	})
+	m := wtNewSelect(t, wtNewAtHost(t, wtNewModel(t, wtNewFixture()), "feat/x"), "lab")
+	m, cmd := wtPress(t, m, wtEnterKey)
+	m, cmd = pumpUntil(t, m, cmd, atPhase("fetch"))
+	m, _ = wtPress(t, m, wtEscKey)
+	m, cmd = driveRun(t, m, cmd)
+	if _, reads, _ := s.counts(); reads != 0 || m.run != nil || cmd != nil {
+		t.Errorf("reads=%d run=%v, want no pending read", reads, m.run != nil)
+	}
+	if m.nw != nil || m.status != "cancelled — nothing was created" {
+		t.Errorf("status %q", m.status)
+	}
+}
+
+// esc while the pending read is in flight: a read that still succeeds is not
+// shown.
+func TestWtNewEscDuringPendingReadCancels(t *testing.T) {
+	stubApprovalFlow(t, approvalsFixture{n: 1}, nil)
+	entered, release := make(chan struct{}), make(chan struct{})
+	stubPendingFn(t, func(context.Context, project.ScriptRunner, string, string) (project.Approvals, error) {
+		close(entered)
+		<-release
+		return project.Approvals{Host: "lab", RepoPath: "/srv/r", Commands: []project.ApprovalCommand{{Phase: "post-create", Template: "make"}}}, nil
+	})
+	m := wtNewSelect(t, wtNewAtHost(t, wtNewModel(t, wtNewFixture()), "feat/x"), "lab")
+	m, cmd := wtPress(t, m, wtEnterKey)
+	m, cmd = driveRun(t, m, cmd)
+	ch := runBatchAsync(cmd)
+	<-entered
+	m, _ = wtPress(t, m, wtEscKey)
+	close(release)
+	m, _ = driveRunFrom(t, m, ch)
+	if m.run != nil || m.nw == nil || m.nw.stage != nwHost || m.status != "cancelled" {
+		t.Errorf("run=%v status %q\n%s", m.run != nil, m.status, wtFrame(m))
 	}
 }
 

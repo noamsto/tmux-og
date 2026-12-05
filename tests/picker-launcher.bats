@@ -254,7 +254,7 @@ width_of() { sed -n 's/.*-w \([0-9]*%\).*/\1/p' "$ARGS_LOG"; }
 	grep -Fq -- '-e OG_PICKER_CURRENT_SESSION=$3' "$ARGS_LOG"
 }
 
-@test "worktree picker: no --client or --current logs neither -e" {
+@test "worktree picker: no --client, --current or display session id logs neither -e" {
 	launcher="$(mk_launcher tmux-worktree-picker.sh)"
 	bash "$launcher"
 	run ! grep -Eq -- '(^| )-e OG_PICKER_(CLIENT|CURRENT_SESSION)' "$ARGS_LOG"

@@ -424,7 +424,14 @@ func (o *opener) openLeaf(ctx context.Context, hub Hub, route Route, remoteOpen,
 }
 
 func (o *opener) warnStamp(host, win string) {
-	_, _ = fmt.Fprintf(o.stderr, "og project: warning: could not stamp @git_root on %s window %s; it is matched by its pane path\n", host, win)
+	o.warn(fmt.Sprintf("could not stamp @git_root on %s window %s; it is matched by its pane path", host, win))
+}
+
+// warn reports a step that failed around an opened window: on stderr for the CLI, and as a warn
+// phase for the picker, whose stderr also carries every host's declaration errors.
+func (o *opener) warn(msg string) {
+	o.opt.Phase("warn|" + msg)
+	_, _ = fmt.Fprintf(o.stderr, "og project: warning: %s\n", msg)
 }
 
 // remote runs script under sh on host, for at most remoteScriptTimeout.
@@ -501,7 +508,7 @@ func (o *opener) focus(ctx context.Context, t focusTarget) error {
 			argv = []string{"tmux", "switch-client", "-c", o.opt.Client, "-t", t.session}
 		}
 		if _, stderr, err := o.r.Run(ctx, argv); err != nil {
-			_, _ = fmt.Fprintf(o.stderr, "og project: warning: could not switch to %s: %s\n", t.session, clean(stderr))
+			o.warn(fmt.Sprintf("could not switch to %s: %s", t.session, clean(stderr)))
 		}
 		return nil
 	}
