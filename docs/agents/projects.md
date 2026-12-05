@@ -2,7 +2,7 @@
 
 A project is one git repository, identified by its normalized `origin` URL, possibly checked out on several hosts (#1180). Design: `docs/superpowers/specs/2026-11-18-multi-host-projects-design.md`; phases: `docs/superpowers/plans/2026-11-18-multi-host-projects.md`. The code is `picker/project` (package `project`, binary `og-project-bin`), `scripts/og-project.sh` (the shim), `programs.tmux-og.projects` (the option).
 
-**Scope shipped: `status`/`refresh` (P1a, P2a), routing `open`/`attach`/`detach` (P1b) and `new` (P1c).** The subcommands are `og project status [<project>]`, `og project refresh [--host H] [--tick]`, `og project open|attach|detach`, and `og project new [--project <p>] [--host <h>] [--force] <branch>`. The snapshot cache (`$XDG_CACHE_HOME/tmux-og/projects/`), the `@og-project-tick` monitor hook and the session picker's `Hosts` column ship; see "Snapshot cache and tick (P2a)". The shim pins `--remote-open <path>` for `open`/`attach`/`detach`/`new`.
+**Scope shipped: `status`/`refresh` (P1a, P2a), routing `open`/`attach`/`detach` (P1b), `new` (P1c), the worktree picker (P2b; see the worktree picker in `picker.md`, "Worktree picker (#1397)") and its hook-approval helpers (`PendingApprovals`/`ApproveHooks`, "Hook approval (P2b)").** The subcommands are `og project status [<project>]`, `og project refresh [--host H] [--tick]`, `og project open|attach|detach`, and `og project new [--project <p>] [--host <h>] [--force] <branch>`. The snapshot cache (`$XDG_CACHE_HOME/tmux-og/projects/`), the `@og-project-tick` monitor hook and the session picker's `Hosts` column ship; see "Snapshot cache and tick (P2a)". The shim pins `--remote-open <path>` for `open`/`attach`/`detach`/`new`.
 
 **No config means almost no behaviour change.** No `#()` and no standing cache write, probe or `tailscale` exec happens in the background without a `programs.tmux-og.projects` entry or an `@og_project` session (a user-run `og project status` still probes the local and bridge hosts). The one standing cost is the 60 s `-B` hook `@og-project-tick`: with no declared project and no `@og_project` session it is a near no-op, yet each tick still spawns the `run-shell` shell, the `og-project` shim, `og-project-bin` and one `tmux list-sessions`. That is a recorded trade-off against spec 5.1's "pays nothing" (it lets a discovery-only hub work), priced in `performance.md`. Any later background driver must stay a no-op when there is neither a project entry nor an `@og_project` session.
 
@@ -100,7 +100,7 @@ Code: `picker/project/cache.go`, `refresh.go`, `cmd/project/refresh.go`; the rea
 - **Tick = snapshot only, manual = snapshot + heads.** A tick makes no `git ls-remote` call, so its rows keep `Drift.Stale` and the chip renders without a note (the chip is a local read). A manual `og project refresh` also runs `applyHeads` and prints `Merge` errors to stderr as `og project: <err>` (exit 0). A manual refresh also prints `og project: <host>: <state>` on stderr for each failed probe and exits 1, and re-reads each host file after its cache write (comparing `CheckedAt`), printing `og project: <host>: cache not written` and exiting 1 when the write did not land. Without `--host`, tick and manual refresh fold same-machine aliases (`hostStates`) like `status`; a folded alias gets a successful, empty cache file and is not an unreachable host.
 - **A tick is silent on stdout and stderr in every case** (`run-shell -b` output would land in a pane's view mode each minute): a `LoadConfig` error, `Merge` errors, probe errors and a failing `tmux list-sessions` are swallowed; `--tick` returns 0 in every case, the config error included; the exit-1 reports above are manual only.
 - **Tailscale** (only when `cfg.Tailscale`; tick and manual refresh alike): `TailscalePeers` and `MatchPeers` (an `ssh -G` per alias, a local resolve) finish before any probe, sequentially, unlike `status`. A matched host Tailscale reports `Online=false` is not probed and, when it has a cache file, that file is rewritten with `Offline=true` (rows and `SavedAt` kept; no file means nothing written). `Online=true` is never read as reachable: the probe alone sets `State`.
-- **Deferred to P2b:** spec 5.1's in-picker async probe. The picker's first paint is cache-only; the tick keeps the cache fresh.
+- **Worktree picker (P2b):** its first paint is cache-only; after first paint, while the popup is open, it runs one `Refresh(Tick: true)` (same host set and silence rules as the tick) to update the rows. The session picker's `Hosts` column stays cache-only, kept fresh by the tick. See the worktree picker in `picker.md`, "Worktree picker (#1397)".
 
 ## Routing (P1b)
 
@@ -122,6 +122,12 @@ Code: `picker/project/cache.go`, `refresh.go`, `cmd/project/refresh.go`; the rea
 - **Hidden rows.** `remoteSessionRowsFormat` (`picker/remote.go`) and `remoteWindowRowsFormat` (`picker/remote_wins.go`) are wrapped in `#{?#{@og_project_leaf},M|,#{?#{@og_project},M|,<existing>}}`; an unset option expands empty, so a plain remote renders byte for byte as before. Cosmetic: the guard is the enforcement.
 - **Args.** `ParseArgs` strips one trailing internal pair before its positional checks: `--project <key>` (placed, no `--window`) or `--expect-root <path>` (placed, `--window @N` only; absolute, `validRemotePath`). Every existing argv keeps its error text.
 
+### Library entry points (P2b)
+
+- **`RunOpen` / `RunNew`** (`open.go`, `newwt.go`) return the error that `Open` / `New` print through `exitCode`; the CLI's output and exit codes are unchanged. Warnings still go to the `stderr` writer.
+- **`Phase`** (`OpenOptions`, `NewOptions`; nil is a no-op, defaulted in `newOpener`) reports progress as a string: `open` emits `probe` then `open`; `new` emits `fetch` (before discovery), `warn|<text>` (unreachable hosts, same text as the stderr warning), `create` (after the prep script and the cancel check, right before the create script) and `open`.
+- **`Client`** (both options): when non-empty, focus runs `tmux switch-client -c <client> -t <session>` instead of the bare `-t` form. `checkEnv` refuses a client that starts with `-` or holds whitespace or control bytes (`invalid client "<q>"`, a usage error) before any runner call.
+
 ## New worktree (`new`, P1c)
 
 `og project new <branch> [--project <p>] [--host <H>] [--force]` creates a
@@ -131,18 +137,34 @@ worktree is never rolled back (design 7). The target host defaults to `local`;
 `--host` names another. The project resolves like `open` (`--project`, else the
 current session's `@og_project`, else the cwd's origin).
 
-- **Creation is one remote script** (`newwt.go` `newWorktreeScript`,
-  `newScriptTimeout` 10 min; `ssh … sh -s` on a remote, `sh -s` locally). It
-  resolves the default branch *inside the script*
+- **Creation is two scripts** (`newwt.go` `newPrepScript` then
+  `newCreateScript`, each bounded by `newScriptTimeout` 10 min; `ssh … sh -s` on a
+  remote, `sh -s` locally; one more `sh`/`ssh` exec than P1c's single script).
+  Both start with `newScriptPreamble`: `cd` to the checkout, find `wt`, resolve
+  the default branch *inside the script*
   (`d=$(git symbolic-ref --short refs/remotes/origin/HEAD)`, `origin/` stripped,
-  fallback `main`), validates it before any fetch (`[A-Za-z0-9._/-]` plus
-  `git check-ref-format --branch`), then
+  fallback `main`) and validate it (`[A-Za-z0-9._/-]` plus
+  `git check-ref-format --branch`) before anything uses it. **Prep** (runs
+  under the caller's `ctx`) then runs the approval pre-check
+  `wt config approvals list --format=json` and matches the output on the state
+  field, `"state": "approval_required"` or the compact
+  `"state":"approval_required"` (a template quoting that text carries its quotes
+  escaped as `\"` in the JSON, so it cannot match; an older `wt` without
+  `--format` prints nothing that matches, so there is no pre-check there and
+  `create-failed` is the backstop) -> `err|approval-needed`; else
   `git fetch origin "+refs/heads/$d:refs/remotes/origin/$d"` with every
   credential prompt refused (`GIT_TERMINAL_PROMPT=0` `GIT_ASKPASS=true`
-  `SSH_ASKPASS=true` `SSH_ASKPASS_REQUIRE=never` `GCM_INTERACTIVE=never`) and
-  stdin from `/dev/null` (the script arrives on stdin), then
-  `unset TMUX TMUX_PANE` and
-  `wt switch -c <branch> --base "origin/$d" --no-cd`. The
+  `SSH_ASKPASS=true` `SSH_ASKPASS_REQUIRE=never` `GCM_INTERACTIVE=never`), a 60 s
+  `timeout` where present and stdin from `/dev/null` (the script arrives on
+  stdin) -> `ok|fetched` (`fetch-failed` otherwise). `parsePrep` maps the
+  output; Go then checks `ctx.Err()`. **Create** (same preamble, no fetch) runs
+  `trap "" HUP PIPE`, `unset TMUX TMUX_PANE` and
+  `wt switch -c <branch> --base "origin/$d" --no-cd`, under
+  `context.WithoutCancel(ctx)`. `Phase("create")` fires after the `ctx.Err()`
+  check, right before it. Why: a deterministic cancel boundary. A cancel before
+  create creates nothing; once `wt switch` starts nothing group-kills it, and a
+  caller that exits mid-create leaves it running to completion (remote: sshd's
+  HUP is ignored, the trap is inherited by `wt`). The
   created path is read from `git worktree list --porcelain`, never computed: the
   host's worktree-path template decides it (P0 finding 1). `wt` is **required**
   (D5): absent from `PATH` and from `/etc/profiles/per-user/<user>/bin`, reports
@@ -151,13 +173,18 @@ current session's `@og_project`, else the cwd's origin).
   `openRoute` takes the lock, so the 10 min create budget is never held under it.
 - **The default branch is untrusted.** A hostile `symbolic-ref` value is refused
   inside the script *before* the fetch, and no remote value is echoed into an
-  error: the script prints a fixed reason (`bad-default-branch`, `fetch-failed`,
-  `wt-not-found`, `create-failed`, `repo-missing`) and Go renders
-  `wt not found on <host>`, `git fetch failed on <host>`,
-  `refusing to create on <host>: its default branch is not a safe name`,
-  `wt switch failed on <host>` (plus a `wt config approvals add` hint when the
-  repo has unapproved project hooks), or `the checkout is gone on <host>`; an
-  unrecognised reason renders `wt failed on <host>`.
+  error: the script prints a fixed reason and Go renders it:
+
+  | Script reason | Error text |
+  | --- | --- |
+  | `wt-not-found` | `wt not found on <host>` |
+  | `bad-default-branch` | `refusing to create on <host>: its default branch is not a safe name` |
+  | `approval-needed` (prep only) | `*ApprovalNeededError{Host, RepoPath}` (`errors.Is(err, ErrApprovalNeeded)`): `<host>: <path> has unapproved worktrunk project hooks — approve them there with 'wt config approvals add' (or from the worktree picker), then re-run` |
+  | `fetch-failed` | `git fetch failed on <host>` |
+  | `create-failed` | `wt switch failed on <host> (a repo with unapproved project hooks needs 'wt config approvals add' on that host)`: the hint stays for a `wt` build without `--format`, which gets no pre-check |
+  | `repo-missing` | `the checkout is gone on <host>` |
+  | any other | `wt failed on <host>` |
+
 - **Hooks run.** Neither `--no-hooks` nor `--yes` is passed: the host's user
   post-switch/post-start hooks run (zoxide entry, devshell materialized, e.g.
   `.pre-commit-config.yaml`), so a worktree from `og project new` is as ready as
@@ -171,10 +198,14 @@ current session's `@og_project`, else the cwd's origin).
   the instant the window appears. A repo's project hooks run only when already
   approved, and an approved `wt step copy-ignored --require-include` copies the
   gitignored paths named in `.worktreeinclude`. wt cannot prompt for approval
-  here (the script is non-interactive), so an unapproved project hook makes wt
-  exit nonzero and no worktree is created; approve it first on the target host,
-  in that checkout (`wt config approvals add`), or create one worktree
-  interactively there.
+  here (the script is non-interactive): verified on wt 0.83, a non-interactive
+  `wt switch` with unapproved project hooks exits 1 and creates nothing. `wt
+  switch` reads project hooks from the checkout it runs in, so the prep
+  pre-check, run in that checkout, sees exactly what `switch` would ask about.
+  An unapproved repo therefore fails in prep with `ApprovalNeededError`, before
+  the fetch and before any worktree exists. Approve on the host
+  (`wt config approvals add` in that checkout) or from the worktree picker
+  ("Hook approval (P2b)").
 - **Same-branch refusal.** The branch passes `SafeBranch` before any runner
   call. It is refused when any host's snapshot has it as a worktree:
   `<branch> is already checked out on <hosts>` (hosts joined by ` and `).
@@ -188,6 +219,15 @@ current session's `@og_project`, else the cwd's origin).
   hub, then the leaf (absent -> create the leaf with the worktree as its first
   window, then pick up; present -> pick up, then `new-window`), waits for the
   mirror, calls `OpenOptions.HostVisible(host)`, and selects.
+
+## Hook approval (P2b)
+
+`PendingApprovals(ctx, r, host, repoPath)` and `ApproveHooks(ctx, r, host, repoPath, digest)` (`picker/project/approvals.go`) let the worktree picker show and approve a checkout's pending worktrunk project hooks. The CLI never approves: `og project new` only reports `ApprovalNeededError`; only an explicit keypress in the picker calls `ApproveHooks`.
+
+- **Transport.** One `sh -s` script each (`ssh … sh -s` on a remote via `remoteScriptArgv`, local `sh -s` for `LocalHost`), bounded by `remoteScriptTimeout` (8 s). `host` (`validHostAlias`) and `repoPath` (`SafePath`), and for `ApproveHooks` the digest (`^[0-9A-Za-z ]{1,80}$`), are validated before any runner call (`unsafe approvals argument`). Shared prelude: `cd` to the checkout (`err|repo-missing`), find `wt` (`err|wt-not-found`), define `dg`, then `j=$(wt config approvals list --format=json </dev/null | head -c 65536 | tr -d "\n")`: `j` is exactly the bytes both the digest and Go's parser see.
+- **Digest.** `dg` is chosen once per script in `approvalDigestFunc` (`sha256sum`, else `shasum -a 256`, else `cksum`), so both scripts on one host agree. The digest binds an approval to the list the user reviewed; `PendingApprovals` prints `json|<j>` and `digest|<dg of j>`, and `parseApprovals` demands exactly one of each.
+- **List.** Entries with `approved == false` are kept (an approved entry is dropped). Sanitization before anything renders: `phase` and `name` through `probekit.SanitizeStatusText`, `template` through `probekit.SanitizeText(…, 4096)`. A raw template over 4096 bytes sets `Approvals.TooLong` (the picker must not offer approval of a template it cannot show in full). An unreadable list (wrong line count, bad digest, bad JSON, any unknown `err|`) is the fixed `could not read pending hooks on <host>`; no remote byte reaches an error text.
+- **Approve.** The script recomputes `dg` of the current `j` and runs `wt config approvals add --yes </dev/null` only when it equals the supplied digest: this is the only `--yes` anywhere in `og project` (never on `wt switch`). A mismatch prints `err|approvals-changed` and Go returns an error wrapping `ErrApprovalsChanged` (`the pending hooks changed on <host> — review them again`); `approve-failed` or a missing `ok|approved` is `approving hooks failed on <host>`.
 
 ## What a remote needs
 
