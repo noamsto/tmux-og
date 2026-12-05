@@ -900,22 +900,6 @@ func remoteHostRowItem(tmuxOpts map[string]string, host, note string) listItem {
 	}
 }
 
-// remoteHostTargetOf maps a remote child target ("remote:<host>:<sess>" or
-// "remote:<host>:<sess>:@<id>") to its host row's target ("remote:<host>"),
-// or "" when target is not a remote child.
-func remoteHostTargetOf(target string) string {
-	const prefix = "remote:"
-	if !strings.HasPrefix(target, prefix) {
-		return ""
-	}
-	rest := target[len(prefix):]
-	i := strings.IndexByte(rest, ':')
-	if i <= 0 || i == len(rest)-1 {
-		return ""
-	}
-	return prefix + rest[:i]
-}
-
 // remotePendingNote is the placeholder annotation on a host row before its
 // ssh probe returns — a dim ellipsis, since no state (unreachable / no
 // server / session list) is known yet (#312).

@@ -2917,3 +2917,43 @@ func TestRemoteMsgKeepsCursorOnCollapsedChildHostRow(t *testing.T) {
 		}
 	}
 }
+
+// When the host row the cursor would fall back to is only tree context for a
+// matching sibling — remoteContextOnly, hence unselectable — restoreCursor
+// must skip it and land on a selectable row instead, so Enter never acts on a
+// host row the query did not match (#1399).
+func TestRestoreCursorSkipsContextOnlyHostRow(t *testing.T) {
+	opts := map[string]string{"@remote_bridge_hosts": "lab"}
+	m := tuiModel{
+		tmuxOpts: opts,
+		remoteItems: []listItem{
+			remoteHeaderItem(opts),
+			liveHostRow(opts, "lab"),
+			remoteSessionRowItem("lab", "web", "", "", "", false),
+			remoteSessionRowItem("lab", "web2", "", "", "", false),
+		},
+		query: "web",
+	}
+	m = m.recombine().withFilter()
+	m.cursor = findVisible(t, m, func(it listItem) bool { return it.target == "remote:lab:web" })
+
+	// The probe forgets "web": its row drops out of remoteItems, leaving only
+	// web2, and the lab host row is re-inserted by the filter as context-only.
+	var kept []listItem
+	for _, it := range m.remoteItems {
+		if it.remoteSess == "web" {
+			continue
+		}
+		kept = append(kept, it)
+	}
+	m.remoteItems = kept
+	m = m.recombine().withFilter()
+	m = m.restoreCursor("remote:lab:web")
+
+	if m.cursor < 0 {
+		t.Fatalf("cursor = %d, want a selection", m.cursor)
+	}
+	if !m.isSelectable(m.visible[m.cursor]) {
+		t.Fatalf("cursor %d landed on an unselectable row: %+v", m.cursor, m.visible[m.cursor])
+	}
+}

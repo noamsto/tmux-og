@@ -1808,14 +1808,26 @@ func (m tuiModel) restoreCursor(keep string) tuiModel {
 		// #1399: a cached child collapsed behind its unreachable host row has
 		// no row of its own left to re-find. Land on the host row the probe
 		// would have collapsed it under instead of jumping to the top of the
-		// list.
-		if host := remoteHostTargetOf(keep); host != "" {
-			for i, item := range m.visible {
-				if item.target == host {
-					m.cursor = i
-					return m
-				}
+		// list. The host is found by longest matching target prefix rather
+		// than by splitting keep on ':' — a host alias may itself contain ':'
+		// (e.g. "foo:bar"), which a first-colon split would resolve to the
+		// wrong host.
+		// Only a selectable host row is eligible: the filter re-inserts a
+		// matching child's host as context-only, and Enter must not act on
+		// that.
+		best, bestIdx := "", -1
+		for i, item := range m.visible {
+			if item.remoteHost == "" || item.remoteSess != "" || !m.isSelectable(item) {
+				continue
 			}
+			if len(keep) > len(item.target)+1 && strings.HasPrefix(keep, item.target) &&
+				keep[len(item.target)] == ':' && len(item.target) > len(best) {
+				best, bestIdx = item.target, i
+			}
+		}
+		if bestIdx >= 0 {
+			m.cursor = bestIdx
+			return m
 		}
 		m.cursor = m.firstSelectable(0)
 		return m
