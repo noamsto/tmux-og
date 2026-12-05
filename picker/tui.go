@@ -1806,18 +1806,10 @@ func (m tuiModel) restoreCursor(keep string) tuiModel {
 			}
 		}
 		// #1399: a cached child collapsed behind its unreachable host row has
-		// no row of its own left to re-find. Land on the host row the probe
-		// would have collapsed it under instead of jumping to the top of the
-		// list.
-		//
-		// The collapsed child's own row still sits in m.remoteItems (collapse
-		// filters m.visible, not the source), so its remoteHost is the
-		// authoritative host. Prefer that exact host's visible row: a
-		// target-prefix scan can prefer a longer host alias ("foo:bar" over
-		// "foo") for a window row whose real host is the shorter one.
-		// Only a selectable host row is eligible: the filter re-inserts a
-		// matching child's host as context-only, and Enter must not act on
-		// that.
+		// no row of its own left to re-find. Its row is still in m.remoteItems
+		// (collapse filters m.visible, not the source), so its remoteHost is
+		// authoritative; only a selectable host row is eligible, since the
+		// filter re-inserts a matching child's host as unselectable context.
 		keepHost := ""
 		for _, item := range m.remoteItems {
 			if item.target == keep {
