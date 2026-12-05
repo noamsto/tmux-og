@@ -336,8 +336,8 @@ arm_agent_detect() {
 		# inside an already-tagged worktree moves HEAD but not the cwd, so the
 		# #596 cwd-move gate never sees it. Read git's HEAD for free (no fork)
 		# from the same batched rows and re-stamp only when it differs from the
-		# @window_head_seen memo. The memo is sentinel-aware ("detached HEAD"
-		# when HEAD is not a branch — a space is illegal in a ref name) and
+		# @window_head_seen memo. The memo is sentinel-aware ("detached:HEAD"
+		# when HEAD is not a branch — an ':' is illegal in a ref name) and
 		# bounds a re-fire when the reconciler cannot write, like
 		# @window_cwd_seen. Scope: mirrors are daemon-owned; a moved cwd is the
 		# #596 gate's job, so only a cwd still under @worktree is considered.
@@ -348,13 +348,13 @@ arm_agent_detect() {
 			[[ -n $wt && -n $root ]] || continue
 			under "${win_head_cwd[$wid]:-}" "$wt" || continue
 			read_head_branch "$root" || continue
-			head_key="${REPLY:-detached HEAD}"
+			head_key="${REPLY:-detached:HEAD}"
 			# The row hands @window_head_seen through tmux's s/[|]/ /
 			# substitution, so squash a '|' (legal in a ref name) the same
 			# way before comparing and memoizing; otherwise a branch like
 			# feat/a|b never equals the squashed memo and re-fires every tick.
 			head_key="${head_key//|/ }"
-			memo="${win_head_memo[$wid]:-${win_head_br[$wid]:-detached HEAD}}"
+			memo="${win_head_memo[$wid]:-${win_head_br[$wid]:-detached:HEAD}}"
 			[[ $head_key != "$memo" ]] || continue
 			tmux set-option -t "$wid" -w @window_head_seen "$head_key"
 			if [[ $RECONCILE_BIN != @* ]]; then

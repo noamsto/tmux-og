@@ -8,7 +8,7 @@ memo: "@window_head_seen\nsentinel-aware memo\n(default @branch)" {class: new}
 guard: "skip @bridge_win,\nempty @git_root,\ncwd not under @worktree"
 
 reconcile: "tmux-reconcile-window\n<pane> --cwd-move"
-clear: "clear 12 @pr_* on\n@worktree OR @branch change" {class: new}
+clear: "clear 12 @pr_* on\n@worktree OR @branch change\nOR stale @pr_branch" {class: new}
 stamp: "@branch B, @git_root,\n@issue_* + @pr_* refetch"
 
 sweep -> arm

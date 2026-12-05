@@ -375,11 +375,54 @@ wait_for() {
 	sweep_tick
 	wait_for "$RECONCILE_LOG"
 	[ "$(cat "$RECONCILE_LOG")" = "$pane_id --cwd-move" ]
-	[ "$(tmux show -wv -t "$WIN" @window_head_seen)" = "detached HEAD" ]
+	[ "$(tmux show -wv -t "$WIN" @window_head_seen)" = "detached:HEAD" ]
 
 	sweep_tick
 	sleep 0.2
 	[ "$(wc -l <"$RECONCILE_LOG")" -eq 1 ]
+}
+
+@test "symlinked .git/HEAD: sweep fires zero times and writes no memo" {
+	local symroot
+	symroot="$TDIR/symroot"
+	mkdir -p "$symroot/.git"
+	ln -s "$TDIR/nowhere" "$symroot/.git/HEAD"
+	tmux respawn-pane -k -t "$WIN" -c "$symroot"
+	tmux set -w -t "$WIN" @worktree "$symroot"
+	tmux set -w -t "$WIN" @git_root "$symroot"
+	tmux set -w -t "$WIN" @branch main
+
+	# read_head_branch Lstat-rejects a symlinked HEAD (rather than reading
+	# whatever it points at) like gitbranch.go, so the sweep skips the window
+	# and leaves the memo unset.
+	sweep_tick
+	sleep 0.2
+
+	[ ! -s "$RECONCILE_LOG" ]
+	[ -z "$(tmux show -wv -t "$WIN" @window_head_seen 2>/dev/null)" ]
+}
+
+@test "sentinel collision: 'detached|HEAD' switching to detached HEAD fires once" {
+	git check-ref-format --branch 'detached|HEAD' >/dev/null 2>&1 ||
+		skip "this git rejects a '|' in a branch name"
+	local top_a pane_id
+	top_a="$(git -C "$REPO_A" rev-parse --show-toplevel)"
+	pane_id="$(tmux display -t "$WIN" -p '#{pane_id}')"
+	git -C "$REPO_A" checkout -q -b 'detached|HEAD'
+	tmux set -w -t "$WIN" @worktree "$top_a"
+	tmux set -w -t "$WIN" @git_root "$top_a"
+	tmux set -w -t "$WIN" @branch 'detached|HEAD'
+	# The squashed form tmux's row yields for the branch 'detached|HEAD', and
+	# exactly what a space sentinel produced for a detached HEAD: identical, so
+	# the old sentinel never fired on the switch and @branch/@pr_* stayed stale.
+	tmux set -w -t "$WIN" @window_head_seen 'detached HEAD'
+
+	git -C "$REPO_A" checkout -q --detach
+	sweep_tick
+	wait_for "$RECONCILE_LOG"
+	[ "$(cat "$RECONCILE_LOG")" = "$pane_id --cwd-move" ]
+	[ "$(wc -l <"$RECONCILE_LOG")" -eq 1 ]
+	[ "$(tmux show -wv -t "$WIN" @window_head_seen)" = "detached:HEAD" ]
 }
 
 @test "linked worktree in-place checkout: gitdir: resolution fires once" {

@@ -221,3 +221,17 @@ wait_for() {
 	done
 	[ ! -f "$STATE/opt_@pr_branch" ]
 }
+
+@test "@pr_branch set and equal to the repo branch is an idempotent no-op" {
+	# The set-and-equal side of the stale_pr condition: @pr_branch is non-empty
+	# but matches $br, so the @pr_* options are current and must survive. An
+	# edit that cleared whenever @pr_branch is merely non-empty would fail here.
+	printf '%s' "$TOP" >"$STATE/opt_@worktree"
+	printf '%s' "feat/95-test" >"$STATE/opt_@branch"
+	printf '%s' "feat/95-test" >"$STATE/opt_@pr_branch"
+	printf '%s' "keep" >"$STATE/opt_@pr_number"
+	FAKE_CWD="$REPO" run bash "$RECONCILE" @1
+	[ "$status" -eq 0 ]
+	[ ! -f "$STATE/setlog" ]
+	[ "$(cat "$STATE/opt_@pr_number")" = "keep" ]
+}

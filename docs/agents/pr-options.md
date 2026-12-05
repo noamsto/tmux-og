@@ -50,7 +50,7 @@ A field is lower-cased where the table says so.
 | `@pr_auto_merge` | `1` when auto-merge is armed, empty otherwise | `1` | `apply.go:127` | `picker/main.go:109` and `:514`; `scripts/tmux-reflow-windows.sh:824` and `:856` (underline); `picker/remotebridge/daemon/windowlabels.go:46`; `picker/enrichcard/options.go:81` | `autoMergeRequest` (non-null → `1`, `apply.go:54`) |
 | `@pr_check_progress` | `done/total` of the checks still running, e.g. `1/3`; empty when settled | `1/3` | `apply.go:128` | `picker/remotebridge/daemon/windowlabels.go:46`; `picker/enrichcard/options.go:83`; `picker/prenrich/pass.go:17` | from `collapseRollup` |
 | `@pr_glyph` | Badge glyph (draft marker, state glyph or progress pie), composed by `enrichstate.Glyph`; empty when `@pr_number` is `none` | nerd-font glyph | `apply.go:129` (`prGlyph`); `picker/prenrich/pass.go:469` (`glyphSync` rewrites a stale value) | `scripts/tmux-reflow-windows.sh:217` (`FMT` → `@window_pr_glyph`); `picker/prenrich/pass.go:19` (glyph reread) | computed, not a gh field |
-| `@pr_branch` | The `@branch` value the other options describe | `feat/1302-…` | `apply.go:132` | none in code; `tests/reconcile.bats:185` and `:190` only check it is cleared | `branch` |
+| `@pr_branch` | The `@branch` value the other options describe | `feat/1302-…` | `apply.go:132` | `scripts/tmux-reconcile-window.sh:58` (stale-set detection); `tests/reconcile.bats` | `branch` |
 
 Notes on the table:
 
