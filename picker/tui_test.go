@@ -2957,3 +2957,35 @@ func TestRestoreCursorSkipsContextOnlyHostRow(t *testing.T) {
 		t.Fatalf("cursor %d landed on an unselectable row: %+v", m.cursor, m.visible[m.cursor])
 	}
 }
+
+// A collapsed child row that is gone from visible must fall back to the host
+// named by its still-present m.remoteItems row — the authoritative remoteHost —
+// not the longest visible target prefix. With hosts "foo" and "foo:bar" both
+// visible/selectable, longest-prefix wrongly prefers "remote:foo:bar" for a
+// window row whose real host is "foo" (#1399).
+func TestRestoreCursorPrefersRowsAuthoritativeHost(t *testing.T) {
+	opts := map[string]string{"@remote_bridge_hosts": "foo foo:bar"}
+	keep := remoteWindowRowItem("foo", remoteWindow{Session: "bar", ID: "@3", Index: 1, Name: "w"}, "", "", "", false)
+	if keep.target != "remote:foo:bar:@3" {
+		t.Fatalf("setup: window row target = %q, want remote:foo:bar:@3", keep.target)
+	}
+	m := tuiModel{
+		tmuxOpts:    opts,
+		remoteItems: []listItem{keep},
+		visible: []listItem{
+			remoteHostRowForState(opts, "foo", remoteProbeOK, "", true),
+			remoteHostRowForState(opts, "foo:bar", remoteProbeOK, "", true),
+		},
+	}
+	m = m.restoreCursor(keep.target)
+
+	if m.cursor < 0 || m.cursor >= len(m.visible) {
+		t.Fatalf("cursor = %d, out of range", m.cursor)
+	}
+	if got := m.visible[m.cursor].remoteHost; got != "foo" {
+		t.Fatalf("cursor landed on host %q, want foo (the kept row's authoritative host)", got)
+	}
+	if got := m.currentTarget(); got != "remote:foo" {
+		t.Fatalf("cursor target = %q, want remote:foo", got)
+	}
+}

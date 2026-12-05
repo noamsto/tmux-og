@@ -1808,13 +1808,35 @@ func (m tuiModel) restoreCursor(keep string) tuiModel {
 		// #1399: a cached child collapsed behind its unreachable host row has
 		// no row of its own left to re-find. Land on the host row the probe
 		// would have collapsed it under instead of jumping to the top of the
-		// list. The host is found by longest matching target prefix rather
-		// than by splitting keep on ':' — a host alias may itself contain ':'
-		// (e.g. "foo:bar"), which a first-colon split would resolve to the
-		// wrong host.
+		// list.
+		//
+		// The collapsed child's own row still sits in m.remoteItems (collapse
+		// filters m.visible, not the source), so its remoteHost is the
+		// authoritative host. Prefer that exact host's visible row: a
+		// target-prefix scan can prefer a longer host alias ("foo:bar" over
+		// "foo") for a window row whose real host is the shorter one.
 		// Only a selectable host row is eligible: the filter re-inserts a
 		// matching child's host as context-only, and Enter must not act on
 		// that.
+		keepHost := ""
+		for _, item := range m.remoteItems {
+			if item.target == keep {
+				keepHost = item.remoteHost
+				break
+			}
+		}
+		if keepHost != "" {
+			for i, item := range m.visible {
+				if item.remoteHost == keepHost && item.remoteSess == "" && m.isSelectable(item) {
+					m.cursor = i
+					return m
+				}
+			}
+		}
+		// Last resort, only when the row is truly gone from m.remoteItems or
+		// its host has no visible selectable row: match the longest visible
+		// host-row target prefix. keep is not split on its first ':' because a
+		// host alias may itself contain ':' (e.g. "foo:bar").
 		best, bestIdx := "", -1
 		for i, item := range m.visible {
 			if item.remoteHost == "" || item.remoteSess != "" || !m.isSelectable(item) {
