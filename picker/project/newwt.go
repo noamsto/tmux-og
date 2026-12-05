@@ -30,6 +30,17 @@ func (e *ApprovalNeededError) Error() string {
 
 func (*ApprovalNeededError) Unwrap() error { return ErrApprovalNeeded }
 
+// CreatedError is an open that failed after New created the worktree at Path on Host: the worktree
+// stays (design 7), so a caller can say where it is. Its text is the open failure's own.
+type CreatedError struct {
+	Host, Path string
+	Err        error
+}
+
+func (e *CreatedError) Error() string { return e.Err.Error() }
+
+func (e *CreatedError) Unwrap() error { return e.Err }
+
 // NewOptions selects the branch New creates a worktree for, on which host, and carries its seams.
 type NewOptions struct {
 	Branch      string
@@ -147,7 +158,10 @@ func (o *opener) new(ctx context.Context) error {
 		return err
 	}
 	o.opt.Phase("open")
-	return o.openRoute(ctx, p, Route{Host: host, Path: path}, remoteOpen)
+	if err := o.openRoute(ctx, p, Route{Host: host, Path: path}, remoteOpen); err != nil {
+		return &CreatedError{Host: host, Path: path, Err: err}
+	}
+	return nil
 }
 
 // createWorktree runs the prep script then the create script on host and returns the worktree path

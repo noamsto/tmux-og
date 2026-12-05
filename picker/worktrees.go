@@ -100,6 +100,8 @@ type wtModel struct {
 	runNote  string // cancelling / can't-cancel text beside the spinner
 	runFrame int
 	runStart time.Time
+
+	nw *wtNew // the ^n flow, nil outside it
 }
 
 // wtRef addresses one selectable row in m.sections.
@@ -296,6 +298,7 @@ func (m wtModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height, m.ready = msg.Width, msg.Height, true
+		m.markSeen()
 	case wtLocalMsg:
 		m.local = parseLocalRead(msg.out)
 		m.rebuildKeepCursor()
@@ -316,9 +319,16 @@ func (m wtModel) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m.handleRunKey(key)
 	}
 	m.status = ""
+	if m.nw != nil {
+		return m.handleNewKey(key)
+	}
 	switch key {
 	case "ctrl+c":
 		return m, tea.Quit
+	case "ctrl+n":
+		if m.key != "" {
+			m = m.openNew()
+		}
 	case "esc":
 		if m.query == "" {
 			return m, tea.Quit
@@ -381,8 +391,13 @@ func (m wtModel) View() tea.View {
 	content := "Loading..."
 	if m.ready {
 		rows := []string{m.renderTitle()}
-		rows = append(rows, m.renderBody()...)
-		rows = append(rows, m.renderSearch(), m.renderHints())
+		if m.nw != nil {
+			rows = append(rows, m.renderNew()...)
+			rows = append(rows, m.renderNewHints())
+		} else {
+			rows = append(rows, m.renderBody()...)
+			rows = append(rows, m.renderSearch(), m.renderHints())
+		}
 		content = strings.Join(rows, "\n")
 	}
 	v := tea.NewView(content)

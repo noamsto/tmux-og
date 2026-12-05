@@ -53,10 +53,11 @@ func (r wtRow) dupText() string {
 }
 
 // wtSection is one host's rows. word is "" when fresh, else "unreachable",
-// "offline", "cached <age>" or the snapshot's error text.
+// "offline", "cached <age>" or the snapshot's error text. err marks a snapshot
+// error: the cache holds no checkout of the project on that host.
 type wtSection struct {
 	host, rawHost, drift, word string
-	dim                        bool
+	dim, err                   bool
 	rows                       []wtRow
 }
 
@@ -232,7 +233,7 @@ func buildWorktreeSections(caches []project.HostCache, key string, hosts []strin
 			if sec.word == "" {
 				sec.word = probekit.SanitizeStatusText(s.Err.Error())
 			}
-			sec.dim = true
+			sec.dim, sec.err = true, true
 			out = append(out, sec)
 			continue
 		}

@@ -271,6 +271,9 @@ func (m wtModel) updateRun(msg tea.Msg) (wtModel, tea.Cmd) {
 			return m, nil
 		}
 		m.run, m.runNote = nil, ""
+		if m.nw != nil {
+			return m.newDone(msg.res.err)
+		}
 		switch {
 		case msg.res.err == nil:
 			return m, tea.Quit

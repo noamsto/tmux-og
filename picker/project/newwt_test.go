@@ -619,6 +619,35 @@ func TestRunNewReturnsTheErrorNewPrints(t *testing.T) {
 	}
 }
 
+func TestRunNewOpenFailureAfterCreateCarriesThePath(t *testing.T) {
+	setup := func() *newFixture {
+		x := newNewFixture(t, newLocalProbe("trunk"))
+		x.opt.Host = LocalHost
+		x.onCreateLocal(newPorcelain("/srv/wt/created-wt", "feat/x"))
+		x.hub()
+		x.f.on([]string{"tmux", "list-windows", "-a"}, "", fakeOut(""))
+		x.f.on([]string{"tmux", "new-window"}, "", fakeFail("no space for new window", errors.New("exit status 1")))
+		return x
+	}
+	x := setup()
+	err := RunNew(context.Background(), &x.stdout, &x.stderr, Config{BridgeHosts: []string{"lab"}}, x.f, x.opt)
+	ce, ok := errors.AsType[*CreatedError](err)
+	if !ok || ce.Host != LocalHost || ce.Path != "/srv/wt/created-wt" {
+		t.Fatalf("RunNew error = %v, CreatedError %+v %v", err, ce, ok)
+	}
+	want := "create a window in tmux-og: exit status 1: no space for new window"
+	if err.Error() != want || ce.Err.Error() != want {
+		t.Errorf("error text = %q, want the open failure's own %q", err.Error(), want)
+	}
+	y := setup()
+	if code := y.run(); code != 1 {
+		t.Fatalf("exit %d, want 1", code)
+	}
+	if got := y.stderr.String(); got != "og project: "+want+"\n" {
+		t.Errorf("New printed %q, want the open failure unchanged", got)
+	}
+}
+
 func TestNewPhaseOrderAndWarning(t *testing.T) {
 	x := newNewFixture(t, newLocalProbe("trunk"), HostProbe{Host: "lab", Err: errors.New("ssh: connect to host lab: timed out")})
 	x.opt.Host = LocalHost
