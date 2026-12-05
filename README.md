@@ -161,13 +161,16 @@ restores keep their saved sizes.
 ## Window list side bar
 
 On a tmux with `side-status` (the pinned next-3.9 has it) the window list is a
-sidebar. A plain window takes one row (`title`); a window with a codename,
-repo, host, issue id, state icon, age or PR chip takes two: line 1 has that
-metadata, line 2 has the title starting at the card's content edge. The window
-index appears before the row only while the prefix key is held. Each window is
-drawn as a rounded card (mauve for the current window, dim for the others)
-stacked directly against the next, with no blank row between cards. Clicking a
-card selects the window. The top bar keeps the
+sidebar. A plain window takes one row (`title`); a codename, repo, host,
+issue id, age or PR chip makes two. A window with an identity item (codename,
+repo, host, issue id or PR chip) **and** a status item (state icon, age or
+zoom marker) takes three — line 1 identity, line 2 icons/age/zoom, line 3 the
+title at the card's content edge. Each window is a card stacked directly
+against the next, with no blank row between cards: rounded and dim (mauve for
+the current one), or drawn in the window's crew colour when it has one, and
+the current card is heavy (`┏━┓`) with a `▌` mark. The window index rides the
+card's top border, right-aligned, only while the prefix key is held. Clicking
+a card selects the window. The top bar keeps the
 session/host/repo/branch/model line. <kbd>prefix</kbd> <kbd>Z</kbd> hides and
 shows the sidebar.
 
@@ -183,10 +186,10 @@ Off-Nix, the same keys live under `[window_list]` in `config.toml`
 (`placement`, `side`, `width`). A tmux without `side-status` ignores the
 setting and keeps the multi-row top bar.
 
-Mirror (remote bridge) rows carry a host tag: a mirror row with the content of
-a typical local row plus a host tag needs about 42 cells of content plus the
-6-cell card frame, so at the default 40 the tail of its PR chip is clipped. If
-you use mirrors, set `width = 48` (longer host names need more).
+Mirror (remote bridge) rows carry a host tag: a mirror row's identity line is
+about 26 cells for a short host name like `tp-g6`, inside the card's 34-cell
+inner width at the default 40, so no wider sidebar is needed; a long host name
+is clipped rather than overflowing the card.
 
 ## Requirements
 

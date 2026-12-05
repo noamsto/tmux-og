@@ -1,0 +1,18 @@
+direction: down
+stamps: "tmux-reflow-windows.sh (unchanged)"
+fmt: generator/render/sidebar.go {
+  predicate: "rows = #{?&&:identity,status\n  three; else legacy ? two : one}" {style.bold: true}
+  rows: "three: L1 identity+chip\nL2 icons+age+zoom\nL3 title"
+  frame: "crew colour, else dim/mauve\nactive: heavy ┏━┓ + ▌ margin"
+  top: "top rule carries ' N '\nwhile #{client_prefix}"
+  clip: "#{=/W-7/…:content}\npad never negative"
+  predicate -> rows
+  rows -> clip
+}
+tmux: "tmux side-status-format[0]" {
+  w: "#{W:other,current}"
+}
+stamps -> fmt.predicate
+fmt.clip -> tmux.w
+result: "three-line status cards\ncrew-coloured frame, heavy active card\nright │ in one column at every width"
+tmux.w -> result

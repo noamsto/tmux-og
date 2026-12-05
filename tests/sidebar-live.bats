@@ -316,6 +316,8 @@ window_opt() { t show-options -wv -t "s:$1" "$2" 2>/dev/null; }
 # first_content_row <format> <index> -- print "<cells>\t<row>" for that window's
 # first content row (styles stripped, frame removed), where <cells> is the full
 # rendered row's cell count; print nothing when the window has no content row.
+# The current card frames its content "▌┃ <content> ┃"; every other card
+# " │ <content> │".
 first_content_row() {
 	local row n re='range=window[|]([0-9]+)' cells
 	while IFS= read -r row; do
@@ -323,11 +325,38 @@ first_content_row() {
 		n=${BASH_REMATCH[1]}
 		[ "$n" = "$2" ] || continue
 		strip_styles "$row"
-		[[ $REPLY == ' │ '*' │' ]] || continue
+		# The full rendered row's cell count, margin included.
 		cells=${#REPLY}
-		REPLY=${REPLY#' │ '}
-		REPLY=${REPLY%' │'}
+		# Normalise the active card's leading ▌ margin cell to a space before
+		# cutting the frame.
+		[[ $REPLY == '▌'* ]] && REPLY=${REPLY/▌/ }
+		[[ $REPLY == ' ┃ '*' ┃' || $REPLY == ' │ '*' │' ]] || continue
+		if [[ $REPLY == ' ┃ '* ]]; then
+			REPLY=${REPLY#' ┃ '}
+			REPLY=${REPLY%' ┃'}
+		else
+			REPLY=${REPLY#' │ '}
+			REPLY=${REPLY%' │'}
+		fi
 		REPLY=${REPLY%"${REPLY##*[! ]}"}
+		printf '%s\t%s\n' "$cells" "$REPLY"
+		return 0
+	done <<<"${1//'#[nl]'/$'\n'}"
+	return 1
+}
+
+# first_border_row <format> <index> -- print "<cells>\t<row>" for that window's
+# top rule (styles stripped), where <cells> is the full rendered row's cell
+# count; print nothing when the window has no top rule.
+first_border_row() {
+	local row n re='range=window[|]([0-9]+)' cells
+	while IFS= read -r row; do
+		[[ $row =~ $re ]] || continue
+		n=${BASH_REMATCH[1]}
+		[ "$n" = "$2" ] || continue
+		strip_styles "$row"
+		[[ $REPLY == ' ╭'* || $REPLY == '▌┏'* ]] || continue
+		cells=${#REPLY}
 		printf '%s\t%s\n' "$cells" "$REPLY"
 		return 0
 	done <<<"${1//'#[nl]'/$'\n'}"
@@ -422,15 +451,18 @@ first_content_row() {
 	t run-shell "$(t show -gv @reflow_bin) s 100 --force"
 	attach 120 40
 
-	local n fmt off off_cells on on_cells rec
+	local n fmt off off_cells on on_cells rec off_content on_content sw
 	n=$(t list-windows -t s -F '#{window_index}' | head -n1)
+	sw=$(t display-message -p -t s: '#{side-status-width}')
 	# The client is not in the prefix table yet: #{client_prefix} is false.
 	[ "$(t list-clients -F '#{client_key_table}')" != prefix ]
 	fmt=$(t display-message -p -c "$CLIENT" '#{E:side-status-format[0]}')
-	rec=$(first_content_row "$fmt" "$n")
+	rec=$(first_border_row "$fmt" "$n")
 	off_cells=${rec%%$'\t'*}
 	off=${rec#*$'\t'}
-	[[ $off != "$n: "* ]]
+	# Prefix released: the top rule is the plain rule, no digit in it.
+	[[ $off != *[0-9]* ]]
+	off_content=$(first_content_row "$fmt" "$n")
 
 	# Hold the prefix: the first press is dropped, so resend as `prefixed` does.
 	for _ in {1..5}; do
@@ -440,12 +472,17 @@ first_content_row() {
 	done
 	[ "$(t list-clients -F '#{client_key_table}')" = prefix ]
 	fmt=$(t display-message -p -c "$CLIENT" '#{E:side-status-format[0]}')
-	rec=$(first_content_row "$fmt" "$n")
+	rec=$(first_border_row "$fmt" "$n")
 	on_cells=${rec%%$'\t'*}
 	on=${rec#*$'\t'}
-	[[ $on == "$n: "* ]]
+	# Prefix held: the index moved onto the top border.
+	[[ $on == *" $n "* ]]
+	on_content=$(first_content_row "$fmt" "$n")
 
-	# Every width charge measures the same conditional, so the right │ column,
-	# which the row cells include, is identical in both states.
+	# The index is on the top rule only: it is width-1 cells in both states, so
+	# the right corner column is identical, and the content rows are unchanged.
+	[ "$off_cells" = "$((sw - 1))" ]
+	[ "$on_cells" = "$((sw - 1))" ]
 	[ "$off_cells" = "$on_cells" ]
+	[ "$off_content" = "$on_content" ]
 }
