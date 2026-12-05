@@ -56,12 +56,9 @@ fi
 cur_wt=$(tmux show-options -t "$target" -wqv @worktree 2>/dev/null)
 cur_br=$(tmux show-options -t "$target" -wqv @branch 2>/dev/null)
 cur_pr_br=$(tmux show-options -t "$target" -wqv @pr_branch 2>/dev/null)
-# @pr_* describe a branch the window is no longer on when @pr_branch is set and
-# differs from $br. The early exit cannot just test @branch: the 1s #137 poll in
-# tmux-update-icons.sh may already have rewritten @branch to the new branch while
-# @pr_* still describe the old one, so a matching @worktree/@branch alone would
-# skip the clear and leave the stale PR badge (the sweep already wrote its memo,
-# so nothing retries).
+# A same-worktree checkout leaves @pr_* describing the old branch. The early
+# exit cannot test @branch alone: the #137 poll may already have rewritten it,
+# so stale_pr (a @pr_branch that differs from $br) must bypass it.
 stale_pr=0
 [[ -n $cur_pr_br && $cur_pr_br != "$br" ]] && stale_pr=1
 [[ $cur_wt == "$top" && $cur_br == "$br" && $stale_pr -eq 0 ]] && exit 0
@@ -81,13 +78,11 @@ fi
 if [[ -n $cur_wt && ($cur_wt != "$top" || $cur_br != "$br" || $stale_pr -eq 1) ]]; then
 	# @worktree or @branch actually changed on a re-tag: only a successful
 	# fetch overwrites these, so the old repo's PR badge/URL would otherwise
-	# survive the move. A same-worktree checkout
-	# that changes @branch is a different PR's branch, so its @pr_* are just as
-	# stale. @branch may already match $br here (the #137 poll rewrote it) while
-	# @pr_* still describe the old branch — hence the stale_pr clause. Clearing
-	# @pr_state and @pr_check_state specifically also keeps notify_pr_change
-	# from firing a false "PR merged"/"checks failed" toast on the next fetch,
-	# since it reads an empty prior field as discovery.
+	# survive the move. A same-worktree checkout that changes @branch is a
+	# different PR's branch, so its @pr_* are just as stale. Clearing @pr_state
+	# and @pr_check_state specifically also keeps notify_pr_change from firing a
+	# false "PR merged"/"checks failed" toast on the next fetch, since it reads
+	# an empty prior field as discovery.
 	tmux set-option -t "$target" -wu @pr_number 2>/dev/null
 	tmux set-option -t "$target" -wu @pr_title 2>/dev/null
 	tmux set-option -t "$target" -wu @pr_state 2>/dev/null

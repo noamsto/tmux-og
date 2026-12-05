@@ -332,15 +332,11 @@ arm_agent_detect() {
 			disown 2>/dev/null || true
 		done
 
-		# In-place checkout re-stamp (#1404): a `git checkout`/`git switch`
-		# inside an already-tagged worktree moves HEAD but not the cwd, so the
-		# #596 cwd-move gate never sees it. Read git's HEAD for free (no fork)
-		# from the same batched rows and re-stamp only when it differs from the
-		# @window_head_seen memo. The memo is sentinel-aware ("detached:HEAD"
-		# when HEAD is not a branch — an ':' is illegal in a ref name) and
-		# bounds a re-fire when the reconciler cannot write, like
-		# @window_cwd_seen. Scope: mirrors are daemon-owned; a moved cwd is the
-		# #596 gate's job, so only a cwd still under @worktree is considered.
+		# In-place checkout re-stamp (#1404): a checkout inside a tagged worktree moves
+		# HEAD but not the cwd, so the #596 gate never fires. Read HEAD for free (no
+		# fork) from the same batched rows and re-stamp only when it differs from the
+		# @window_head_seen memo, which also bounds a re-fire when the reconciler
+		# cannot write. Scope: mirrors are daemon-owned; a moved cwd is #596's job.
 		for wid in "${!win_head_cwd[@]}"; do
 			[[ ${win_bridge[$wid]:-} == 1 ]] && continue
 			wt="${win_head_wt[$wid]:-}"
