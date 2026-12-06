@@ -1,5 +1,6 @@
 id = "claude"
 match_commands = ["claude"]
+image_paste = "path"
 
 [[rules]]
 state = "processing"

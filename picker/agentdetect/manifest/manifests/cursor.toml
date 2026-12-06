@@ -1,5 +1,6 @@
 id = "cursor"
 match_commands = ["cursor-agent", "grok", "agent-host"]
+image_paste = "path"
 
 [[rules]]
 # Older TUI (≤2026.07.23): braille spinner line above the input bar.

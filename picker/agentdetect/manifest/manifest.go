@@ -46,8 +46,12 @@ type Flag struct {
 type Manifest struct {
 	ID            string   `toml:"id"`
 	MatchCommands []string `toml:"match_commands"`
-	Rules         []Rule   `toml:"rules"`
-	Flags         []Flag   `toml:"flags"`
+	// ImagePaste names how the bridge delivers a local clipboard image to this
+	// agent in a mirror; empty means the agent cannot take one. The daemon owns
+	// the set of modes it implements (a test pins the two together).
+	ImagePaste string `toml:"image_paste"`
+	Rules      []Rule `toml:"rules"`
+	Flags      []Flag `toml:"flags"`
 }
 
 var wrappedRe = regexp.MustCompile(`^\.(.*)-wrapped$`)
