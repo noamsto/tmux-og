@@ -15,9 +15,9 @@ func (serverReplaced) Error() string { return errServerReplaced.Error() }
 
 func (serverReplaced) Unwrap() error { return errServerReplaced }
 
-// killOwnWindows closes every window of the host session stamped with this
-// daemon's socket — its mirrors, a placeholder, a half-built window — and
-// nothing else. Gated on the pin: a restarted local server reuses window ids,
+// killOwnWindows closes every window stamped with this daemon's socket — in
+// any session when placed — its mirrors, a placeholder, a half-built window —
+// and nothing else. Gated on the pin: a restarted local server reuses window ids,
 // so an unguarded kill-window could land on an unrelated window. One call per
 // window, since a failed command in a `;` chain skips the rest.
 func killOwnWindows(cfg Config) {
@@ -26,7 +26,7 @@ func killOwnWindows(cfg Config) {
 	}
 	own, ok := ownWindows(cfg)
 	if !ok {
-		fmt.Fprintf(os.Stderr, "daemon: list-windows %s failed; own windows not killed\n", cfg.target())
+		fmt.Fprintf(os.Stderr, "daemon: own-window listing failed; own windows not killed\n")
 		return
 	}
 	for _, w := range own {
@@ -47,7 +47,7 @@ func closeOwnWindows(cfg Config, why string) {
 
 // sweepStrayOwnWindows kills every own window a placed startup did not mirror
 // into: a daemon that died without its teardown (SIGKILL, a crash) left its
-// windows in the host session stamped with the socket path a relaunch reuses,
+// windows stamped with the socket path a relaunch reuses, in any session,
 // so they would otherwise count as this run's. It runs once the registry's
 // windows stand — the claimed placeholder among them, an unclaimed one already
 // dropped — so the host session never empties. Gated on the pin, as
@@ -58,7 +58,7 @@ func sweepStrayOwnWindows(cfg Config, reg *registry) {
 	}
 	own, ok := ownWindows(cfg)
 	if !ok {
-		fmt.Fprintf(os.Stderr, "daemon: list-windows %s failed; stray own windows kept\n", cfg.target())
+		fmt.Fprintf(os.Stderr, "daemon: own-window listing failed; stray own windows kept\n")
 		return
 	}
 	keep := map[string]bool{}
@@ -90,7 +90,7 @@ func rebuildPlaceholder(cfg Config) (string, bool) {
 	}
 	own, ok := ownWindows(cfg)
 	if !ok {
-		fmt.Fprintf(os.Stderr, "daemon: list-windows %s failed; no rebuild placeholder\n", cfg.target())
+		fmt.Fprintf(os.Stderr, "daemon: own-window listing failed; no rebuild placeholder\n")
 		return "", false
 	}
 	end := cfg.target() + ":{end}"

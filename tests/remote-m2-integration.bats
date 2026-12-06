@@ -8763,6 +8763,33 @@ local_win_intact() {
 	$DST has-session -t =keep
 }
 
+# The hub-gone probe's strikes take up to two 5 s ticks; a detach in that gap
+# must not leave the hidden window behind.
+@test "into: a daemon stopped right after its hub is killed leaves no hidden window" {
+	$SRC new-session -d -s rem -x 100 -y 30
+	$SRC new-window -t 'rem:{end}' -a
+	$SRC select-window -t rem:1
+	into_host_up
+	bridge_up_into hs1 rem
+	moved="$(placed_wins "$sock" | head -1)"
+
+	$DST new-session -d -s keep -x 100 -y 30 'sleep 600'
+	$DST new-session -d -s og-hold-t -x 100 -y 30 'sleep 600'
+	anchor="$($DST display-message -p -t og-hold-t: '#{window_id}')"
+	$DST move-window -d -s "$moved" -t og-hold-t:
+	$DST kill-window -t "$anchor"
+	sleep 1.5
+	[ "$($DST display-message -p -t "$moved" '#{session_name}')" = og-hold-t ]
+
+	$DST kill-session -t "$host_id"
+	kill -TERM "$daemon_pid"
+	wait_daemon_exit hs1 "$BATS_TEST_TMPDIR/hs1.log"
+
+	[ -z "$(own_wins_all "$sock")" ]
+	[ "$($DST list-sessions -F '#{session_name}' 2>/dev/null | grep -c '^og-hold-' || true)" -eq 0 ]
+	$DST has-session -t =keep
+}
+
 # --into --select: a filtered daemon mirrors only the remote windows its
 # selector names. The remote windows are stamped @crew_branch the way crew
 # does it, with a window option set after the window exists.

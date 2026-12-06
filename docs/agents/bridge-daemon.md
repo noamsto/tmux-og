@@ -109,10 +109,10 @@ switches a client into. Several placed daemons share one host session. `--window
 - **Every placed mirror window carries its identity window-scoped**:
   `@bridge_sock`, `@bridge_host`, `@bridge_session`, `@bridge_placed` `1` and
   `@bridge_scope` `stamp` (`mirrorIdentity`, nil in dedicated mode).
-  `@bridge_scope` is the capability host views check before hiding a window:
-  only the creating daemon writes it, so a window lacking it belongs to a pre-P5
-  daemon (restart its bridge; `reattach` runs old code in the same process and
-  never adds it) (#1428).
+  `@bridge_scope` is reserved for host views (no reader yet), which must check
+  it before hiding a window: only the creating daemon writes it, so a window
+  lacking it belongs to a pre-P5 daemon (restart its bridge; `reattach` runs old
+  code in the same process and never adds it) (#1428).
   `createMirrorWindow` stamps them in the same tmux command list as its
   `new-window -a -t <host>:{end}` (`;`-joined `set-option -w -t …:{end}`), so no
   redraw sees the window unmarked. `rebuildPlaceholder` stamps its window the
@@ -152,28 +152,28 @@ switches a client into. Several placed daemons share one host session. `--window
   daemons and the session holds windows that are not ours. `ownWindows` lists
   `list-windows -a` filtered by sock and de-duplicated (`-a` lists a window once
   per session it is linked into), so `killOwnWindows`, `sweepStrayOwnWindows`,
-  `rebuildPlaceholder`, `mirrorOpts.writeOwn` and `notifyHost`'s own-window
-  filter reach a mirror moved out of the hub. The exception is
-  `unregisterPlacedNudge`, which keeps a hub-scoped listing (`hubWindows`): a
-  stale `@bridge_nudge` is the safe error. Liveness (`localWindowSet`,
+  `rebuildPlaceholder`, and `mirrorOpts.writeOwn` reach a mirror moved out
+  of the hub. `notifyHost`'s own-window filter is `-a`, but it lists the hub's
+  clients only, so a client viewing a moved mirror gets no notice. The
+  exception is `unregisterPlacedNudge`, which keeps a hub-scoped listing
+  (`hubWindows`): `@bridge_nudge` is the hub's session option, and only windows
+  in the hub resolve it. Liveness (`localWindowSet`,
   `mirrorPaneRows`) lists `-a` with `#{session_id}` first and `@bridge_sock`
   last, keeps only own rows, and returns ok=false when no row (own or not)
   belongs to the hub: a gone hub must read as a failed listing (positive
   evidence), since an `-a` listing still succeeds without it and would read
   every mirror that died with the hub as lost. Still one fork per sweep pass,
-  but the 1 s sweep is now server-wide (cost: `performance.md`). `localPaneMap`
-  (`cmd/daemon/main.go`) lists `list-panes -a`, no hub guard (it never retires
-  anything). The other readers filter by sock too: `bridgeProc`,
-  `sessionWinSize`/`ownWinSize`, and ctl's `resolveDrag`, which dials the
+  but the 1 s sweep is server-wide: a `list-panes -a` over the whole server
+  (not yet measured). `localPaneMap` (`cmd/daemon/main.go`) lists
+  `list-panes -a`, no hub guard (a successful `-a` pane listing is complete
+  whether or not the hub exists). The other readers filter by sock too: `bridgeProc`,
+  `sessionWinSize`/`ownWinSize` (placed: `list-windows -a`), and ctl's `resolveDrag`, which dials the
   stashed pane's own `@bridge_sock` rather than the release pane's. Client and
   creation queries stay on the hub: `createMirrorWindow`, `hostCurrentIsOwn`,
   `localViewing`, `localArea`/`readClients`, `notifyLocal`, `localSessionGone`,
-  `pinLocalSession`/`localPin.check`; `sessionWinSize`'s placed detached
-  fallback still lists `-t <hub>` (returns 0,0 if every own window is outside
-  it). Dedicated daemons keep session-scoped `-t <session>` / `-s -t <session>`
+  `pinLocalSession`/`localPin.check`. Dedicated daemons keep session-scoped `-t <session>` / `-s -t <session>`
   listings. User-visible: a placed mirror moved by hand to another session is
-  kept and still mirrored (it used to be killed and rebuilt in the hub within
-  1-4 s). An own window outside the hub with a dead renderer is rebuilt in
+  kept and still mirrored. An own window outside the hub with a dead renderer is rebuilt in
   place by `healDeadRenderers` (`resetWindow` → `setupWindow` on the same id,
   capped by `deadRendererStrikes`); only `healLostWindows` (retire →
   `createMirrorWindow`) lands in the hub, and the stamp-scoped liveness keeps
@@ -224,7 +224,8 @@ switches a client into. Several placed daemons share one host session. `--window
   `killOwnWindows`. It runs after startup, so the host session never empties.
   There is no tombstone window: the refused-attach ending (`endGone`, and
   `endReopen`'s `reopenFailedText`) sends one `notifyLocal` message to a client
-  of `$N`, then kills the own windows. On `localSessionVanished` a placed run
+  of `$N`, then kills the own windows. On `localSessionVanished`, or any placed
+  teardown that finds the hub gone with one `has-session -t $N`, a placed run
   calls `killVanishedHubWindows` (`placedteardown.go`) instead: one
   `list-windows -a -F '#{pid}|#{window_id}|#{@bridge_sock}'`, killing each
   window that is in the registry, stamped with our sock and listed with `#{pid}`
@@ -233,9 +234,8 @@ switches a client into. Several placed daemons share one host session. `--window
   the server pid stands in for it (a restarted server reuses window ids but has
   another pid); registry membership excludes windows a later daemon with the
   same socket path created. Windows in the hub went with it; this reaches the
-  ones moved elsewhere. Daemon-side half of the host-views B1 cleanup (the
-  `session-closed` hook is a later step); pending the owner's decision at
-  review (#1428).
+  ones moved elsewhere. `killVanishedHubWindows` is the daemon-side half of host-views hub-death
+  cleanup; no `session-closed` hook exists yet (#1428).
 - **Placeholder pane** (`placeholderArgs`, used by `rebuildPlaceholder` and the
   argv-less `resetMirrorSession`): `new-window -E` (an empty pane, no process)
   when the live local `#{version}` (probed on every call, never `tmux -V`) is a
@@ -344,9 +344,11 @@ path, which every caller already handles.
   probe is `has-session -t $N` by id, so renaming the host session does not end
   the mirror; a live id exits 0 and a killed or never-existing one exits 1
   (measured next-3.9), unlike `display-message -t $N`, which exits 0 with empty
-  output. The same two strikes apply, and `localSessionVanished` kills nothing
-  in the hub (its windows went with the session); registry windows elsewhere
-  are killed by `killVanishedHubWindows`.
+  output. The tick requires the same two strikes, and `localSessionVanished` kills
+  nothing in the hub (its windows went with the session); registry windows
+  elsewhere are killed by `killVanishedHubWindows`, which a placed teardown
+  also reaches on a single negative `has-session` when the run ended another
+  way first.
 - **SIGTERM must be told apart from a link failure**, since it works by dropping
   the transport. `cmd/daemon/main.go` raises `Shutdown` *before* it touches the
   transport, and `reattach` consults it before scheduling any retry.
