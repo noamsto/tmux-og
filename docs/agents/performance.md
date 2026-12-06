@@ -739,6 +739,10 @@ The unconfigured floor is four execs: `sh -c`, the bash shim, `og-project-bin` a
 
 The fold changes the window height, so the signature (which carries `WxH`) changes once more and one no-op fork follows a fold; measured on a scratch server with an attached 60x45 pty client, 12 windows (5-line bar) and a stamped 90% float, the sequence is 2 forks in total and the bar then holds steady for 7 s (`status` 5 to `on`, `folded=1`). Before coverage was judged against the unfolded height the same setup flipped fold/unfold about twice a second. The script itself runs one `display-message`, one `list-panes` and, only on a state change, one conditional `if -F` write and one forced reflow.
 
+## Side-status row expansion cost (#1453)
+
+The sidebar row's time is its count of format expansions (~0.5-1 us each), not its bytes once pieces sit behind `#{E:}`; the primitive costs, the rules and the 200 KB / 1050 budget are in `status-bar.md`, "Side status window list".
+
 ## Dwindle cache gate (#1026)
 
 Every `window-layout-changed` in a window with dwindle on evaluates one
