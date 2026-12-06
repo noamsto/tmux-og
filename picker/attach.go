@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/noamsto/tmux-og/picker/probekit"
+	"github.com/noamsto/tmux-og/picker/remoteopen"
 )
 
 // attachPhase is one og-remote-open phase line on OG_REMOTE_OPEN_PROGRESS_FD.
@@ -95,6 +96,7 @@ type attachResult struct {
 	phase   attachPhase   // phase in effect when it ended
 	budget  time.Duration // the expired budget, set for attachTimedOut
 	msg     string        // attachFailed: sanitized launcher message (never empty)
+	gone    bool          // attachFailed: the host reports the session no longer exists
 }
 
 type attachSpec struct {
@@ -283,7 +285,10 @@ func (r *attachRun) run() {
 			_ = syscall.Kill(-pgid, syscall.SIGKILL)
 		case err := <-waited:
 			r.drainLines(lines, pr, timedOut || cancelled)
-			r.finish(classifyAttach(err, cmd, cur, timedOut, cancelled, budget, stderr.String()))
+			res := classifyAttach(err, cmd, cur, timedOut, cancelled, budget, stderr.String())
+			res.gone = res.outcome == attachFailed && !r.spec.restore && r.spec.newDir == "" &&
+				remoteopen.SessionGone(lastNonEmptyLine(stderr.String()))
+			r.finish(res)
 			return
 		}
 	}

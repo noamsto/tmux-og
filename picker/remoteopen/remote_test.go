@@ -33,14 +33,12 @@ func equalLines(t *testing.T, got, want []string) {
 func TestRemoteProbe(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
-		placed   bool
 		hasTO    bool
 		want     string
 		wantName string
 	}{
-		{"plain", false, true, "ssh -T h bash -s", "ssh"},
-		{"placed-timeout", true, true, "timeout 7 ssh -T -o ConnectTimeout=7 -o ServerAliveInterval=5 -o ServerAliveCountMax=3 h bash -s", "timeout"},
-		{"placed-no-timeout", true, false, "ssh -T -o ConnectTimeout=7 -o ServerAliveInterval=5 -o ServerAliveCountMax=3 h bash -s", "ssh"},
+		{"timeout", true, "timeout --foreground 7 ssh -T -o ConnectTimeout=7 -o ServerAliveInterval=5 -o ServerAliveCountMax=3 h bash -s", "timeout"},
+		{"no-timeout", false, "ssh -T -o ConnectTimeout=7 -o ServerAliveInterval=5 -o ServerAliveCountMax=3 h bash -s", "ssh"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rr := &recordingRunner{answer: func(cmdSpec) (string, int) { return "k=v\n", 0 }}
@@ -48,7 +46,7 @@ func TestRemoteProbe(t *testing.T) {
 			if !tc.hasTO {
 				rm.lookPath = func(string) (string, error) { return "", errors.New("none") }
 			}
-			out, status, err := rm.probe("script", tc.placed, 7)
+			out, status, err := rm.probe("script", 7)
 			if out != "k=v" || status != 0 || err != nil {
 				t.Fatalf("got (%q, %d, %v)", out, status, err)
 			}

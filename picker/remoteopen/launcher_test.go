@@ -3,6 +3,7 @@ package remoteopen
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -657,5 +658,46 @@ func TestAdoptProgressFD(t *testing.T) {
 	n, _ := r.Read(buf)
 	if string(buf[:n]) != "connect\n" {
 		t.Fatalf("read %q", buf[:n])
+	}
+}
+
+func TestSessionGone(t *testing.T) {
+	for line, want := range map[string]bool{
+		noWindowMsg("mono", "lab"):                               true,
+		fmt.Sprintf(noSessionFmt, "mono", "lab"):                 true,
+		"og-remote-open: could not reach lab (no answer in 15s)": false,
+		"og-remote-open: session 'x' has no tmux server":         false,
+		"": false,
+	} {
+		if got := SessionGone(line); got != want {
+			t.Errorf("SessionGone(%q) = %v, want %v", line, got, want)
+		}
+	}
+}
+
+func TestLauncherProbeTimeoutIsCouldNotReach(t *testing.T) {
+	for _, tc := range []struct{ knob, want string }{{"", "15"}, {"4", "4"}} {
+		h := newHarness(t)
+		h.l.lookPath = func(name string) (string, error) { return "/bin/" + name, nil }
+		if tc.knob != "" {
+			h.env["OG_REMOTE_PROBE_TIMEOUT"] = tc.knob
+		}
+		var argv string
+		h.answer = func(c cmdSpec, line string) (string, int, bool) {
+			if c.Name == "timeout" {
+				argv = line
+				return "", 124, true
+			}
+			return "", 0, false
+		}
+		if code := h.run("h", "work"); code != 1 {
+			t.Fatalf("exit %d, want 1", code)
+		}
+		if want := "could not reach h (no answer in " + tc.want + "s)"; !strings.Contains(h.stderr.String(), want) {
+			t.Errorf("stderr %q lacks %q", h.stderr, want)
+		}
+		if !strings.HasPrefix(argv, "timeout --foreground "+tc.want+" ssh -T -o ConnectTimeout="+tc.want) {
+			t.Errorf("probe argv %q does not carry the knob %s", argv, tc.want)
+		}
 	}
 }
