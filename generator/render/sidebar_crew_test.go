@@ -242,7 +242,7 @@ func TestSideStatusRowCrewModelTierDropsBeforeRepo(t *testing.T) {
 func TestSideStatusRowCrewModelTierKeptWithoutRepoTag(t *testing.T) {
 	f := newSideFixture(t)
 	f.crewWorker()
-	f.setW("0", "@crew_repo", "tmux-og")
+	f.setW("0", "@crew_repo", "")
 	f.setW("0", "@window_icon_display", strings.Repeat("X", 24))
 	f.setWidth(40)
 	rows := f.entry(t, 0)
@@ -253,4 +253,66 @@ func TestSideStatusRowCrewModelTierKeptWithoutRepoTag(t *testing.T) {
 		t.Errorf("line 1 = %q, want model·tier kept", got)
 	}
 	assertFrameColumn(t, f, 40)
+}
+
+// A worker card always names its project, even when it is the session's own
+// folder; a mirror names @bridge_repo's basename; any other window keeps the
+// hide-when-equal rule and shows nothing new.
+func TestSideStatusRowWorkerAlwaysShowsProject(t *testing.T) {
+	f := newSideFixture(t)
+	f.setWidth(60)
+	f.crewWorker()
+	f.setW("0", "@crew_name", "ember")
+	f.setW("0", "@window_has_agent", "1")
+
+	line1 := func(idx int) string { return plain(f.entry(t, idx)[0]) }
+
+	f.setW("0", "@crew_repo", "tmux-og") // equals the session folder's basename
+	if got := line1(0); !strings.Contains(got, "tmux-og") {
+		t.Errorf("worker in its own session folder: %q, want the repo", got)
+	}
+	f.setW("0", "@crew_repo", "noamsto/tmux-og")
+	if got := line1(0); !strings.Contains(got, "noamsto/tmux-og") {
+		t.Errorf("worker with owner/repo: %q, want owner/repo", got)
+	}
+
+	f.setW("1", "@bridge_repo", "noamsto/tmux-og")
+	if got := line1(1); !strings.Contains(got, "tmux-og") || strings.Contains(got, "noamsto/") {
+		t.Errorf("mirror card: %q, want @bridge_repo's basename", got)
+	}
+
+	f.run("new-window", "-d", "-t", "side:3")
+	f.setW("3", "@window_label_rest_long", " plain")
+	f.setW("3", "@crew_repo", "tmux-og")
+	for _, row := range f.entry(t, 3) {
+		if strings.Contains(plain(row), "tmux-og") {
+			t.Errorf("plain window shows a hidden-by-rule repo: %q", plain(row))
+		}
+	}
+	f.setW("3", "@crew_repo", "elsewhere")
+	if got := line1(3); !strings.Contains(got, "elsewhere") {
+		t.Errorf("plain window with a foreign repo: %q, want the old behaviour", got)
+	}
+
+	f.setWidth(24)
+	f.setW("0", "@crew_repo", "a-very-long-owner/a-very-long-repo-name")
+	assertFrameColumn(t, f, 24)
+}
+
+// A dedicated mirror (not placed into a local session) names @bridge_repo's
+// basename too, and a window with a stale @crew_name but no agent is no worker.
+func TestSideStatusRowDedicatedMirrorAndStaleCrewName(t *testing.T) {
+	f := newSideFixture(t)
+	f.setWidth(60)
+	f.setW("1", "@bridge_placed", "")
+	f.setW("1", "@bridge_repo", "noamsto/other")
+	if got := plain(f.entry(t, 1)[0]); !strings.Contains(got, "other") || strings.Contains(got, "noamsto/") {
+		t.Errorf("dedicated mirror: %q, want basename other", got)
+	}
+	f.setW("2", "@crew_repo", "tmux-og") // @crew_name ghost, no agent
+	for _, row := range f.entry(t, 2) {
+		if strings.Contains(plain(row), "tmux-og") {
+			t.Errorf("stale crew window shows the repo: %q", plain(row))
+		}
+	}
 }

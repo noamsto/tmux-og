@@ -100,7 +100,9 @@ const crewRepoShown = "#{&&:" + crewRepoName + ",#{!=:" + crewRepoName + ",#{b:s
 // the tag's width) and inlined in config/tmux.conf.reference.nix: change all
 // together. Unescaped commas, as in bridgeOpts: the style commas are
 // '#,'-escaped, the conditional's are not.
-const crewRepoTag = "#{?" + crewRepoShown + ",#[fg=#{?#{@window_repo_color},#{E:@window_repo_color},#{@og_c_host_peach}}#,bg=#{@thm_bg}]" + crewRepoName + " #{?window_active,#[fg=#{@thm_mauve}#,bg=#{@thm_bg}#,bold],#[fg=#{@thm_subtext_0}#,bg=#{@thm_bg}]},}"
+const crewRepoColor = "#[fg=#{?#{@window_repo_color},#{E:@window_repo_color},#{@og_c_host_peach}}#,bg=#{@thm_bg}]"
+const crewRepoTail = "#{?window_active,#[fg=#{@thm_mauve}#,bg=#{@thm_bg}#,bold],#[fg=#{@thm_subtext_0}#,bg=#{@thm_bg}]}"
+const crewRepoTag = "#{?" + crewRepoShown + "," + crewRepoColor + crewRepoName + " " + crewRepoTail + ",}"
 
 // tickHookNames is the CLEAR list, not the set list — the setters below carry
 // their names inline, so the two lists are deliberately different lengths.
