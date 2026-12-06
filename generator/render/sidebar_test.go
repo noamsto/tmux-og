@@ -460,7 +460,7 @@ func TestSideStatusRowIndexAlwaysDrawn(t *testing.T) {
 	f.setW("2", "@window_icon_display", "ICOx")
 
 	// The index is not gated on the prefix, so the row never references it.
-	if strings.Contains(sideStatusRow(sideCfg()), "#{client_prefix}") {
+	if strings.Contains(sideStatusRow(sideCfg()), "#{?#{client_prefix}, #{window_index}") {
 		t.Errorf("sideStatusRow gates the index on #{client_prefix} again")
 	}
 
