@@ -232,8 +232,11 @@ func TestLoadPreviewRoutesSessionRowsThroughOneTmuxCall(t *testing.T) {
 		sep := argv[slices.IndexFunc(argv, func(a string) bool { return strings.HasPrefix(a, "@@og-card-") })]
 		return []byte("\n" + cardRow("proj", 1, "w", "%1") + "\n" + sep + "\n/p"), nil
 	}
-	captures := 0
-	previewCapture = func(string) ([]byte, error) { captures++; return []byte("plain"), nil }
+	var capturedTargets []string
+	previewCapture = func(target string) ([]byte, error) {
+		capturedTargets = append(capturedTargets, target)
+		return []byte("plain"), nil
+	}
 
 	m := sessionPreviewModel("proj")
 	msg := m.loadPreviewCmd()()
@@ -248,8 +251,11 @@ func TestLoadPreviewRoutesSessionRowsThroughOneTmuxCall(t *testing.T) {
 	if len(calls) == 1 && !slices.Contains(calls[0], "=proj:") {
 		t.Errorf("roster must target =proj: %v", calls[0])
 	}
-	if len(calls) != 1 || captures != 1 {
-		t.Errorf("one card call and one pane capture: calls=%d captures=%d", len(calls), captures)
+	if len(calls) != 1 || len(capturedTargets) != 1 {
+		t.Errorf("one card call and one pane capture: calls=%d captures=%d", len(calls), len(capturedTargets))
+	}
+	if len(capturedTargets) == 1 && capturedTargets[0] != "=proj:" {
+		t.Errorf("card pane capture must use exact session target =proj:, got %q", capturedTargets[0])
 	}
 
 	// A failed chain falls back to the plain capture.
@@ -529,8 +535,12 @@ func TestSessionCardBranchRemoteHeaderVariants(t *testing.T) {
 
 func TestLoadSessionCardSkipsGitForMirrorAndHandlesPaneError(t *testing.T) {
 	t.Setenv("TMUX_PANE", "")
+	clearPreviewGitCache()
 	origRun, origCap, origGit := cardRun, previewCapture, gitDirtyRun
-	t.Cleanup(func() { cardRun, previewCapture, gitDirtyRun = origRun, origCap, origGit })
+	t.Cleanup(func() {
+		cardRun, previewCapture, gitDirtyRun = origRun, origCap, origGit
+		clearPreviewGitCache()
+	})
 
 	gitCalls := 0
 	gitDirtyRun = func(string) ([]byte, error) { gitCalls++; return nil, nil }
@@ -555,5 +565,119 @@ func TestLoadSessionCardSkipsGitForMirrorAndHandlesPaneError(t *testing.T) {
 	plain := stripANSI(out)
 	if !strings.Contains(plain, "lab") || !strings.Contains(plain, "(pane capture unavailable)") {
 		t.Errorf("mirror card should show host and pane error fallback: %q", plain)
+	}
+}
+
+func TestPlacedRemoteWindowAtIndex0KeepsLocalSession(t *testing.T) {
+	t.Setenv("TMUX_PANE", "")
+	clearPreviewGitCache()
+	localDir := t.TempDir()
+	for _, sub := range []string{".git/objects", ".git/refs/heads"} {
+		if err := os.MkdirAll(filepath.Join(localDir, sub), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(localDir, ".git/HEAD"), []byte("ref: refs/heads/feat/local\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	origRun, origCap, origGit := cardRun, previewCapture, gitDirtyRun
+	t.Cleanup(func() {
+		cardRun, previewCapture, gitDirtyRun = origRun, origCap, origGit
+		clearPreviewGitCache()
+	})
+
+	gitCalls := 0
+	gitDirtyRun = func(dir string) ([]byte, error) {
+		gitCalls++
+		if dir != localDir {
+			t.Errorf("gitDirtyRun dir = %q, want %q", dir, localDir)
+		}
+		return nil, nil
+	}
+
+	placed := strings.Split(cardRow("proj", 1, "remote-win", "%1", "1"), "|")
+	placed[19] = "1"
+	placed[28] = "lab"
+	placed[16] = "remote-br"
+	placed[36] = "/remote/path"
+	localWin := cardRow("proj", 2, "editor", "%2")
+	rawCard := strings.Join(placed, "|") + "\n" + localWin + "\n" + testSep + "\n1|" + localDir
+
+	parsed, _, ok := parseSessionCard(rawCard, testSep)
+	if !ok {
+		t.Fatal("parseSessionCard failed")
+	}
+	if parsed.path != localDir {
+		t.Errorf("parseSessionCard path = %q, want local session_path %q", parsed.path, localDir)
+	}
+
+	cardRun = func(argv []string) ([]byte, error) {
+		sep := argv[slices.IndexFunc(argv, func(a string) bool { return strings.HasPrefix(a, "@@og-card-") })]
+		return []byte(strings.Join(placed, "|") + "\n" + localWin + "\n" + sep + "\n1|" + localDir), nil
+	}
+	previewCapture = func(string) ([]byte, error) { return []byte("pane ok"), nil }
+
+	out, ok := loadSessionCard("proj", nil, "dark", 100, 20)
+	if !ok {
+		t.Fatal("loadSessionCard failed")
+	}
+	if gitCalls != 1 {
+		t.Errorf("local session with placed window at index 0 must run gitDirtyRun once, got %d", gitCalls)
+	}
+	lines := strings.Split(stripANSI(out), "\n")
+	head := lines[0]
+	if !strings.Contains(head, "local") || strings.Contains(head, "lab") {
+		t.Errorf("session header should show local (not lab): %q", head)
+	}
+	if !strings.Contains(head, "⎇ feat/local clean") {
+		t.Errorf("session header should show local git summary: %q", head)
+	}
+}
+
+func TestParseSessionCardAttachedAndPipeInPath(t *testing.T) {
+	out := cardRow("proj", 1, "w", "%1") + "\n" + testSep + "\n2|/home/a|b"
+	card, _, ok := parseSessionCard(out, testSep)
+	if !ok {
+		t.Fatal("parseSessionCard failed")
+	}
+	if card.attached != 2 || card.path != "/home/a|b" {
+		t.Errorf("got attached=%d path=%q, want attached=2 path=/home/a|b", card.attached, card.path)
+	}
+}
+
+func TestSessionGitSummaryNonGitAndDirtyError(t *testing.T) {
+	clearPreviewGitCache()
+	origGit := gitDirtyRun
+	t.Cleanup(func() {
+		gitDirtyRun = origGit
+		clearPreviewGitCache()
+	})
+
+	calls := 0
+	gitDirtyRun = func(string) ([]byte, error) {
+		calls++
+		return nil, errors.New("git failed")
+	}
+
+	nonGit := t.TempDir()
+	br, dirty := sessionGitSummary(nonGit)
+	if br != "" || dirty != "" || calls != 0 {
+		t.Errorf("non-git dir: got (%q, %q) calls=%d, want (\"\", \"\") calls=0", br, dirty, calls)
+	}
+
+	gitDir := t.TempDir()
+	for _, sub := range []string{".git/objects", ".git/refs/heads"} {
+		if err := os.MkdirAll(filepath.Join(gitDir, sub), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(gitDir, ".git/HEAD"), []byte("ref: refs/heads/main\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	br, dirty = sessionGitSummary(gitDir)
+	if br != "main" || dirty != "" || calls != 1 {
+		t.Errorf("git dir with dirty error: got (%q, %q) calls=%d, want (\"main\", \"\") calls=1", br, dirty, calls)
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestRenderRemotePreviewCases(t *testing.T) {
@@ -199,7 +200,10 @@ func TestReadReadmeHeadAndDirEntries(t *testing.T) {
 		t.Fatalf("readReadmeHead = %#v, want [# My Project, Line two]", head)
 	}
 
-	entries := readDirEntries(dir, 10)
+	entries, err := readDirEntries(dir, 10)
+	if err != nil {
+		t.Fatalf("readDirEntries error = %v", err)
+	}
 	// Directories first (cmd/), then files (README.md, go.mod), skipping .git.
 	want := []string{"cmd/", "README.md", "go.mod"}
 	if len(entries) != len(want) {
@@ -227,8 +231,12 @@ func TestLoadNewSessionPreviewGitAndReadme(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	clearPreviewGitCache()
 	origDirty, origLog := gitDirtyRun, gitLogRun
-	t.Cleanup(func() { gitDirtyRun, gitLogRun = origDirty, origLog })
+	t.Cleanup(func() {
+		gitDirtyRun, gitLogRun = origDirty, origLog
+		clearPreviewGitCache()
+	})
 	gitDirtyRun = func(string) ([]byte, error) { return []byte(" M foo.go\n"), nil }
 	gitLogRun = func(string, int) ([]byte, error) {
 		return []byte("abc1234\t2 hours ago\tfeat: first\ndef5678\t1 day ago\tfix: second\n"), nil
@@ -277,6 +285,115 @@ func TestLoadNewSessionPreviewPlainAndEmptyDirs(t *testing.T) {
 	outEmpty := stripANSI(loadNewSessionPreview("empty", emptyDir, nil, "dark", 60, 10))
 	if !strings.Contains(outEmpty, "(empty directory)") {
 		t.Errorf("empty dir preview %q lacks (empty directory)", outEmpty)
+	}
+
+	missingDir := filepath.Join(t.TempDir(), "does-not-exist")
+	outMissing := stripANSI(loadNewSessionPreview("missing", missingDir, nil, "dark", 60, 10))
+	if !strings.Contains(outMissing, "(directory unavailable)") || strings.Contains(outMissing, "(empty directory)") {
+		t.Errorf("missing dir preview %q should say (directory unavailable), not (empty directory)", outMissing)
+	}
+}
+
+func TestNewSessionPreviewNarrowLongPathNoDoubleEllipsisPreservesGit(t *testing.T) {
+	clearPreviewGitCache()
+	longDir := filepath.Join(t.TempDir(), "very", "deeply", "nested", "workspace", "directory", "for-testing-narrow-preview-truncation")
+	for _, sub := range []string{".git/objects", ".git/refs/heads"} {
+		if err := os.MkdirAll(filepath.Join(longDir, sub), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(longDir, ".git/HEAD"), []byte("ref: refs/heads/feat/narrow-check\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	origDirty, origLog := gitDirtyRun, gitLogRun
+	t.Cleanup(func() {
+		gitDirtyRun, gitLogRun = origDirty, origLog
+		clearPreviewGitCache()
+	})
+	gitDirtyRun = func(string) ([]byte, error) { return []byte(" M a.go\n?? b.go\n"), nil }
+	gitLogRun = func(string, int) ([]byte, error) {
+		return []byte("abc1234\t1h ago\tinit\n"), nil
+	}
+
+	for _, width := range []int{56, 60, 69, 72} {
+		out := stripANSI(loadNewSessionPreview("proj", longDir, nil, "dark", width, 12))
+		head, _, _ := strings.Cut(out, "\n")
+		if strings.Contains(head, "……") {
+			t.Errorf("width=%d header must not contain double ellipsis: %q", width, head)
+		}
+		if !strings.Contains(head, "⎇ feat/narrow-check") || !strings.Contains(head, "2 changed") {
+			t.Errorf("width=%d header must preserve git branch and dirty state: %q", width, head)
+		}
+		if width >= 69 && !strings.Contains(head, "…") {
+			t.Errorf("width=%d header should include truncated path with single ellipsis: %q", width, head)
+		}
+		if vw := visibleWidth(head); vw > width {
+			t.Errorf("width=%d header width %d exceeds %d: %q", width, vw, width, head)
+		}
+	}
+}
+
+func TestPreviewGitCacheTTLAndSliceIsolation(t *testing.T) {
+	clearPreviewGitCache()
+	dir := t.TempDir()
+	for _, sub := range []string{".git/objects", ".git/refs/heads"} {
+		if err := os.MkdirAll(filepath.Join(dir, sub), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".git/HEAD"), []byte("ref: refs/heads/main\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	origDirty, origLog := gitDirtyRun, gitLogRun
+	previewGitCache.mu.Lock()
+	origNow := previewGitCache.now
+	now := time.Unix(1000, 0)
+	previewGitCache.now = func() time.Time { return now }
+	previewGitCache.mu.Unlock()
+	t.Cleanup(func() {
+		gitDirtyRun, gitLogRun = origDirty, origLog
+		previewGitCache.mu.Lock()
+		previewGitCache.now = origNow
+		previewGitCache.mu.Unlock()
+		clearPreviewGitCache()
+	})
+
+	dirtyCalls, logCalls := 0, 0
+	gitDirtyRun = func(string) ([]byte, error) { dirtyCalls++; return nil, nil }
+	gitLogRun = func(string, int) ([]byte, error) {
+		logCalls++
+		return []byte("abc1234\t1m ago\tinitial\n"), nil
+	}
+
+	b1, d1 := sessionGitSummary(dir)
+	b2, d2 := sessionGitSummary(dir)
+	if b1 != "main" || d1 != "clean" || b2 != "main" || d2 != "clean" {
+		t.Fatalf("unexpected git summary: (%q,%q) / (%q,%q)", b1, d1, b2, d2)
+	}
+	if dirtyCalls != 1 {
+		t.Errorf("expected 1 gitDirtyRun call within TTL, got %d", dirtyCalls)
+	}
+
+	c1 := cachedGitLog(dir, 8)
+	if len(c1) != 1 || c1[0].hash != "abc1234" {
+		t.Fatalf("unexpected cachedGitLog: %+v", c1)
+	}
+	c1[0].subject = "mutated-by-caller"
+	c2 := cachedGitLog(dir, 8)
+	if len(c2) != 1 || c2[0].subject != "initial" {
+		t.Errorf("cached commits slice must not alias caller mutation: %+v", c2)
+	}
+	if logCalls != 1 {
+		t.Errorf("expected 1 gitLogRun call within TTL, got %d", logCalls)
+	}
+
+	now = now.Add(previewGitCacheTTL + time.Millisecond)
+	sessionGitSummary(dir)
+	cachedGitLog(dir, 8)
+	if dirtyCalls != 2 || logCalls != 2 {
+		t.Errorf("expected cache refresh after TTL: dirtyCalls=%d logCalls=%d", dirtyCalls, logCalls)
 	}
 }
 

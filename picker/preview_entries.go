@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -326,6 +327,7 @@ type newSessionPreview struct {
 	commits []gitCommit
 	readme  []string
 	entries []string
+	dirErr  bool
 }
 
 // gitLogRun reads recent commit summaries for dir with a short timeout; a test seam.
@@ -333,6 +335,46 @@ var gitLogRun = func(dir string, limit int) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 	defer cancel()
 	return exec.CommandContext(ctx, "git", "-C", dir, "--no-optional-locks", "log", "-n", strconv.Itoa(limit), "--format=%h\t%cr\t%s").Output() //nolint:gosec // G204: fixed binary, argv passed without a shell
+}
+
+// cachedGitLog returns recent commit summaries for dir, caching per directory
+// for previewGitCacheTTL to avoid re-forking git on 400ms preview ticks.
+func cachedGitLog(dir string, limit int) []gitCommit {
+	if dir == "" || limit <= 0 {
+		return nil
+	}
+	previewGitCache.mu.Lock()
+	now := previewGitCache.now()
+	gen := previewGitCache.gen
+	if e, ok := previewGitCache.log[dir]; ok && now.Before(e.expiresAt) {
+		out := slices.Clone(e.commits)
+		previewGitCache.mu.Unlock()
+		return out
+	}
+	previewGitCache.mu.Unlock()
+
+	var commits []gitCommit
+	if out, err := gitLogRun(dir, limit); err == nil {
+		commits = parseGitLog(out)
+	}
+
+	previewGitCache.mu.Lock()
+	if previewGitCache.gen == gen {
+		if len(previewGitCache.log) >= 64 {
+			now := previewGitCache.now()
+			for k, v := range previewGitCache.log {
+				if !now.Before(v.expiresAt) {
+					delete(previewGitCache.log, k)
+				}
+			}
+		}
+		previewGitCache.log[dir] = previewGitLogEntry{
+			commits:   slices.Clone(commits),
+			expiresAt: previewGitCache.now().Add(previewGitCacheTTL),
+		}
+	}
+	previewGitCache.mu.Unlock()
+	return commits
 }
 
 var readmeCandidates = []string{"README.md", "README", "readme.md", "README.txt"}
@@ -378,13 +420,16 @@ func readReadmeHead(dir string, maxLines int) []string {
 
 // readDirEntries returns up to maxEntries sanitized directory entry names in
 // dir, sorted directories-first (with trailing '/') then files, skipping .git.
-func readDirEntries(dir string, maxEntries int) []string {
-	if dir == "" || maxEntries <= 0 {
-		return nil
+func readDirEntries(dir string, maxEntries int) ([]string, error) {
+	if maxEntries <= 0 {
+		return nil, nil
+	}
+	if dir == "" {
+		return nil, os.ErrNotExist
 	}
 	dirEntries, err := os.ReadDir(dir)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	sort.Slice(dirEntries, func(i, j int) bool {
 		di, dj := dirEntries[i].IsDir(), dirEntries[j].IsDir()
@@ -410,7 +455,7 @@ func readDirEntries(dir string, maxEntries int) []string {
 			break
 		}
 	}
-	return out
+	return out, nil
 }
 
 func parseGitLog(out []byte) []gitCommit {
@@ -456,14 +501,15 @@ func loadNewSessionPreview(name, path string, opts map[string]string, theme stri
 	branch, dirty := sessionGitSummary(path)
 	var commits []gitCommit
 	if branch != "" {
-		if out, err := gitLogRun(path, 8); err == nil {
-			commits = parseGitLog(out)
-		}
+		commits = cachedGitLog(path, 8)
 	}
 	readme := readReadmeHead(path, 24)
 	var entries []string
+	var dirErr bool
 	if len(readme) == 0 && len(commits) < 5 {
-		entries = readDirEntries(path, 24)
+		var err error
+		entries, err = readDirEntries(path, 24)
+		dirErr = err != nil
 	}
 	return renderNewSessionPreview(newSessionPreview{
 		name:    name,
@@ -473,6 +519,7 @@ func loadNewSessionPreview(name, path string, opts map[string]string, theme stri
 		commits: commits,
 		readme:  readme,
 		entries: entries,
+		dirErr:  dirErr,
 	}, opts, theme, width, height)
 }
 
@@ -497,23 +544,27 @@ func renderNewSessionPreview(info newSessionPreview, opts map[string]string, the
 			gitSeg += c.faint + " · " + previewReset + dirtyCol + dirty + previewReset
 		}
 	}
+	// Place git branch/dirty before path so narrow previews preserve git state.
+	if gitSeg != "" {
+		headParts = append(headParts, gitSeg)
+	}
 	if path := probekit.SanitizeStatusText(shortenHomePath(info.path)); path != "" {
+		appendPath := true
 		if width > 0 {
 			used := 0
 			for _, p := range headParts {
 				used += visibleWidth(p) + sepPlainW
 			}
-			if gitSeg != "" {
-				used += visibleWidth(gitSeg) + sepPlainW
-			}
-			if avail := width - used; avail >= 8 && probekit.IconCellWidth(path) > avail {
-				path = probekit.TruncateCells(path, avail-1) + "…"
+			avail := width - used
+			if avail < 8 {
+				appendPath = false
+			} else if probekit.IconCellWidth(path) > avail {
+				path = probekit.TruncateCells(path, avail)
 			}
 		}
-		headParts = append(headParts, c.faint+path+previewReset)
-	}
-	if gitSeg != "" {
-		headParts = append(headParts, gitSeg)
+		if appendPath {
+			headParts = append(headParts, c.faint+path+previewReset)
+		}
 	}
 
 	lines := []string{strings.Join(headParts, sep), ""}
@@ -588,7 +639,11 @@ func renderNewSessionPreview(info newSessionPreview, opts map[string]string, the
 		}
 
 	case len(info.commits) == 0 && len(info.readme) == 0 && len(info.entries) == 0:
-		lines = append(lines, c.faint+"(empty directory)"+previewReset)
+		msg := "(empty directory)"
+		if info.dirErr {
+			msg = "(directory unavailable)"
+		}
+		lines = append(lines, c.faint+msg+previewReset)
 	}
 
 	return finalizePreviewLines(lines, width, height)

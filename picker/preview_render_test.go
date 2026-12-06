@@ -372,8 +372,12 @@ func TestPreviewRenderNewSessionDirEntries(t *testing.T) {
 			t.Fatal(err)
 		}
 
+		clearPreviewGitCache()
 		origDirty, origLog := gitDirtyRun, gitLogRun
-		t.Cleanup(func() { gitDirtyRun, gitLogRun = origDirty, origLog })
+		t.Cleanup(func() {
+			gitDirtyRun, gitLogRun = origDirty, origLog
+			clearPreviewGitCache()
+		})
 		gitDirtyRun = func(string) ([]byte, error) { return []byte(" M a.go\n?? b.go\n"), nil }
 		gitLogRun = func(string, int) ([]byte, error) {
 			return []byte(strings.Join([]string{
@@ -502,8 +506,12 @@ func TestPreviewRenderSanitizesHostileEscapes(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte("head "+osc52+osc8+csi2J+c1CSI+"tail\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	clearPreviewGitCache()
 	origDirty, origLog := gitDirtyRun, gitLogRun
-	t.Cleanup(func() { gitDirtyRun, gitLogRun = origDirty, origLog })
+	t.Cleanup(func() {
+		gitDirtyRun, gitLogRun = origDirty, origLog
+		clearPreviewGitCache()
+	})
 	gitDirtyRun = func(string) ([]byte, error) { return nil, nil }
 	gitLogRun = func(string, int) ([]byte, error) {
 		return []byte("abc1234\t5m ago\tcommit " + osc52 + osc8 + csi2J + c1CSI + "msg\n"), nil

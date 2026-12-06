@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -126,8 +127,8 @@ func parseSessionCard(out, sep string) (card sessionCard, panes map[string]paneM
 		card.path = trimmed
 	}
 	// A mirror's own session_path is the launcher's cwd.
-	if windows[0].bridgeWin {
-		card.path = windows[0].path
+	if !card.windows[0].placed && card.windows[0].w.bridgeWin {
+		card.path = card.windows[0].w.path
 	}
 	return card, panes, true
 }
@@ -201,6 +202,17 @@ var cardRun = func(argv []string) ([]byte, error) {
 	return exec.Command("tmux", argv...).Output() //nolint:gosec // G204: fixed binary, argv passed without a shell
 }
 
+// sessionBridgeHost returns the remote host name when windows represent a
+// remote mirror session, ignoring placed remote windows inside a local session.
+func sessionBridgeHost(windows []cardWindow) string {
+	for _, cw := range windows {
+		if !cw.placed && cw.w.bridgeHost != "" {
+			return cw.w.bridgeHost
+		}
+	}
+	return ""
+}
+
 // loadSessionCard fetches and renders the card for sess. ok is false when
 // tmux failed the chain or returned no windows, and the caller falls back to
 // the plain pane capture.
@@ -215,10 +227,14 @@ func loadSessionCard(sess string, opts map[string]string, theme string, width, h
 		return "", false
 	}
 	attachCardAgents(card.windows, panes)
-	if len(card.windows) == 0 || card.windows[0].w.bridgeHost == "" {
+	if sessionBridgeHost(card.windows) == "" {
 		card.gitBranch, card.gitDirty = sessionGitSummary(card.path)
 	}
-	if capOut, err := previewCapture(selfCaptureTarget(sess)); err != nil {
+	capTarget := selfCaptureTarget(sess)
+	if capTarget == sess {
+		capTarget = "=" + sess + ":"
+	}
+	if capOut, err := previewCapture(capTarget); err != nil {
 		card.paneErr = true
 	} else {
 		cleaned := stripStringEscapes(string(capOut))
@@ -273,10 +289,7 @@ func renderSessionCard(c sessionCard, opts map[string]string, theme string, widt
 	hostColor := hostColorFunc(opts)
 
 	// Band 1: compact session context header (no path duplication).
-	host := ""
-	if len(c.windows) > 0 {
-		host = probekit.SanitizeStatusText(c.windows[0].w.bridgeHost)
-	}
+	host := probekit.SanitizeStatusText(sessionBridgeHost(c.windows))
 	count := fmt.Sprintf("%d windows", len(c.windows))
 	if len(c.windows) == 1 {
 		count = "1 window"
@@ -576,6 +589,39 @@ func renderSessionCard(c sessionCard, opts map[string]string, theme string, widt
 	return strings.Join(lines, "\n")
 }
 
+const previewGitCacheTTL = 3 * time.Second
+
+type previewGitSummaryEntry struct {
+	branch    string
+	dirty     string
+	expiresAt time.Time
+}
+
+type previewGitLogEntry struct {
+	commits   []gitCommit
+	expiresAt time.Time
+}
+
+var previewGitCache = struct {
+	mu      sync.Mutex
+	now     func() time.Time
+	gen     uint64
+	summary map[string]previewGitSummaryEntry
+	log     map[string]previewGitLogEntry
+}{
+	now:     time.Now,
+	summary: map[string]previewGitSummaryEntry{},
+	log:     map[string]previewGitLogEntry{},
+}
+
+func clearPreviewGitCache() {
+	previewGitCache.mu.Lock()
+	defer previewGitCache.mu.Unlock()
+	previewGitCache.gen++
+	clear(previewGitCache.summary)
+	clear(previewGitCache.log)
+}
+
 // gitDirtyRun runs git status in dir with a short timeout; a test seam.
 var gitDirtyRun = func(dir string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
@@ -583,30 +629,57 @@ var gitDirtyRun = func(dir string) ([]byte, error) {
 	return exec.CommandContext(ctx, "git", "-C", dir, "--no-optional-locks", "status", "--porcelain").Output() //nolint:gosec // G204: fixed binary, argv passed without a shell
 }
 
-// sessionGitSummary returns the branch and clean/dirty status for dir.
+// sessionGitSummary returns the branch and clean/dirty status for dir, cached
+// per directory for previewGitCacheTTL to avoid re-forking git on 400ms ticks.
 // Non-git dirs and missing branches return early without forking gitDirtyRun.
 func sessionGitSummary(dir string) (branch, dirty string) {
 	if dir == "" {
 		return "", ""
 	}
+	previewGitCache.mu.Lock()
+	now := previewGitCache.now()
+	gen := previewGitCache.gen
+	if e, ok := previewGitCache.summary[dir]; ok && now.Before(e.expiresAt) {
+		previewGitCache.mu.Unlock()
+		return e.branch, e.dirty
+	}
+	previewGitCache.mu.Unlock()
+
 	branch = currentBranch(dir)
-	if branch == "" {
-		return "", ""
-	}
-	out, err := gitDirtyRun(dir)
-	if err != nil {
-		return branch, ""
-	}
-	n := 0
-	for line := range strings.SplitSeq(string(out), "\n") {
-		if strings.TrimSpace(line) != "" {
-			n++
+	if branch != "" {
+		if out, err := gitDirtyRun(dir); err == nil {
+			n := 0
+			for line := range strings.SplitSeq(string(out), "\n") {
+				if strings.TrimSpace(line) != "" {
+					n++
+				}
+			}
+			if n == 0 {
+				dirty = "clean"
+			} else {
+				dirty = fmt.Sprintf("%d changed", n)
+			}
 		}
 	}
-	if n == 0 {
-		return branch, "clean"
+
+	previewGitCache.mu.Lock()
+	if previewGitCache.gen == gen {
+		if len(previewGitCache.summary) >= 64 {
+			now := previewGitCache.now()
+			for k, v := range previewGitCache.summary {
+				if !now.Before(v.expiresAt) {
+					delete(previewGitCache.summary, k)
+				}
+			}
+		}
+		previewGitCache.summary[dir] = previewGitSummaryEntry{
+			branch:    branch,
+			dirty:     dirty,
+			expiresAt: previewGitCache.now().Add(previewGitCacheTTL),
+		}
 	}
-	return branch, fmt.Sprintf("%d changed", n)
+	previewGitCache.mu.Unlock()
+	return branch, dirty
 }
 
 // normalizeProcName strips nix wrapper and versioned agent-host suffixes,
