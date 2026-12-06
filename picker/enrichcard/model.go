@@ -405,6 +405,18 @@ func sections(blocks ...string) string {
 	return lipgloss.JoinVertical(lipgloss.Left, rows...)
 }
 
+// trimBlankTail drops trailing lines with no visible content (lipgloss pads
+// rows with spaces), so a body clip
+// that lands on a section separator (or an empty body) leaves no extra blank
+// rows above the footer.
+func trimBlankTail(s string) string {
+	lines := strings.Split(s, "\n")
+	for len(lines) > 0 && strings.TrimSpace(ansi.Strip(lines[len(lines)-1])) == "" {
+		lines = lines[:len(lines)-1]
+	}
+	return strings.Join(lines, "\n")
+}
+
 // card renders the full bordered popup. Pure over model state (no tmux calls).
 func (m model) card() string {
 	outer := lipgloss.NewStyle().
@@ -452,8 +464,8 @@ func (m model) card() string {
 	if innerH < 3 {
 		inner = clamp.MaxHeight(innerH).Render(footer)
 	} else {
-		body = clamp.MaxHeight(innerH - 2).Render(body)
-		inner = clamp.Render(lipgloss.JoinVertical(lipgloss.Left, body, "", footer))
+		body = trimBlankTail(clamp.MaxHeight(innerH - 2).Render(body))
+		inner = clamp.Render(sections(body, footer))
 	}
 
 	return outer.Render(inner)

@@ -974,3 +974,32 @@ func TestCardFooterNeverClipped(t *testing.T) {
 		}
 	}
 }
+
+func TestCardEmptyWindowRendersOnlyFooter(t *testing.T) {
+	for _, mirror := range []bool{false, true} {
+		m := model{cfg: testCfg(), width: 64, height: 18, mirror: mirror, win: winState{}}
+		lines := strings.Split(render(m), "\n")
+		if len(lines) != 3 {
+			t.Fatalf("mirror=%v: want border+1 row+border, got %d lines: %q", mirror, len(lines), lines)
+		}
+		want := strings.TrimSpace(stripANSI(m.footer()))
+		got := strings.TrimSpace(strings.Trim(strings.TrimSpace(lines[1]), "│"))
+		if got != want {
+			t.Errorf("mirror=%v: content row %q != footer %q", mirror, got, want)
+		}
+	}
+}
+
+func TestCardClipOnSeparatorLeavesNoDoubleBlank(t *testing.T) {
+	w := winState{branch: "feat/x", issueID: "1", prNumber: "2", prState: "open", prURL: "https://x/pull/2"}
+	for h := 6; h <= 14; h++ {
+		m := model{cfg: testCfg(), width: 64, height: h, win: w}
+		lines := strings.Split(render(m), "\n")
+		for i := 1; i < len(lines)-2; i++ {
+			blank := func(l string) bool { return strings.TrimSpace(strings.Trim(strings.TrimSpace(l), "│")) == "" }
+			if blank(lines[i]) && blank(lines[i+1]) {
+				t.Errorf("h=%d: consecutive blank rows at %d: %q", h, i, lines)
+			}
+		}
+	}
+}
