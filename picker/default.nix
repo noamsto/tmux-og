@@ -24,7 +24,7 @@ in
     # repeating it here would rerun timing-sensitive tests on every cache miss.
     doCheck = false;
     vendorHash = "sha256-xwXT0YbvR/+detBIRbi6dEjmTIHY/YtYTgA2UUSkbAk=";
-    subPackages = ["." "splash" "statusline" "enrichcard" "agentdetect" "sessionres" "remotebridge" "remotebridge/cmd/daemon" "remotebridge/cmd/renderer" "remotebridge/cmd/ctl" "remoteopen/cmd/launcher" "project/cmd/project" "dwindle" "prenrich"];
+    subPackages = ["." "splash" "statusline" "enrichcard" "agentdetect" "sessionres" "remotebridge" "remotebridge/cmd/daemon" "remotebridge/cmd/renderer" "remotebridge/cmd/ctl" "remoteopen/cmd/launcher" "project/cmd/project" "focus/cmd/focus" "dwindle" "prenrich"];
     # -s -w strip debug info for a smaller binary + faster startup. psBin pins
     # tmux-session-resources' ps: it runs from a monitor hook, whose PATH is the
     # server's own — a headless tmux-startup.service sets none. Darwin takes
@@ -53,6 +53,7 @@ in
       mv $out/bin/ctl $out/bin/og-remote-bridge-ctl
       mv $out/bin/launcher $out/bin/og-remote-launcher
       mv $out/bin/project $out/bin/og-project-bin
+      mv $out/bin/focus $out/bin/og-focus-bin
       mv $out/bin/dwindle $out/bin/tmux-dwindle
       mv $out/bin/prenrich $out/bin/tmux-pr-enrich-go
     '';

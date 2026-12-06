@@ -3472,6 +3472,18 @@
                 touch $out
               '';
 
+            # og-focus-bin place against a private tmux server: which session a new
+            # worktree window lands in.
+            og-focus-place-tests =
+              pkgs.runCommand "og-focus-place-tests" {
+                nativeBuildInputs = [pkgs.bats pkgs.coreutils pkgs.gnugrep pkgs.bash pkgs.tmux];
+                OG_FOCUS_BIN = "${pickerChecked}/bin/og-focus-bin";
+              } ''
+                cp -r ${testsSrc ["og-focus-place.bats"]} tests
+                bats tests/og-focus-place.bats
+                touch $out
+              '';
+
             og-project-tests =
               pkgs.runCommand "og-project-tests" {
                 nativeBuildInputs = [pkgs.bats pkgs.coreutils pkgs.gnugrep pkgs.bash pkgs.git];

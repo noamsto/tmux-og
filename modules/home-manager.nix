@@ -1414,6 +1414,14 @@ in {
               # The matcher's #{window_id} sidesteps numeric-session ambiguity.
               STAMP_TARGET=$(printf '%s' "$MATCH" | cut -f3)
             else
+              # A new worktree window belongs in the project's own session (the
+              # one rooted at the repo's main checkout), not whichever session wt
+              # ran from. `place` prints "placed" once it opened and focused the
+              # window there, "here" when the caller already sits in that session,
+              # and fails (empty output) when it cannot place; both fall through
+              # to the in-session logic below.
+              PLACED=$(${tmuxConfig.picker-focus-bin} place --repo "{{ primary_worktree_path }}" --worktree "{{ worktree_path }}" --pane "$TMUX_PANE" 2>/dev/null)
+              [ "$PLACED" = "placed" ] && exit 0
               # Take over the current window when it's a single pane whose
               # worktree is already shown by another window in THIS session —
               # repurpose the redundant window instead of stacking up a new

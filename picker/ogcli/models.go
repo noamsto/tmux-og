@@ -1,6 +1,9 @@
 package ogcli
 
-import "github.com/noamsto/tmux-og/picker/project"
+import (
+	"github.com/noamsto/tmux-og/picker/focus"
+	"github.com/noamsto/tmux-og/picker/project"
+)
 
 // models is the registry of Go-backed verbs, keyed by the table's "model"
 // field. Each entry gives completion the verb's flags and --help its text;
@@ -9,6 +12,7 @@ import "github.com/noamsto/tmux-og/picker/project"
 var models = map[string]modelSpec{
 	"remote-open": {new: func() any { return &remoteOpen{} }, help: remoteOpenHelp},
 	"project":     {new: func() any { return &projectVerb{} }, help: project.Usage},
+	"focus":       {new: func() any { return &focusVerb{} }, help: focus.Usage},
 }
 
 type modelSpec struct {
@@ -56,4 +60,11 @@ type remoteOpen struct {
 // `og project status`; og-project-bin parses its own subcommands.
 type projectVerb struct {
 	Args []string `arg:"" optional:"" passthrough:"" help:"Subcommand and its arguments."`
+}
+
+// focusVerb declares the tokens og-focus-bin accepts, for completion; the
+// binary is the sole validator of the argv.
+type focusVerb struct {
+	Repo string `arg:"" help:"Repo: host/owner/repo, owner/repo, a bare name or an absolute checkout path."`
+	Ref  string `arg:"" optional:"" help:"Branch or pr:N; omitted focuses the project session."`
 }

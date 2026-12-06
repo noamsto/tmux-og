@@ -1,0 +1,63 @@
+#!/usr/bin/env bats
+# `og-focus-bin place` against a real, private tmux server: where a new worktree
+# window lands. No client is attached, so the final switch-client is a no-op.
+
+setup() {
+	[[ -n ${OG_FOCUS_BIN:-} ]] || {
+		echo "OG_FOCUS_BIN must name the branch's og-focus-bin" >&2
+		return 1
+	}
+	TMPD=$(cd -P "$BATS_TEST_TMPDIR" && pwd)
+	export HOME="$TMPD/home" XDG_CACHE_HOME="$TMPD/cache" TMUX_TMPDIR="$TMPD/tmux"
+	mkdir -p "$HOME" "$XDG_CACHE_HOME" "$TMUX_TMPDIR"
+	unset TMUX
+	REPO="$TMPD/proj"
+	WT="$TMPD/proj-wt"
+	mkdir -p "$REPO" "$WT" "$TMPD/other"
+	T=(tmux -L og-focus-place)
+	"${T[@]}" -f /dev/null new-session -d -s caller -c "$TMPD/other"
+	SOCK=$("${T[@]}" display-message -p '#{socket_path}')
+	PANE=$("${T[@]}" display-message -p -t caller '#{pane_id}')
+	export TMUX="$SOCK,0,0"
+}
+
+teardown() {
+	"${T[@]}" kill-server 2>/dev/null || true
+}
+
+sessions() { "${T[@]}" list-sessions -F '#{session_name}|#{session_path}'; }
+
+@test "creates the missing project session on the main checkout and lands there" {
+	run "$OG_FOCUS_BIN" place --repo "$REPO" --worktree "$WT" --pane "$PANE"
+	[ "$status" -eq 0 ]
+	[ "$output" = placed ]
+	sessions | grep -qxF "proj|$REPO"
+	# the new window is in the project session, not the caller's
+	[ "$("${T[@]}" list-windows -t caller | wc -l)" -eq 1 ]
+	"${T[@]}" list-panes -s -t proj -F '#{pane_current_path}' | grep -qxF "$WT"
+}
+
+@test "reuses an existing project session instead of creating another" {
+	"${T[@]}" new-session -d -s proj -c "$REPO"
+	run "$OG_FOCUS_BIN" place --repo "$REPO" --worktree "$WT" --pane "$PANE"
+	[ "$output" = placed ]
+	[ "$(sessions | grep -c "$REPO")" -eq 1 ]
+	[ "$("${T[@]}" list-windows -t proj | wc -l)" -eq 2 ]
+}
+
+@test "a non-project session holding the name gets the project a suffixed one" {
+	"${T[@]}" new-session -d -s proj -c "$TMPD/other"
+	run "$OG_FOCUS_BIN" place --repo "$REPO" --worktree "$WT" --pane "$PANE"
+	[ "$output" = placed ]
+	sessions | grep -qxF "proj-2|$REPO"
+	[ "$("${T[@]}" list-windows -t proj | wc -l)" -eq 1 ]
+}
+
+@test "the caller already in the project session is left to the hook" {
+	"${T[@]}" new-session -d -s proj -c "$REPO"
+	PANE=$("${T[@]}" display-message -p -t proj '#{pane_id}')
+	run "$OG_FOCUS_BIN" place --repo "$REPO" --worktree "$WT" --pane "$PANE"
+	[ "$status" -eq 0 ]
+	[ "$output" = here ]
+	[ "$("${T[@]}" list-windows -t proj | wc -l)" -eq 1 ]
+}
