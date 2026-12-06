@@ -218,7 +218,7 @@ func (o *opener) runNewScript(ctx context.Context, host string, argv []string, s
 	defer cancel()
 	out, stderr, err := o.r.RunScript(ctx, argv, script)
 	if err != nil {
-		return "", fmt.Errorf("%s: %w: %s", host, err, clean(stderr))
+		return "", scriptErr(ctx, host, newScriptTimeout, stderr, err)
 	}
 	return out, nil
 }

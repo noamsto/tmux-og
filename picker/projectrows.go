@@ -1,6 +1,7 @@
 package main
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -12,6 +13,8 @@ import (
 // readProjectCaches is the only source of project data on the picker's
 // first-paint path: files only, never ssh or tailscale.
 var readProjectCaches = project.ReadAllCaches
+
+var loadProjectConfig = project.LoadConfig
 
 // projectStripBudget caps the chip part of a Hosts cell, in cells.
 const projectStripBudget = 40
@@ -34,12 +37,19 @@ type projectView struct {
 // no cache holds gets an empty view in state idle.
 func loadProjectViews(keys []string) map[string]projectView {
 	caches := readProjectCaches()
+	// A cache of a host no longer configured is a ghost. A broken config disables the filter: treating it
+	// as empty would blank every remote chip.
+	cfg, cfgErr := loadProjectConfig()
+	remotes := cfg.RemoteHosts()
 	now := time.Now()
 	views := make(map[string]projectView, len(keys))
 	for _, key := range keys {
 		v := projectView{state: "idle"}
 		live, reachable := false, false
 		for _, hc := range caches {
+			if cfgErr == nil && hc.Host != project.LocalHost && !slices.Contains(remotes, hc.Host) {
+				continue
+			}
 			i := indexSnapshot(hc.Snapshots, key)
 			if i < 0 {
 				continue

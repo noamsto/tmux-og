@@ -279,7 +279,7 @@ func TestRefreshTailscaleOfflineHostIsSkipped(t *testing.T) {
 	WriteCache("argon", HostCache{State: CacheOK, SavedAt: 99, CheckedAt: 99, Snapshots: rows})
 	r := tailscaleRunner()
 	_, errOut, code := runRefresh(t, tailscaleConfig(), r, RefreshOptions{})
-	if code != 0 || errOut != "" {
+	if code != 1 || errOut != "og project: argon: offline (Tailscale), not probed\n" {
 		t.Fatalf("code %d, stderr %q", code, errOut)
 	}
 	if got, want := r.probedHosts(), []string{"lab", LocalHost}; !slices.Equal(got, want) {
@@ -296,9 +296,30 @@ func TestRefreshTailscaleOfflineHostIsSkipped(t *testing.T) {
 
 func TestRefreshTailscaleOfflineWithoutCacheWritesNothing(t *testing.T) {
 	useCache(t)
-	runRefresh(t, tailscaleConfig(), tailscaleRunner(), RefreshOptions{})
+	_, errOut, code := runRefresh(t, tailscaleConfig(), tailscaleRunner(), RefreshOptions{})
 	if _, ok := ReadCache("argon"); ok {
 		t.Error("a cache file appeared for a host that was never probed")
+	}
+	if code != 1 || errOut != "og project: argon: offline (Tailscale), not probed\n" {
+		t.Errorf("code %d, stderr %q", code, errOut)
+	}
+}
+
+func TestRefreshTailscaleOfflineTickIsSilent(t *testing.T) {
+	for name, seed := range map[string]bool{"no cache": false, "with cache": true} {
+		t.Run(name, func(t *testing.T) {
+			useCache(t)
+			if seed {
+				WriteCache("argon", HostCache{State: CacheOK, SavedAt: 99, CheckedAt: 99, Snapshots: []Snapshot{{Host: "argon", Key: "github.com/acme/widget"}}})
+			}
+			out, errOut, code := runRefresh(t, tailscaleConfig(), tailscaleRunner(), RefreshOptions{Tick: true})
+			if code != 0 || out != "" || errOut != "" {
+				t.Errorf("code %d, stdout %q, stderr %q", code, out, errOut)
+			}
+			if got, ok := ReadCache("argon"); ok != seed || ok && !got.Offline {
+				t.Errorf("argon = %+v, %v", got, ok)
+			}
+		})
 	}
 }
 
