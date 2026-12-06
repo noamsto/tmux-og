@@ -666,6 +666,20 @@ ships the remote window's own label state across instead.
   `@bridge_pr_review`, `@bridge_pr_auto_merge`) are read *live* at render time
   through a `#{?#{@bridge_win},…}` conditional (`bopt` in
   `tmux-reflow-windows`), so they are never in reflow's `read -r` list.
+- **The card's crew segments ride the same row** (#1435). `@crew_phase`,
+  `@crew_phase_step`, `@crew_ac`, `@crew_alert`, `@crew_summary`,
+  `@crew_model_short` and `@crew_tier` cross as `@bridge_crew_phase`,
+  `@bridge_crew_phase_step`, `@bridge_crew_ac`, `@bridge_crew_alert`,
+  `@bridge_crew_summary`, `@bridge_crew_model_short` and `@bridge_crew_tier`
+  (positions 23-29 of `windowLabelFormat`; `@window_label_rest_long` stays last).
+  Shapes are whitelisted daemon-side and a value that fails is dropped (the twin
+  is unset): phase `[a-z_]` ≤16, step and AC `N/M`, model `[A-Za-z0-9._-]` ≤24,
+  tier `[a-z]` ≤16. Alert and summary are display text, and the card
+  interpolates them into a local format, so `neutralizeFormat` deletes every `#`
+  *before* `cleanLabelValue`'s `-`/`;` whole-value drops run. The side-status card
+  reads them through `#{?#{@bridge_win},#{@bridge_crew_X},#{@crew_X}}` (never
+  `@bridge_placed`: a dedicated mirror has `@bridge_win` only), so a value the
+  remote clears blanks the segment instead of exposing launcher-side residue.
 - **Subscribed, not polled**, like `agentstatus.go` — a window *option* change
   emits no control-stream traffic **of its own**, which is why this shipper and
   its neighbour both used to poll and why `mainLoopTickInterval` was cut to a
