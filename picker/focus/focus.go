@@ -74,7 +74,7 @@ func focusPane(ctx context.Context, d Deps, pane string) error {
 		{"select-window", "-t", win},
 		{"select-pane", "-t", pane},
 	} {
-		if err := tmuxOK(ctx, d, args...); err != nil {
+		if err := tmuxOK(ctx, d, args[0], args[1:]...); err != nil {
 			return err
 		}
 	}

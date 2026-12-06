@@ -79,10 +79,10 @@ func realPath(p string) string {
 	return filepath.Clean(p)
 }
 
-func tmuxOK(ctx context.Context, d Deps, args ...string) error {
-	_, stderr, err := d.Run(ctx, "", nil, append([]string{"tmux"}, args...)...)
+func tmuxOK(ctx context.Context, d Deps, verb string, args ...string) error {
+	_, stderr, err := d.Run(ctx, "", nil, append([]string{"tmux", verb}, args...)...)
 	if err != nil {
-		return fmt.Errorf("og focus: tmux %s: %w: %s", args[0], err, strings.TrimSpace(stderr))
+		return fmt.Errorf("og focus: tmux %s: %w: %s", verb, err, strings.TrimSpace(stderr))
 	}
 	return nil
 }

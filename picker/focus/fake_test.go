@@ -53,7 +53,7 @@ func (f *fake) deps(inTmux bool) Deps {
 }
 
 func (f *fake) argvs() []string {
-	var out []string
+	out := make([]string, 0, len(f.calls))
 	for _, c := range f.calls {
 		out = append(out, c.Argv)
 	}
