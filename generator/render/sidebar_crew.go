@@ -57,12 +57,12 @@ func fmtGap(w string) string { return "#{?#{e|>:" + w + ",0},1,0}" }
 // trims them last), and an alert drops the age first when the two do not fit.
 // All of it is a function of the options and the width, never of the row count.
 //
-// Each such width is written as a flat sum of the item widths, never as the
-// previous gate's width nested inside the next: tmux re-expands a sub-expression
-// at every textual occurrence, and the nesting grew the line to ~30 KB, enough
-// to push the row past tmux's 100 ms format budget on a slow machine. The
-// branches (alert, summary, gauge, word only) each know whether a separator
-// precedes an item, so most gaps are the literal 1.
+// Each width holds the previous gate's width once, never a second time inside
+// its separator test: tmux re-expands a sub-expression at every textual
+// occurrence, and that doubling at every gate grew the line to ~30 KB, enough to
+// push the row past tmux's 100 ms format budget on a slow machine. The branches
+// (alert, summary, gauge, word only) each know whether a separator precedes an
+// item, so most gaps are the literal 1.
 func newCrewStatus(base, age, ageProbe, limit string) crewStatus {
 	dim := "#[fg=#{@og_c_dim}]"
 	icon := "#{@window_icon_display}"
@@ -82,9 +82,9 @@ func newCrewStatus(base, age, ageProbe, limit string) crewStatus {
 	wordW := when(crewPhaseOpt, "#{w:"+crewPhaseOpt+"}", "0")
 	acW := when(crewACOpt, "#{w:"+crewACOpt+"}", "0")
 
-	// wordAC is the phase word, and the AC when withAC, after a slot that ends
-	// at w1. A positive w1 makes every gap 1; otherwise only the word follows a
-	// bare w1 that may be 0.
+	// wordAC is the phase word and the AC after a slot that ends at w1. A
+	// positive w1 makes every gap 1. Otherwise w1 may be 0 and only the word's gap
+	// is tested, so the AC returned then is not valid: a step always has a slot.
 	wordAC := func(w1 string, positive bool) (word, ac string) {
 		gapW, gapDrawn := "1", " "
 		if !positive {
