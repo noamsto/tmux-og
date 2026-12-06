@@ -211,18 +211,20 @@ func sideRow(current bool) string {
 	title1, title2 := titleOf(budget1), titleOf(budgetFull)
 	one := base + iconDrawn + title1 + sideZoom
 	// The model·tier segment follows the codename and is the first thing line 1
-	// drops: only when the whole line, repo tag included, still fits the inner
-	// width with it. A two-row line 1 also carries the suffix, so it is charged
-	// through used; a three-row one does not.
+	// drops: only while the whole line, repo tag included, is narrower than L
+	// (line 1 ends in a style directive, so an exact-L line would gain the clip's
+	// ellipsis). A two-row line 1 also carries the suffix, so it is charged through
+	// used; a three-row one is charged its own segments, and also needs used to fit
+	// the inner width, so it never outlives the repo tag, whose drop test is used.
 	mtDrawn := "#[fg=#{@og_c_dim}]" + crewModelTier + " " + base
-	mtOf := func(lineW string) string {
-		return "#{?" + crewModelTierAny + ",#{?#{e|<:" + fmtSum(lineW, "#{w:"+p.mtPlain+"}") + "," + budgetFull + "}," + mtDrawn + ",},}"
+	mtOf := func(lineW, also string) string {
+		return "#{?" + crewModelTierAny + ",#{?#{&&:#{e|<:" + fmtSum(lineW, "#{w:"+p.mtPlain+"}") + "," + budgetFull + "}," + also + "}," + mtDrawn + ",},}"
 	}
 	// A space between the issue id and the chip only when both are drawn, so an
 	// id-only line 1 does not end in a stray separator.
 	chipGap := "#{?#{&&:" + id + "," + p.chipPlain + "}, ,}"
-	mt2 := mtOf(used)
-	mt3 := mtOf("#{w:" + p.codenamePlain + p.repoPlain + p.hostPlain + id + chipGap + p.chipPlain + "}")
+	mt2 := mtOf(used, "1")
+	mt3 := mtOf("#{w:"+p.codenamePlain+p.repoPlain+p.hostPlain+id+chipGap+p.chipPlain+"}", "#{e|<=:"+used+","+inner+"}")
 	line1 := base + p.codename + mt2 + repoOf(p.repo) + p.host + idStyle + id + tail + suffix
 	line1x := base + p.codename + mt3 + repoOf3(p.repo) + p.host + idStyle + id + tail + chipGap + p.chip
 	line2x := base + statusDrawn

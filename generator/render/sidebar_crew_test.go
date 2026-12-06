@@ -220,3 +220,18 @@ func TestSideStatusRowNoCrewOptionsIsUnchanged(t *testing.T) {
 		}
 	}
 }
+
+// Model·tier never outlives the repo tag: a wide icon makes the three-row
+// card's repo-drop test fire early, and model·tier goes with it.
+func TestSideStatusRowCrewModelTierDropsBeforeRepo(t *testing.T) {
+	f := newSideFixture(t)
+	f.crewWorker()
+	f.setW("0", "@window_icon_display", "XXXXXXXXXXXX")
+	for w := 36; w <= 46; w++ {
+		f.setWidth(w)
+		line1 := plain(f.entry(t, 0)[0])
+		if strings.Contains(line1, "neon·std") && !strings.Contains(line1, "dispatcher") {
+			t.Errorf("width %d keeps model·tier but drops the repo: %q", w, line1)
+		}
+	}
+}
