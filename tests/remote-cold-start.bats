@@ -804,7 +804,7 @@ run_launcher_bg() {
 	local argv script
 	argv="$(sed -n '2p' "$SSH_LOG")"
 	script="$(sed -n '3,$p' "$SSH_LOG")"
-	[[ $argv == *"-T tp-g6 bash -s" ]]
+	[[ $argv == *" tp-g6 bash -s" && $argv == *"ConnectTimeout="* ]]
 	[[ $script == ": og-probe;"* ]]
 
 	# fish is absent from `nix flake check`'s sandbox (see flake.nix's

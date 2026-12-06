@@ -243,3 +243,9 @@ current session's `@og_project`, else the cwd's origin).
 - A repo without `origin`, or with a non-remote origin, has no key and is not shown. A local-path origin is dropped silently; any other unkeyable origin counts its `R` row once into `Skipped`, its `W`/`D` rows uncounted.
 - Aliasing across ssh `Host` aliases (`gh-work` against `github.com`) needs `remotes`; it is not inferred.
 - A declared path reached through a symlink never matches: `matchPath` compares the declared logical path with the physical paths git reports, so the host shows `no checkout of <key> on <host> at <path>`. Declare the physical path.
+
+## `og focus` repo resolution (#1442)
+
+`og focus <repo>` reads only the local snapshot cache (`ReadCache(LocalHost)`):
+a repo the last tick did not see reports "not checked out on this host" unless
+given as an absolute path. Grammar and ladder: `og-dispatcher.md` "og focus".

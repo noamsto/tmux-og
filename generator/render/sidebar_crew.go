@@ -56,43 +56,74 @@ func fmtGap(w string) string { return "#{?#{e|>:" + w + ",0},1,0}" }
 // the item after them instead. The alert and the summary are exempt (the row's own clip
 // trims them last), and an alert drops the age first when the two do not fit.
 // All of it is a function of the options and the width, never of the row count.
+//
+// Each width holds the previous gate's width once, never a second time inside
+// its separator test: tmux re-expands a sub-expression at every textual
+// occurrence, and that doubling at every gate grew the line to ~30 KB, enough to
+// push the row past tmux's 100 ms format budget on a slow machine. The branches
+// (alert, summary, gauge, word only) each know whether a separator precedes an
+// item, so most gaps are the literal 1.
 func newCrewStatus(base, age, ageProbe, limit string) crewStatus {
 	dim := "#[fg=#{@og_c_dim}]"
 	icon := "#{@window_icon_display}"
 	fit := func(w string) string { return "#{e|<=:" + w + "," + limit + "}" }
+	gap := func(w string) string { return "#{?#{e|>:" + w + ",0}, ,}" }
+	// term is an item's contribution to a cumulative width: its width and the
+	// separator before it, nothing when it is empty.
+	term := func(itemW, gapW string) string {
+		return "#{?#{e|>:" + itemW + ",0}," + fmtSum(gapW, itemW) + ",0}"
+	}
+	when := func(cond, yes, no string) string { return "#{?" + cond + "," + yes + "," + no + "}" }
 
 	wIcons := "#{w:" + icon + sideZoom + "}"
 	wAge := "#{w:" + ageProbe + "}"
 	wBase := fmtSum(wIcons, wAge)
-	alertW := "#{?" + crewAlertOpt + "," + fmtSum("2", "#{w:"+crewAlertOpt+"}") + ",0}"
-	// The age goes first when an alert would not fit beside it.
-	ageOn := "#{?" + crewAlertOpt + "," + fit(fmtSum(wBase, fmtSum(fmtGap(wBase), alertW))) + ",1}"
-	w0 := "#{?" + ageOn + "," + wBase + "," + wIcons + "}"
+	alertW := fmtSum("2", "#{w:"+crewAlertOpt+"}")
+	wordW := when(crewPhaseOpt, "#{w:"+crewPhaseOpt+"}", "0")
+	acW := when(crewACOpt, "#{w:"+crewACOpt+"}", "0")
 
-	slotW := "#{?" + crewAlertOpt + "," + alertW + ",#{?" + crewSummaryOpt + ",#{w:" + crewSummaryOpt + "},#{?" + crewStepOpt + "," +
-		strconv.Itoa(crewGaugeCells) + ",0}}}"
-	w1 := fmtSum(w0, "#{?#{e|>:"+slotW+",0},"+fmtSum(fmtGap(w0), slotW)+",0}")
-	wordW := "#{?" + crewSummaryOpt + ",0,#{?" + crewPhaseOpt + ",#{w:" + crewPhaseOpt + "},0}}"
-	w2 := fmtSum(w1, "#{?#{e|>:"+wordW+",0},"+fmtSum(fmtGap(w1), wordW)+",0}")
-	acW := "#{?" + crewSummaryOpt + ",0,#{?" + crewStepOpt + ",#{?" + crewACOpt + ",#{w:" + crewACOpt + "},0},0}}"
-	w3 := fmtSum(w2, "#{?#{e|>:"+acW+",0},"+fmtSum(fmtGap(w2), acW)+",0}")
+	// wordAC is the phase word and the AC after a slot that ends at w1. A
+	// positive w1 makes every gap 1. Otherwise w1 may be 0 and only the word's gap
+	// is tested, so the AC returned then is not valid: a step always has a slot.
+	wordAC := func(w1 string, positive bool) (word, ac string) {
+		gapW, gapDrawn := "1", " "
+		if !positive {
+			gapW, gapDrawn = fmtGap(w1), gap(w1)
+		}
+		w2 := fmtSum(w1, term(wordW, gapW))
+		word = when(crewPhaseOpt, when(fit(w2), base+gapDrawn+crewPhaseOpt, ""), "")
+		w3 := fmtSum(w2, term(acW, "1"))
+		ac = when(crewACOpt, when(fit(w3), " "+dim+crewACOpt, ""), "")
+		return word, ac
+	}
 
-	gap := func(w string) string { return "#{?#{e|>:" + w + ",0}, ,}" }
 	idx := "#{s|/.*||:" + crewStepOpt + "}"
 	var cells strings.Builder
 	for k := 1; k <= crewGaugeCells; k++ {
 		n := strconv.Itoa(k)
 		cells.WriteString("#{?#{e|<:" + n + "," + idx + "},●,#{?#{e|==:" + n + "," + idx + "},◉,○}}")
 	}
-	alert := gap(w0) + "#[fg=#{@thm_red}]▲ " + crewAlertOpt
-	summary := gap(w0) + crewSummaryOpt
-	gauge := "#{?" + fit(w1) + "," + gap(w0) + dim + cells.String() + ",}"
-	slot := "#{?" + crewAlertOpt + "," + alert + ",#{?" + crewSummaryOpt + "," + summary + ",#{?" + crewStepOpt + "," + gauge + ",}}}"
-	word := "#{?" + crewSummaryOpt + ",,#{?" + crewPhaseOpt + ",#{?" + fit(w2) + "," + base + gap(w1) + crewPhaseOpt + ",},}}"
-	ac := "#{?" + crewSummaryOpt + ",,#{?" + crewStepOpt + ",#{?" + crewACOpt + ",#{?" + fit(w3) + "," + gap(w2) + dim + crewACOpt + ",},},}}"
+
+	// An alert is drawn whatever the width; the summary suppresses word and AC.
+	alertAfter := func(w0 string) string {
+		w1 := fmtSum(fmtSum(w0, fmtGap(w0)), alertW)
+		word, ac := wordAC(w1, true)
+		return gap(w0) + "#[fg=#{@thm_red}]▲ " + crewAlertOpt +
+			when(crewSummaryOpt, "", word+when(crewStepOpt, ac, ""))
+	}
+	// The age goes first when an alert would not fit beside it.
+	ageFits := fit(fmtSum(wBase, fmtSum(fmtGap(wBase), alertW)))
+	withAlert := when(ageFits, age+sideZoom+alertAfter(wBase), sideZoom+alertAfter(wIcons))
+
+	wGauge := fmtSum(fmtSum(wBase, strconv.Itoa(crewGaugeCells)), fmtGap(wBase))
+	gaugeWord, gaugeAC := wordAC(wGauge, true)
+	gauge := when(fit(wGauge), gap(wBase)+dim+cells.String()+gaugeWord+gaugeAC, "")
+	wordOnly, _ := wordAC(wBase, false)
+	noAlert := age + sideZoom + when(crewSummaryOpt, gap(wBase)+crewSummaryOpt,
+		when(crewStepOpt, gauge, wordOnly))
 
 	return crewStatus{
-		drawn: icon + "#{?" + ageOn + "," + age + ",}" + sideZoom + slot + word + ac,
+		drawn: icon + when(crewAlertOpt, withAlert, noAlert),
 		probe: crewPhaseOpt + crewAlertOpt + crewSummaryOpt,
 	}
 }

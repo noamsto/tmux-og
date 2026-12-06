@@ -977,3 +977,60 @@ func TestParseCurrentSession(t *testing.T) {
 		})
 	}
 }
+
+func TestFinishAttachGoneEvictsSession(t *testing.T) {
+	useRemoteCache(t)
+	seedRemoteCache(t, "lab", time.Now(), "mono", "other")
+	m := attachTestModel("unused")
+	m.attach = &attachState{host: "lab", sess: "mono", label: "lab/mono"}
+	next, _ := m.finishAttach(attachResult{outcome: attachFailed, msg: "x", gone: true})
+	got := next.(tuiModel)
+	c, ok := readRemoteSessionCache("lab")
+	if !ok || strings.Join(c.Sessions, ",") != "other" {
+		t.Errorf("cache sessions = %v, want other only", c.Sessions)
+	}
+	for _, it := range got.remoteItems {
+		if it.remoteSess == "mono" {
+			t.Errorf("row for mono still listed: %+v", it)
+		}
+	}
+	if !strings.Contains(got.statusMsg, "gone on the host") {
+		t.Errorf("statusMsg = %q", got.statusMsg)
+	}
+
+	// A plain failure keeps the cache.
+	m.attach = &attachState{host: "lab", sess: "other", label: "lab/other"}
+	m.finishAttach(attachResult{outcome: attachFailed, msg: "x"})
+	if c, _ = readRemoteSessionCache("lab"); strings.Join(c.Sessions, ",") != "other" {
+		t.Errorf("non-gone failure changed cache: %v", c.Sessions)
+	}
+}
+
+func TestFinishAttachGoneEvictsWindowRows(t *testing.T) {
+	useRemoteCache(t)
+	seedRemoteCache(t, "lab", time.Now(), "mono", "other")
+	wins := []remoteWindow{
+		{Session: "mono", ID: "@1", Index: 0, Name: "a"},
+		{Session: "mono", ID: "@2", Index: 1, Name: "b"},
+	}
+	writeRemoteWindowCache("lab", wins, time.Now())
+	m := attachTestModel("unused")
+	for _, w := range wins {
+		m.remoteItems = append(m.remoteItems, remoteWindowRowItem("lab", w, "", "", "", false))
+	}
+	m.attach = &attachState{host: "lab", sess: "mono", label: "lab/mono"}
+	next, _ := m.finishAttach(attachResult{outcome: attachFailed, msg: "x", gone: true})
+	got := next.(tuiModel)
+	for _, it := range got.remoteItems {
+		if it.remoteSess == "mono" {
+			t.Errorf("row for mono still listed: %+v", it)
+		}
+	}
+	c, ok := readRemoteSessionCache("lab")
+	if !ok || strings.Join(c.Sessions, ",") != "other" {
+		t.Errorf("session cache = %v, want other only", c.Sessions)
+	}
+	if wc, ok := readRemoteWindowCache("lab"); ok && len(wc.Windows) != 0 {
+		t.Errorf("window cache still lists %v", wc.Windows)
+	}
+}

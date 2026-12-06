@@ -58,3 +58,51 @@ stays `ogVerbSpec` in `config/tmux.conf.nix`; the binary reads it at runtime.
   (`--flag`, `--`, `""`). Edit that check only to change the contract.
 - **Not Go-backed yet:** `init`/`doctor`/`generate` (separate Go module) and the
   bash verbs.
+
+## `og focus` (#1442)
+
+`og focus <repo> [<branch|pr:N>]` is a target-shaped verb over `og-focus-bin`
+(`picker/focus`, `picker/focus/cmd/focus`; `model = "focus"` for completion and
+`focus.Usage`). The binary is the sole argv validator. Ladder, after `<repo>`
+resolves to a checkout (absolute git path, `host/owner/repo` exact, `owner/repo`
+or a bare name as a case-insensitive Key suffix; ambiguity lists the matches;
+none → `og focus: <repo> is not checked out on this host`, from
+`project.ReadCache(LocalHost)` `Snapshot.RepoPath`; no snapshot at all → `no
+project snapshot on this host for <repo> (run og project refresh, …)`. An
+absolute path counts only when its `.git` is a directory: a linked worktree
+(`.git` file) is refused with a pointer to the main checkout). A ref starting
+with `-` fails up front (`invalid ref`; no `--`, wt reads it as execute-args),
+and `$TMUX` unset fails for every ref before wt runs:
+
+1. A branch (not `pr:N`, which skips this) with a live worker: `crew where
+   <branch>` run in the checkout; only a line ending `jump: ! tmux switch-client
+   -t %N` counts, and the pane must still be live. A ` [host h]` suffix counts
+   only when that pane is host h's local mirror (`@bridge_win` set and
+   `@bridge_host` == h and `@bridge_crew_branch` == the focused branch);
+   otherwise `og focus: <branch> runs on host h with no
+   local mirror window`, with no wt fallthrough. Focused by id; never `send-keys`.
+2. Else `wt -C <checkout> switch --no-cd <ref>` with `CLAUDECODE`,
+   `CURSOR_AGENT` and `PI_CODING_AGENT` removed, because the worktrunk hook
+   skips agent environments and an explicit focus must still be placed.
+3. No ref: find or create the project session and switch to it.
+
+`og-focus-bin place --repo R --worktree W --pane %N` is what the worktrunk
+`post-switch` hook calls on its no-match branch (`R` = `{{ primary_worktree_path }}`):
+the project session is the one whose `session_path` (symlinks resolved) is `R`
+and that carries no `@og_project_leaf` (leaf sessions are skipped);
+none → `new-session -d` on `R`, named after the basename with `.`/`:` → `_` and
+`-2`, `-3` on a collision with a different-path session. Prints `placed` after
+opening the window there (a failed `switch-client` is ignored: the window exists;
+a session just created for `W == R`, e.g. `wt switch main`, gets no second window),
+`here` when the caller's pane is already in a session rooted at `R` (checked
+before any session is created; likewise `here` when `list-clients -t` the
+caller's session shows no non-control client, i.e. none attached (a detached
+session keeps its window) or only a remote-bridge mirror client, so the window
+opens where the mirror shows it; `switch-client` targets the newest non-control
+client by `-c`; the hook then runs its takeover/new-window logic
+in place), and fails with no stdout otherwise
+(the hook falls back to the in-session logic). A lost `new-session` race re-lists
+once and reuses the winner. `#` is doubled in the session name and every `-c`
+path, since tmux format-expands them. The `[post-remove]` hook searches every
+session (`list-windows -a`) and kills by window id. Tests: `picker/focus` (fake runner)
+and `tests/og-focus-place.bats` on a private tmux server.

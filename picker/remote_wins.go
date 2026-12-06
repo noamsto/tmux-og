@@ -265,6 +265,9 @@ func remoteWindowRowItem(host string, w remoteWindow, note, cHost, cDim string, 
 // unbridged windows, dimmed with the cache's age when stale. A cached row is
 // never live.
 func cachedRemoteWindowRows(c remoteWindowCache, bridges map[string]bool, stale, unreachable bool, now time.Time, cHost, cDim string) []listItem {
+	if probekit.SavedAtExpired(c.SavedAt, now) {
+		return nil
+	}
 	note := ""
 	if stale {
 		note = "(cached " + formatSnapshotAge(c.SavedAt, now) + ")"

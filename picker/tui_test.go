@@ -1284,7 +1284,8 @@ func TestEmitModeBuildsNoRemoteSection(t *testing.T) {
 // Init's remote-of-remote probe must not fire in emit mode either — a
 // serverless host would otherwise pay for an ssh round trip to nowhere.
 func TestEmitModeInitSkipsRemoteCmd(t *testing.T) {
-	base := tuiModel{mode: modeList, theme: "dark", tmuxOpts: map[string]string{}}
+	// Both super options set: the dispatch-config read is a separate, option-gated cmd.
+	base := tuiModel{mode: modeList, theme: "dark", tmuxOpts: superOpts("lab", "sup")}
 	countCmds := func(m tuiModel) int {
 		msg := m.Init()()
 		batch, ok := msg.(tea.BatchMsg)

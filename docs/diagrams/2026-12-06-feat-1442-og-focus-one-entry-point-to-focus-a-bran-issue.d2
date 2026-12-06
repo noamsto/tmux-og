@@ -1,0 +1,13 @@
+direction: down
+callers: "prdash / picker / houston"
+callers -> wt: "wt switch <ref> (each its own way)"
+wt: "wt switch"
+wt -> hook: post-switch
+hook: "home-manager.nix [post-switch] tmux"
+hook -> match: tmux-worktree-match
+match: "match? select window"
+hook -> newwin: "no match"
+newwin: "tmux new-window -t CUR_SESSION\n(session wt ran from)"
+newwin.style.stroke: red
+gap: "no shared entry point;\nPR of repo B lands in repo A's session" {style.stroke: red}
+newwin -> gap

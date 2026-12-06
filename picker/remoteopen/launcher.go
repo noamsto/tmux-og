@@ -313,8 +313,23 @@ func (l *launcher) commit() {
 	l.exit(l.tmuxStatus("switch-client", "-t", "="+l.localSess))
 }
 
+const (
+	noWindowFmt   = "og-remote-open: session '%s' has no window on %s — it is gone or was never there"
+	noSessionFmt  = "og-remote-open: no session named exactly '%s' on %s"
+	noWindowTail  = " — it is gone or was never there"
+	noSessionHead = "og-remote-open: no session named exactly '"
+)
+
 func noWindowMsg(sess, host string) string {
-	return fmt.Sprintf("og-remote-open: session '%s' has no window on %s — it is gone or was never there", sess, host)
+	return fmt.Sprintf(noWindowFmt, sess, host)
+}
+
+// SessionGone reports whether a launcher's last stderr line says the host has
+// no such session.
+func SessionGone(line string) bool {
+	line = strings.TrimSpace(line)
+	return strings.HasPrefix(line, noSessionHead) ||
+		(strings.HasPrefix(line, "og-remote-open: session '") && strings.HasSuffix(line, noWindowTail))
 }
 
 // run is the launch sequence. It always ends through exit.
@@ -344,7 +359,7 @@ func (l *launcher) run(args []string) {
 	}
 	l.check(Validate(o))
 
-	probeTimeout, listenTimeout := 0, 0
+	probeTimeout, listenTimeout := l.knob("OG_REMOTE_PROBE_TIMEOUT", 15), 0
 	if o.Placed {
 		probeTimeout, listenTimeout = l.placedLock(o, intoID)
 	}
@@ -424,7 +439,10 @@ func (l *launcher) placedLock(o Opts, intoID string) (probeTimeout, listenTimeou
 func (l *launcher) probeAndPrepare(o Opts, probeTimeout int) (sess, win string, pr probeResult) {
 	l.phase("connect")
 	rm := &remote{r: l.r, host: o.Host, phase: l.phase, lookPath: l.lookPath}
-	out, status, _ := rm.probe(buildProbeScript(o), o.Placed, probeTimeout)
+	out, status, _ := rm.probe(buildProbeScript(o), probeTimeout)
+	if status == 124 {
+		l.fail(fmt.Sprintf("og-remote-open: could not reach %s (no answer in %ds)", o.Host, probeTimeout))
+	}
 	if status != 0 {
 		l.exit(status)
 	}
@@ -453,7 +471,7 @@ func (l *launcher) probeAndPrepare(o Opts, probeTimeout int) (sess, win string, 
 		}
 	}
 	if o.Placed && pr.Win == "" {
-		l.fail(fmt.Sprintf("og-remote-open: no session named exactly '%s' on %s", sess, o.Host))
+		l.fail(fmt.Sprintf(noSessionFmt, sess, o.Host))
 	}
 	return sess, win, pr
 }

@@ -1,0 +1,20 @@
+direction: down
+
+draw: "tmux draws side-status-format\nformat_expand: one 100 ms budget" {
+  style.bold: true
+}
+w: "#{W:} over every window\n(sidebar.go sideStatusRow)"
+card: "per window card (sideRow)\nthree content rows"
+content: "content(c) in sidebar.go" {
+  clip: "clip c, expand 1"
+  pad: "#{w:clip c} for the pad\nexpand c AGAIN (2x)" {style.stroke: red}
+}
+crew: "newCrewStatus (sidebar_crew.go)\nw3 holds w2 twice, w2 holds w1 twice\n~30 KB line 2" {style.stroke: red}
+limit: "FORMAT_TIME_LIMIT 100 ms hit\non a slow darwin runner\nrest of row expands to empty" {style.stroke: red}
+tests: "TestSideStatusRowCrew*\nlast line not terminated by #[nl]"
+
+draw -> w -> card -> content
+card -> crew
+content.pad -> limit
+crew -> limit
+limit -> tests

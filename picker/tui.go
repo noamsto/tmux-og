@@ -35,6 +35,7 @@ type listItem struct {
 	isColumnHeader bool   // the session list's glyph column-label row
 	isZoxideHeader bool   // the "── New session ──" divider
 	isRemoteHeader bool   // a Remote-section divider: "Remote", or a host scope's "Not attached"
+	isSuper        bool   // the pinned super-agent row (superrow.go)
 	// headerLabel/headerIcon let renderList rebuild a section divider at the
 	// real popup width, which the collectors do not know.
 	headerLabel string
@@ -159,6 +160,12 @@ type tuiModel struct {
 	// staged for a y/N confirmation;
 	// non-empty means the next key answers the prompt (see handleKillConfirm).
 	killConfirm []listItem
+	// super is the pinned super-agent row's target (nil = none configured);
+	// superState is its liveness, refreshed outside recombine so no cache file
+	// is read per tick; superOffer, when set, is the staged create y/N prompt.
+	super      *superTarget
+	superState superLive
+	superOffer *superTarget
 	// forgotten records every (host,sess) killed in this popup. The initial
 	// remote probe runs concurrently with a kill and its late remoteMsg (and
 	// cache write) can name a session already killed, so remoteMsg filters
@@ -315,6 +322,10 @@ type attachState struct {
 	localSession string
 	remotePane   string
 	placing      bool // launcher returned; polling for the placed window
+
+	// super marks the pinned super row's open, so a "gone" result offers to
+	// create the session instead of only evicting it.
+	super bool
 }
 
 // placedPollMsg ends a placed attach's wait for its window; window is empty
@@ -467,6 +478,12 @@ func newPickerModel(windowMode, agentOnly, wall bool, opts map[string]string, th
 			m.remoteItems = pendingRemoteItems(opts, firstPaintBridges(items))
 		}
 	}
+	if superOptsComplete(opts) {
+		if t, ok := resolveSuper(opts, superConfig{}); ok {
+			m.super = &t
+			m.superState = superLiveness(t, items, nil, time.Now())
+		}
+	}
 	m = m.recombine().withFilter()
 	m.cursor = m.firstSelectable(0)
 	if windowMode {
@@ -587,6 +604,9 @@ func (m tuiModel) Init() tea.Cmd {
 			// Emit mode never quits to bridge a further-remote host, so its
 			// probe would just be wasted round trips (spec D8).
 			cmds = append(cmds, m.remoteCmd())
+			if !m.wallLaunched && !superOptsComplete(m.tmuxOpts) {
+				cmds = append(cmds, superCmd())
+			}
 		}
 	} else {
 		cmds = append(cmds, m.remoteCmd())
@@ -649,6 +669,7 @@ func (m tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// here; filter the stale snapshot too (#754).
 		m.sessionItems = m.filterForgottenRemoteRows(msg.items)
 		m.mirrors = m.filterForgottenMirrors(msg.mirrors)
+		m = m.refreshSuperState(true)
 		m = m.recombine().withFilter()
 		if m.windowMode && m.mode != modeWall {
 			// A vanished target lands on its neighbour, not the top.
@@ -690,6 +711,21 @@ func (m tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// The probe listed (and wrote the cache) before the kill landed; drop
 		// the dead rows and undo the cache write so they cannot revive (#736).
 		m.remoteItems = m.filterForgottenRemoteRows(msg.items)
+		m = m.refreshSuperState(false)
+		m = m.recombine().withFilter()
+		m = m.restoreCursor(keep)
+		if m.mode == modeWall {
+			m = m.snapWallTo(keep)
+		}
+		return m, nil
+
+	case superMsg:
+		keep := m.currentTarget()
+		m.super = nil
+		if t, ok := resolveSuper(m.tmuxOpts, msg.cfg); ok {
+			m.super = &t
+		}
+		m = m.refreshSuperState(false)
 		m = m.recombine().withFilter()
 		m = m.restoreCursor(keep)
 		if m.mode == modeWall {
@@ -897,6 +933,9 @@ func (m tuiModel) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if len(m.killConfirm) > 0 {
 		return m.handleKillConfirm(key)
 	}
+	if m.superOffer != nil {
+		return m.handleSuperOffer(key)
+	}
 	// The wall's keymap runs first: letters navigate the grid there, so a shared
 	// branch must never see a key the wall (or its filter prompt) owns.
 	if m.mode == modeWall {
@@ -965,7 +1004,7 @@ func (m tuiModel) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		item, ok := m.currentItem()
-		if !ok {
+		if !ok || item.isSuper {
 			return m, nil
 		}
 		if item.remoteDirPath != "" {
@@ -1438,7 +1477,7 @@ func (m tuiModel) applyWallEsc() (tea.Model, tea.Cmd) {
 // exactly this boundary, so both are defined off the one predicate rather than
 // two copies of the same list of exclusions drifting apart.
 func relayable(item listItem) bool {
-	return item.target != "" && !item.isHeader && item.createPath == "" && item.remoteDirPath == "" && !item.isRemoteRow && item.remoteHost == ""
+	return item.target != "" && !item.isHeader && !item.isSuper && item.createPath == "" && item.remoteDirPath == "" && !item.isRemoteRow && item.remoteHost == ""
 }
 
 // tileItems returns the indices into visible that are relayable.
@@ -1757,10 +1796,21 @@ func (m tuiModel) markedRemoteItems() []listItem {
 }
 
 func (m tuiModel) firstSelectable(from int) int {
+	superAt := -1
 	for i := from; i < len(m.visible); i++ {
-		if m.isSelectable(m.visible[i]) {
-			return i
+		if !m.isSelectable(m.visible[i]) {
+			continue
 		}
+		// A fresh open lands on the first session, so a stray Enter never
+		// starts an ssh; the pinned row is one up-arrow away.
+		if m.visible[i].isSuper && m.query == "" {
+			superAt = i
+			continue
+		}
+		return i
+	}
+	if superAt >= 0 {
+		return superAt
 	}
 	// Nothing selectable: a negative cursor means "no selection", so callers
 	// never highlight or act on an unselectable column/group header (#911).
@@ -1882,6 +1932,9 @@ func (m tuiModel) activateCurrent() (tea.Model, tea.Cmd) {
 	if !ok || (item.target == "" && item.remoteHost == "") {
 		return m, nil
 	}
+	if item.isSuper {
+		return m.activateSuper()
+	}
 	if m.emitPath != "" {
 		// Emit mode never switches or creates — the picker runs in an ssh
 		// pty with no attached tmux client, so the only side effect it may
@@ -1912,28 +1965,8 @@ func (m tuiModel) activateCurrent() (tea.Model, tea.Cmd) {
 		return m, cmd
 	}
 	if item.remoteHost != "" {
-		// A changed host key is a MITM signature as much as a reinstall, and
-		// only a human comparing fingerprints out of band can clear it. Acting
-		// here — even just offering to connect — would train that check away.
-		if item.remoteInert {
-			m.statusMsg = "host key changed for " + item.remoteHost + " — verify the fingerprint, then update known_hosts by hand"
-			return m, nil
-		}
-		// A Tailscale ACL "check" re-arms on its own checkPeriod regardless of
-		// keys or multiplexing — og-remote-auth's ssh-copy-id/ControlMaster
-		// flow can't clear it, so Enter must not pretend it can (#486).
-		if item.remoteTailscaleCheck {
-			m.statusMsg = "tailscale check required for " + item.remoteHost + " — run: ssh " + item.remoteHost
-			return m, nil
-		}
-		// ssh needs a terminal to ask its question and the picker is holding the
-		// only one. ExecProcess releases the popup's pty for the duration, so
-		// ssh prompts for itself and the secret never passes through this
-		// process.
-		if item.remoteNeedsAuth {
-			authBin := envOrMap("REMOTE_AUTH_BIN", m.tmuxOpts, "@remote_auth_bin", "og-remote-auth")
-			cmd := exec.Command(authBin, item.remoteHost) //nolint:gosec // G204: fixed binary, argv passed without a shell
-			return m, tea.ExecProcess(cmd, func(err error) tea.Msg { return remoteAuthDoneMsg{err: err} })
+		if next, cmd, handled := m.guardRemoteHost(item); handled {
+			return next, cmd
 		}
 		cmd := m.beginAttach(item, nil)
 		return m, cmd
@@ -1948,6 +1981,35 @@ func (m tuiModel) activateCurrent() (tea.Model, tea.Cmd) {
 		_ = switchClient(item.target)
 	}
 	return m, tea.Quit
+}
+
+// guardRemoteHost stops Enter from opening on a host the probe flagged, naming
+// what the user must do instead; handled is false when the open may proceed.
+func (m tuiModel) guardRemoteHost(item listItem) (next tea.Model, cmd tea.Cmd, handled bool) {
+	// A changed host key is a MITM signature as much as a reinstall, and
+	// only a human comparing fingerprints out of band can clear it. Acting
+	// here — even just offering to connect — would train that check away.
+	if item.remoteInert {
+		m.statusMsg = "host key changed for " + item.remoteHost + " — verify the fingerprint, then update known_hosts by hand"
+		return m, nil, true
+	}
+	// A Tailscale ACL "check" re-arms on its own checkPeriod regardless of
+	// keys or multiplexing — og-remote-auth's ssh-copy-id/ControlMaster
+	// flow can't clear it, so Enter must not pretend it can (#486).
+	if item.remoteTailscaleCheck {
+		m.statusMsg = "tailscale check required for " + item.remoteHost + " — run: ssh " + item.remoteHost
+		return m, nil, true
+	}
+	// ssh needs a terminal to ask its question and the picker is holding the
+	// only one. ExecProcess releases the popup's pty for the duration, so
+	// ssh prompts for itself and the secret never passes through this
+	// process.
+	if item.remoteNeedsAuth {
+		authBin := envOrMap("REMOTE_AUTH_BIN", m.tmuxOpts, "@remote_auth_bin", "og-remote-auth")
+		auth := exec.Command(authBin, item.remoteHost) //nolint:gosec // G204: fixed binary, argv passed without a shell
+		return m, tea.ExecProcess(auth, func(err error) tea.Msg { return remoteAuthDoneMsg{err: err} }), true
+	}
+	return m, nil, false
 }
 
 // placeKind is what Enter on a remote window row does.
@@ -2175,6 +2237,23 @@ func (m tuiModel) finishAttach(res attachResult) (tea.Model, tea.Cmd) {
 		budgetSecs := strconv.Itoa(int(res.budget / time.Second))
 		m.statusMsg = label + ": timed out " + attachPhaseLabel(res.phase) + " after " + budgetSecs + "s — enter to retry"
 	default: // attachFailed
+		if res.gone && att.sess != "" {
+			gone := []listItem{{remoteHost: att.host, remoteSess: att.sess, target: "remote:" + att.host + ":" + att.sess}}
+			for _, it := range m.remoteItems {
+				if it.remoteHost == att.host && it.remoteSess == att.sess {
+					gone = append(gone, it)
+				}
+			}
+			m = m.forgetRemoteRows(gone)
+			if att.super && m.super != nil {
+				t := *m.super
+				m = m.withSuperState(superAbsent)
+				m.superOffer = &t
+				break
+			}
+			m.statusMsg = label + ": session is gone on the host — removed from the list"
+			break
+		}
 		m.statusMsg = label + ": " + res.msg + " — enter to retry"
 	}
 	return m, nil
@@ -2604,7 +2683,7 @@ func (m tuiModel) inPreview(x, y int) bool {
 // are exempt instead — they are the only way to reach a host from here, so
 // neither mode may drop the section. So is the window list's pinned column row.
 func (m tuiModel) itemVisible(item listItem) bool {
-	if item.isRemoteRow || (item.isColumnHeader && m.windowMode) {
+	if item.isRemoteRow || item.isSuper || (item.isColumnHeader && m.windowMode) {
 		return true
 	}
 	if m.scratchOnly && !item.isScratch {
@@ -2735,7 +2814,11 @@ func (m tuiModel) withFilter() tuiModel {
 		if ri == rankRemote {
 			return false
 		}
-		return matches[i].score > matches[j].score
+		if matches[i].score != matches[j].score {
+			return matches[i].score > matches[j].score
+		}
+		// On a score tie the pinned row yields to a real session.
+		return !matches[i].item.isSuper && matches[j].item.isSuper
 	})
 
 	if !m.windowMode {
@@ -3049,6 +3132,15 @@ func (m tuiModel) remoteCmd() tea.Cmd {
 // recombine rebuilds allItems from the session base plus the async suggestion
 // rows, so a 1s refresh (sessions only) doesn't drop loaded remote/zoxide entries.
 func (m tuiModel) recombine() tuiModel {
+	m = m.recombineBase()
+	if m.super == nil || m.windowMode || m.emitPath != "" {
+		return m
+	}
+	m.allItems = insertSuperRow(m.allItems, superRowItem(m.tmuxOpts, *m.super, m.superState))
+	return m
+}
+
+func (m tuiModel) recombineBase() tuiModel {
 	switch m.scope.kind {
 	case scopeHost:
 		m.allItems = m.scopedItems(func(h string) bool { return h == m.scope.host })
@@ -3274,6 +3366,9 @@ func (m tuiModel) loadPreviewCmd() tea.Cmd {
 		previewH = m.previewHeight()
 	}
 	opts, theme := m.tmuxOpts, m.theme
+	if item.isSuper {
+		return m.superPreviewCmd(t, previewW, previewH)
+	}
 	if item.remoteDirPath != "" {
 		// The path lives on the host; the local filesystem has nothing to show.
 		info := remotePreviewInfo{
