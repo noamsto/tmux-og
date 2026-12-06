@@ -950,7 +950,7 @@ func TestSideStatusRowBridgedKeepsChip(t *testing.T) {
 	}
 	got := plain(l[0])
 	// The host tag and crew name alone overflow the 34-cell inner width, so
-	// repoOf3 drops the repo tag and the chip stays whole (the index no longer
+	// seg3 drops the repo tag and the chip stays whole (the index no longer
 	// charges the row, so the whole line fits the clip instead of being cut).
 	const want = "orion RMT tp-g6 #7 P" + prIcon + " 2003"
 	if got != want {
@@ -1295,7 +1295,7 @@ func TestSideStatusRowRepoBesideIconDrops(t *testing.T) {
 		t.Fatalf("repo beside icon draws %d rows, want 3: %q", len(rows), rows)
 	}
 	// The repo is line 1's only segment now that the icon moved to line 2, so
-	// repoOf3 keeps it and the clip trims it to the card width.
+	// seg3 keeps it and the clip trims it to the card width.
 	if got := plain(rows[0]); !strings.HasPrefix(got, "dispatcher-") || !strings.HasSuffix(got, "…") {
 		t.Errorf("line 1 = %q, want the clipped repo tag kept", got)
 	}
@@ -1395,7 +1395,7 @@ func TestSideStatusRowPRChipSpaceIsCharged(t *testing.T) {
 // one.
 func TestSideStatusRowThreeRows(t *testing.T) {
 	f := newSideFixture(t)
-	// Wide enough that repoOf3 is not forced to drop the repo tag.
+	// Wide enough that seg3 is not forced to drop the repo tag.
 	f.run("set-option", "-g", "side-status-width", "60")
 	f.setW("1", "@window_icon_display", "ICO")
 	f.setW("1", "@window_claude_ago", "9m")

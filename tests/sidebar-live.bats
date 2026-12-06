@@ -3,8 +3,9 @@
 # loads the %if-gated side-status block on a real server. Asserts the value of
 # each global option the block sets (width, style, format), so an upstream
 # rename of any of them, which would reject its `set -g` line while the %if on
-# side-status itself still passed, fails here. The format is matched on
-# @window_label_id because tmux-next ships a non-empty stock default.
+# side-status itself still passed, fails here. tmux-next ships a non-empty
+# stock default, so the format is matched on its @og_side_row_ references and
+# @window_label_id on the pieces.
 
 setup() {
 	TMUX_BIN="${TMUX_BIN:?set TMUX_BIN to the built wrapper}"
@@ -46,11 +47,11 @@ t() {
 	[ "$(t show -gv @og_side_status)" = left ]
 	[ "$(t show -gv side-status-width)" = 40 ]
 	[ "$(t show -gv side-status-style)" = 'fg=#{@thm_mauve},bg=#{@thm_bg}' ]
-	[[ $(t show -gv side-status-format) == *'#{W:'* ]]
+	[[ $(t show -gv side-status-format) == *'#{W:'*'#{E:@og_side_row_'* ]]
 	# The row names its pieces; the window label lives in one of them.
 	[[ $(t show -gv @og_side_row_identity) == *'@window_label_id'* ]]
 	[[ $(t show -gv @og_side_row_line1) == *'@window_label_id'* ]]
-	[ -n "$(t display-message -p -t s: '#{E:side-status-format[0]}')" ]
+	[[ $(t display-message -p -t s: '#{E:side-status-format[0]}') == *'┏'* ]]
 
 	reflow=$(t show -gv @reflow_bin)
 	t set-option -u -t s side-status
