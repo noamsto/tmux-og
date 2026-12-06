@@ -3,6 +3,7 @@ package render
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -212,7 +213,8 @@ func TestSideStatusRowNoCrewOptionsIsUnchanged(t *testing.T) {
 		f.setWidth(w)
 		for _, prefixed := range []bool{true, false} {
 			f.prefix(prefixed)
-			got := f.run("display-message", "-p", "-t", "side:", "#{E:@og_row}")
+			// The frozen row predates the active card's index chip.
+			got := activeChipRe.ReplaceAllString(f.run("display-message", "-p", "-t", "side:", "#{E:@og_row}"), " $1 ")
 			want := f.run("display-message", "-p", "-t", "side:", "#{E:@og_row_old}")
 			if got != want {
 				t.Errorf("width %d prefix %v: row changed without crew options\n got: %q\nwant: %q", w, prefixed, got, want)
@@ -423,3 +425,5 @@ func TestSideStatusRowCrewMirrorLongValuesStayInFrame(t *testing.T) {
 		}
 	}
 }
+
+var activeChipRe = regexp.MustCompile(`#\[reverse,bold\] (\d+) #\[noreverse,nobold\]`)
