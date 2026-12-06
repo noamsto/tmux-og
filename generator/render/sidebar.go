@@ -193,8 +193,8 @@ func sideRow(current bool) string {
 	repoOf3 := func(tag string) string {
 		return "#{?#{&&:#{e|>:" + used + "," + inner + "},#{!=:" + otherMeta3 + ",}},," + tag + "}"
 	}
-	// The index rides the top rule, never a content row: no budget, pad or probe
-	// charges it any more.
+	// The index rides the top rule, never a content row, so no budget, pad or
+	// probe charges it.
 	idxSeg := " #{window_index} "
 	idxW := "#{w:" + idxSeg + "}"
 	iconProbe := "#{@window_icon_display}#{?#{@window_icon_display}, ,}"
