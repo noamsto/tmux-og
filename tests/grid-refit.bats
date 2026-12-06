@@ -197,7 +197,10 @@ WRAP
 # hold_refit_jobs / wait_job_held / release_held_jobs — park the next
 # hook-run job, wait until one is parked, let it go. Never call settle()
 # between hold and release: it waits for every job to finish.
-hold_refit_jobs() { : >"$HOLD"; }
+hold_refit_jobs() {
+	rm -f "$HOLD.blocked"
+	: >"$HOLD"
+}
 wait_job_held() {
 	local tries=0
 	while ((tries < POLL_TRIES)); do

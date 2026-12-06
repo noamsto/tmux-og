@@ -197,12 +197,8 @@ back-to-back on the server thread, so no gate is evaluated in between.
   between a hook's fork and that run's first tmux call.
 - So every event the marker suppresses predates everything that run reads.
   The run acts on a state at least as new as the event.
-- Events after the clear are gated by the stamp exactly as above. Between
-  the clear and the stamp (a later tmux call) there is no gate, so an event
-  landing in that gap forks one more run, which takes the fast path or loses
-  the lock. A burst the server reads in one write never lands there; one
-  spread over the gap (a sender descheduled between writes) can fork twice
-  (#1451).
+- Events after the clear are gated by the stamp exactly as above (the gap
+  before the stamp is under "What still forks").
 - Early exits (zoomed, not a grid, no lead, lock loser) all come after the
   clear. A zoomed run leaves nothing behind, so the unzoom's own
   `window-layout-changed` forks normally.
@@ -227,6 +223,13 @@ still renders empty, so the existing default-fallback checks need no
 change). So the grid path's only remaining gap is the stamp `set-option`
 itself, which cannot be folded into the read it depends on. The float
 path's per-pane stamp is unchanged.
+
+An event in that gap forks one more run, which is harmless: a grid run takes
+the fast path or exits at the lock, a float run skips the stamped pane (or
+re-applies the same size if it read before the stamp). A
+burst that reaches the server in one read never lands in the gap; one split
+across reads (a sender descheduled between writes) forks again once per gap
+it spans (#1451).
 
 A `set-option` of a user option fires neither `window-resized` nor
 `window-layout-changed` on tmux-next (probed), so the marker writes and the
