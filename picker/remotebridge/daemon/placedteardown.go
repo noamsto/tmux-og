@@ -3,6 +3,7 @@ package daemon
 import (
 	"fmt"
 	"os"
+	"strings"
 )
 
 // serverReplaced is a placed runMirror's errServerReplaced: it carries the
@@ -111,4 +112,37 @@ func rebuildPlaceholder(cfg Config) (string, bool) {
 		_ = cfg.LocalTmux("kill-window", "-t", w)
 	}
 	return id, true
+}
+
+// vanishedHubFormat lists a window with the server that holds it and the socket
+// that stamped it. The sock goes last because a socket path may hold '|'.
+const vanishedHubFormat = "#{pid}|#{window_id}|#{@bridge_sock}"
+
+// killVanishedHubWindows kills the registry's windows still standing in other
+// sessions once the hub is gone. It runs when the hub vanished: the pin can no
+// longer answer, since its session is gone, so the same server pid stands in
+// for it — a restarted server reuses window ids but has another pid — and
+// registry membership excludes any window a later daemon with the same socket
+// path created. Each window is killed once, however many sessions list it.
+func killVanishedHubWindows(cfg Config, reg *registry) {
+	if !cfg.Placed || cfg.local.serverPID == "" || cfg.LocalTmuxOut == nil {
+		return
+	}
+	out, err := cfg.LocalTmuxOut("list-windows", "-a", "-F", vanishedHubFormat)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "daemon: list-windows -a failed; windows outside the hub not killed\n")
+		return
+	}
+	tracked := map[string]bool{}
+	for _, w := range reg.all() {
+		tracked[w.localWin] = true
+	}
+	for line := range strings.SplitSeq(out, "\n") {
+		f := strings.SplitN(line, "|", 3)
+		if len(f) != 3 || f[0] != cfg.local.serverPID || f[2] != cfg.SockPath || !tracked[f[1]] {
+			continue
+		}
+		tracked[f[1]] = false
+		_ = cfg.LocalTmux("kill-window", "-t", f[1])
+	}
 }

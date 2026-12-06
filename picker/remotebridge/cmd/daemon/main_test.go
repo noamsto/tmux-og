@@ -1065,7 +1065,20 @@ case "$*" in
 'list-panes -s -t $4 -F #{@bridge_pane}|#{pane_id}|#{@bridge_sock}') printf '%%3|%%40|/other\n%%3|%%41|/s\n' ;;
 esac
 `)
-	if got, want := localPaneMap([]string{tmux}, "$4", "/s"), map[string]string{"%3": "%41"}; !maps.Equal(got, want) {
+	if got, want := localPaneMap([]string{tmux}, "$4", "/s", false), map[string]string{"%3": "%41"}; !maps.Equal(got, want) {
+		t.Errorf("localPaneMap = %v, want %v", got, want)
+	}
+}
+
+// A placed daemon's windows can sit in any session, so it lists every pane of
+// the server and keeps only its own rows.
+func TestLocalPaneMapPlacedListsEverySession(t *testing.T) {
+	tmux := fakeTmuxScript(t, `
+case "$*" in
+'list-panes -a -F #{@bridge_pane}|#{pane_id}|#{@bridge_sock}') printf '%%3|%%40|/other\n%%3|%%41|/s\n' ;;
+esac
+`)
+	if got, want := localPaneMap([]string{tmux}, "$4", "/s", true), map[string]string{"%3": "%41"}; !maps.Equal(got, want) {
 		t.Errorf("localPaneMap = %v, want %v", got, want)
 	}
 }

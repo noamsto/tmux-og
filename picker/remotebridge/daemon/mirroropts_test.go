@@ -81,7 +81,7 @@ func TestMirrorOptsPlacedSetWritesEveryOwnWindowOnly(t *testing.T) {
 	r.out = optsHostListing
 	r.cfg.opts.set(r.cfg, "@bridge_state", "x")
 
-	wantRead := []string{"list-windows", "-t", "$4", "-F", hostWindowsFormat}
+	wantRead := []string{"list-windows", "-a", "-F", hostWindowsFormat}
 	if len(r.reads) != 1 || !reflect.DeepEqual(r.reads[0], wantRead) {
 		t.Fatalf("reads = %v, want one %v", r.reads, wantRead)
 	}

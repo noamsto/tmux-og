@@ -1377,7 +1377,8 @@ func runMirror(cfg Config) error {
 	// localSessionVanished records that this run is ending because the local
 	// mirror session is gone. teardown then leaves the session name alone — it
 	// belongs to nobody now, and a reopen that recreated it in the gap must not
-	// have the fresh session killed out from under it.
+	// have the fresh session killed out from under it. A placed run still kills
+	// its registry windows left in other sessions.
 	var localSessionVanished bool
 	// ending is how the last reattach ended; teardown's final step reads it.
 	var ending reattachEnd
@@ -1461,7 +1462,13 @@ func runMirror(cfg Config) error {
 		// Whichever connection is current, which after a reconnect is no longer
 		// the one cfg.Ctl named.
 		hold.close()
-		if cfg.LocalSess == "" || localSessionVanished {
+		if cfg.LocalSess == "" {
+			return
+		}
+		if localSessionVanished {
+			if cfg.Placed {
+				killVanishedHubWindows(cfg, reg)
+			}
 			return
 		}
 		// The host session is the user's: a placed mirror only ever removes

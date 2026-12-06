@@ -13,7 +13,7 @@ const hostWindowsFormat = "#{window_id}|#{@bridge_placed}|#{@bridge_sock}"
 
 // mirrorIdentity is the window-scoped identity a placed mirror window carries,
 // in stamp order: the socket a keybind dials, the raw host and remote session a
-// window-level reader shows, and the placed marker. A placed window is a mirror
+// window-level reader shows, the placed marker, and the scope. A placed window is a mirror
 // iff its window-scoped @bridge_host is set. A dedicated session stamps none:
 // every window there is the mirror's, and the session-scoped copies identify it.
 func mirrorIdentity(cfg Config) [][2]string {
@@ -25,6 +25,10 @@ func mirrorIdentity(cfg Config) [][2]string {
 		{"@bridge_host", cfg.RemoteHost},
 		{"@bridge_session", cfg.RemoteSession},
 		{placedOption, "1"},
+		// The capability host views check before hiding a window; only the
+		// creating daemon writes it, so a window without it belongs to an
+		// older daemon.
+		{"@bridge_scope", "stamp"},
 	}
 }
 
@@ -47,9 +51,9 @@ func parseHostWindows(out string) []hostWindow {
 	return wins
 }
 
-// hostWindows lists every window of the host session. ok is false when the
+// hubWindows lists every window of the hub session. ok is false when the
 // listing could not be made.
-func hostWindows(cfg Config) ([]hostWindow, bool) {
+func hubWindows(cfg Config) ([]hostWindow, bool) {
 	if cfg.LocalTmuxOut == nil {
 		return nil, false
 	}
@@ -60,19 +64,31 @@ func hostWindows(cfg Config) ([]hostWindow, bool) {
 	return parseHostWindows(out), true
 }
 
-// ownWindows is the ids of the host session's windows stamped with this
-// daemon's socket — the only windows it may write to or kill in a session it
-// shares with local windows and other daemons.
+// ownWindows is the ids of the windows stamped with this daemon's socket — the
+// only windows it may write to or kill in a session it shares with local
+// windows and other daemons. A placed daemon's windows are found in any session
+// of the server, since a window moved out of the hub is still its own; `-a`
+// lists a window once per session it is linked into, so ids are de-duplicated.
 func ownWindows(cfg Config) ([]string, bool) {
-	wins, ok := hostWindows(cfg)
-	if !ok {
+	if cfg.LocalTmuxOut == nil {
+		return nil, false
+	}
+	scope := []string{"-t", cfg.target()}
+	if cfg.Placed {
+		scope = []string{"-a"}
+	}
+	out, err := cfg.LocalTmuxOut(append(append([]string{"list-windows"}, scope...), "-F", hostWindowsFormat)...)
+	if err != nil {
 		return nil, false
 	}
 	var own []string
-	for _, w := range wins {
-		if w.sock == cfg.SockPath {
-			own = append(own, w.id)
+	seen := map[string]bool{}
+	for _, w := range parseHostWindows(out) {
+		if w.sock != cfg.SockPath || seen[w.id] {
+			continue
 		}
+		seen[w.id] = true
+		own = append(own, w.id)
 	}
 	return own, true
 }

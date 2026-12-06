@@ -83,6 +83,9 @@ func localWindowSet(cfg Config) (map[string]bool, bool) {
 	if cfg.LocalTmuxOut == nil {
 		return nil, false
 	}
+	if cfg.Placed {
+		return placedWindowSet(cfg)
+	}
 	out, err := cfg.LocalTmuxOut("list-windows", "-t", cfg.target(), "-F", "#{window_id}")
 	if err != nil {
 		return nil, false
@@ -90,6 +93,38 @@ func localWindowSet(cfg Config) (map[string]bool, bool) {
 	live := make(map[string]bool)
 	for line := range strings.SplitSeq(strings.TrimSpace(out), "\n") {
 		live[strings.TrimSpace(line)] = true
+	}
+	return live, true
+}
+
+// ownWindowListFormat lists a window with its session and the socket that
+// stamped it. The sock goes last because a socket path may hold '|'.
+const ownWindowListFormat = "#{session_id}|#{window_id}|#{@bridge_sock}"
+
+// placedWindowSet is localWindowSet for a placed daemon, whose windows may sit
+// in any session of the server. A listing with no row for the hub reads as a
+// failed one: an -a listing still succeeds once the hub is gone, and a live
+// session always holds a window, so the missing hub is the positive-evidence
+// rule's unreadable answer, not evidence that every mirror vanished.
+func placedWindowSet(cfg Config) (map[string]bool, bool) {
+	out, err := cfg.LocalTmuxOut("list-windows", "-a", "-F", ownWindowListFormat)
+	if err != nil {
+		return nil, false
+	}
+	live := make(map[string]bool)
+	hub := false
+	for line := range strings.SplitSeq(strings.TrimSpace(out), "\n") {
+		f := strings.SplitN(strings.TrimSpace(line), "|", 3)
+		if len(f) != 3 {
+			continue
+		}
+		hub = hub || f[0] == cfg.LocalTarget
+		if f[2] == cfg.SockPath {
+			live[f[1]] = true
+		}
+	}
+	if !hub {
+		return nil, false
 	}
 	return live, true
 }

@@ -373,7 +373,7 @@ func TestStampMirrorWindowStampsIdentityBeforeBridgeWin(t *testing.T) {
 		opts   [][2]string
 	}{
 		{"dedicated", false, nil},
-		{"placed", true, [][2]string{{"@bridge_sock", "/s|1.sock"}, {"@bridge_host", "lab"}, {"@bridge_session", "rem sess"}, {"@bridge_placed", "1"}}},
+		{"placed", true, [][2]string{{"@bridge_sock", "/s|1.sock"}, {"@bridge_host", "lab"}, {"@bridge_session", "rem sess"}, {"@bridge_placed", "1"}, {"@bridge_scope", "stamp"}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f, cfg := newStartupFake()
@@ -400,7 +400,7 @@ func TestStampMirrorWindowStampsIdentityBeforeBridgeWin(t *testing.T) {
 				}
 				prev = i
 			}
-			for _, opt := range []string{"@bridge_sock", "@bridge_host", "@bridge_session", placedOption} {
+			for _, opt := range []string{"@bridge_sock", "@bridge_host", "@bridge_session", placedOption, "@bridge_scope"} {
 				if !tc.placed && identityIndex(calls, "@7", opt) >= 0 {
 					t.Errorf("a dedicated mirror window was stamped %s: %q", opt, calls)
 				}
@@ -433,7 +433,8 @@ func TestCreateMirrorWindowStampsIdentityInTheSameCall(t *testing.T) {
 				"set-option", "-w", "-t", "$4:{end}", "@bridge_sock", "/s.sock", ";",
 				"set-option", "-w", "-t", "$4:{end}", "@bridge_host", "h", ";",
 				"set-option", "-w", "-t", "$4:{end}", "@bridge_session", "r s", ";",
-				"set-option", "-w", "-t", "$4:{end}", "@bridge_placed", "1",
+				"set-option", "-w", "-t", "$4:{end}", "@bridge_placed", "1", ";",
+				"set-option", "-w", "-t", "$4:{end}", "@bridge_scope", "stamp",
 			},
 		},
 	} {
