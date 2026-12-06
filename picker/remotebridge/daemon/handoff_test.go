@@ -696,6 +696,31 @@ func TestHandoffScriptFocusWithoutWt(t *testing.T) {
 	}
 }
 
+func TestHandoffScriptMixedBatchWithoutWt(t *testing.T) {
+	r := newHandoffRig(t, false)
+	r.addOg(t)
+	r.add(t, r.origins, ".", "git@github.com:o/n.git")
+	r.add(t, r.commons, ".", "/main/o/n/.git")
+	out, calls, slept := r.run(t, []string{"PRDASH_REPOS_ROOT=" + r.root},
+		handoffArgs(
+			handoffEntry{repo: "o/n", mode: "create", target: "a"},
+			handoffEntry{repo: "o/n", mode: "focus", target: "^"},
+		)...)
+	if calls != nil {
+		t.Errorf("wt ran: %q", calls)
+	}
+	if out != "tmux-og: wt is not on PATH on this host\n" || !slept {
+		t.Errorf("stdout = %q, slept = %v; want the missing-wt message held open", out, slept)
+	}
+	b, err := os.ReadFile(r.ogLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(b) != "focus /main/o/n\n" {
+		t.Errorf("og got %q, want the focus entry run after the failed create", b)
+	}
+}
+
 // tmuxUnquote undoes tmuxQuote on one argument: tmux reads a single-quoted
 // run literally and a backslash-escaped quote between two runs as one quote.
 func tmuxUnquote(t *testing.T, s string) string {
