@@ -1021,3 +1021,34 @@ func TestAgentShipperRetryKeepsNewerPendingRow(t *testing.T) {
 		t.Errorf("pending row overwritten by a stale retry: %q", got)
 	}
 }
+
+func TestAgentShipperApplyPrunesRetryStateOfAbsentPanes(t *testing.T) {
+	a := &agentShipper{dir: privateDir(t), sess: "lab-mono", written: map[string]paneStatus{}}
+	var calls [][]string
+	cfg := mirrorCfg(&calls)
+	cfg.LocalPanes = func() map[string]string { return map[string]string{} }
+	a.noteUnmapped(paneStatus{pane: "%5", proc: "fish", toolFloat: true})
+	a.expired = map[string]bool{"%5": true}
+
+	a.apply(cfg, []paneStatus{{pane: "%6", proc: "fish"}})
+	if len(a.unmapped) != 0 || len(a.firstUnmapped) != 0 || len(a.expired) != 0 {
+		t.Errorf("retry state of an absent pane must be pruned, unmapped = %v first = %v expired = %v", a.unmapped, a.firstUnmapped, a.expired)
+	}
+}
+
+func TestAgentShipperApplyKeepsUnmappedEntryOfPresentPane(t *testing.T) {
+	a := &agentShipper{dir: privateDir(t), sess: "lab-mono", written: map[string]paneStatus{}}
+	var calls [][]string
+	cfg := mirrorCfg(&calls)
+	cfg.LocalPanes = func() map[string]string { return map[string]string{} }
+	row := paneStatus{pane: "%5", proc: "fish", toolFloat: true}
+	a.noteUnmapped(row)
+
+	a.apply(cfg, []paneStatus{row})
+	if _, ok := a.unmapped["%5"]; !ok {
+		t.Errorf("unmapped entry of a still-present pane must be kept, unmapped = %v", a.unmapped)
+	}
+	if _, ok := a.firstUnmapped["%5"]; !ok {
+		t.Errorf("firstUnmapped entry of a still-present pane must be kept, first = %v", a.firstUnmapped)
+	}
+}

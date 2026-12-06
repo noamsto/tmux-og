@@ -364,6 +364,7 @@ func (a *agentShipper) apply(cfg Config, rows []paneStatus) {
 	if !ok {
 		return
 	}
+	a.pruneRetryState(rows)
 	// Reaping removes files; gate it the same way stamp gates writing them.
 	if !claudestatus.Ensure(a.dir) {
 		return
@@ -373,6 +374,31 @@ func (a *agentShipper) apply(cfg Config, rows []paneStatus) {
 			continue
 		}
 		a.forget(id)
+	}
+}
+
+// pruneRetryState drops the retry bookkeeping of remote panes absent from rows,
+// so a pane that vanished mid-window leaves nothing behind. rows must be the
+// whole remote pane set, as in apply.
+func (a *agentShipper) pruneRetryState(rows []paneStatus) {
+	present := make(map[string]bool, len(rows))
+	for _, r := range rows {
+		present[r.pane] = true
+	}
+	for pane := range a.unmapped {
+		if !present[pane] {
+			delete(a.unmapped, pane)
+		}
+	}
+	for pane := range a.firstUnmapped {
+		if !present[pane] {
+			delete(a.firstUnmapped, pane)
+		}
+	}
+	for pane := range a.expired {
+		if !present[pane] {
+			delete(a.expired, pane)
+		}
 	}
 }
 
