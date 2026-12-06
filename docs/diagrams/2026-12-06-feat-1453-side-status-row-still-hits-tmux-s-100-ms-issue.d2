@@ -1,0 +1,17 @@
+direction: down
+
+draw: "tmux draws side-status-format\nformat_expand: one 100 ms budget" {
+  shape: rectangle
+}
+row: "sideStatusRow: pad + #{W:card, card-current}\n68 KB template (generator/render/sidebar.go)"
+card: "card template, 33 KB, re-expanded per window\ntopRule + three-row cond + bottomRule"
+lines: "content(line1x|line2x|line2|line1|one)\n#{=/inner:#{=/L:LINE}#{R:}} re-scans LINE"
+gates: "nameGate x37, mirror-select x114,\n#{e|-:#{side-status-width},6} x35\n~1250 format_expand1 calls ~ 1us each"
+cut: "past 100 ms the rest of the row expands to nothing\n(cut at #[range=window|)" {
+  style.stroke: red
+}
+draw -> row
+row -> card: "each window"
+card -> lines
+lines -> gates
+gates -> cut: "slow runner or many windows"
