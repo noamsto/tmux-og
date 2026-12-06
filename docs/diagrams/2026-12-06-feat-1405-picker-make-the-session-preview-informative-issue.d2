@@ -1,0 +1,45 @@
+direction: down
+
+tui: "picker/tui.go\nloadPreviewCmd()" {
+  shape: rectangle
+}
+
+local: "picker/session_card.go\nloadSessionCard() + renderSessionCard()" {
+  shape: rectangle
+  style.stroke: "#f38ba8"
+}
+
+card_out: "Bare header (repeats path)\nUnlabelled window row: 1 tmux-og 🛸 dispatcher now\nNo active pane capture, ignores previewHeight" {
+  shape: rectangle
+  style.fill: "#313244"
+  style.stroke: "#f38ba8"
+}
+
+remote: "picker/tui.go\ninline remoteHost branch" {
+  shape: rectangle
+  style.stroke: "#fab387"
+}
+
+remote_out: "2-line plain text\nNo cached sessions list for unreachable hosts" {
+  shape: rectangle
+  style.fill: "#313244"
+  style.stroke: "#fab387"
+}
+
+zoxide: "picker/zoxide.go\nlistDir()" {
+  shape: rectangle
+  style.stroke: "#fab387"
+}
+
+zoxide_out: "Raw eza/ls listing\nNo git branch, commits, or README" {
+  shape: rectangle
+  style.fill: "#313244"
+  style.stroke: "#fab387"
+}
+
+tui -> local: "local / mirror session"
+local -> card_out
+tui -> remote: "remote / unreachable"
+remote -> remote_out
+tui -> zoxide: "zoxide new session"
+zoxide -> zoxide_out

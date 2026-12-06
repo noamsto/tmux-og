@@ -313,17 +313,3 @@ func createAndSwitch(name, path string) error {
 	_ = exec.Command("zoxide", "add", path).Run()                   //nolint:gosec // fixed binary, argv passed without a shell
 	return nil
 }
-
-// listDir renders a directory listing for the preview pane, preferring eza.
-func listDir(path string) string {
-	if eza, err := exec.LookPath("eza"); err == nil {
-		if out, err := exec.Command(eza, "-la", "--color=always", "--group-directories-first", path).Output(); err == nil { //nolint:gosec // G204: fixed binary, argv passed without a shell
-			return strings.TrimRight(string(out), "\n ")
-		}
-	}
-	out, err := exec.Command("ls", "-la", path).Output() //nolint:gosec // G204: fixed binary, argv passed without a shell
-	if err != nil {
-		return "(no preview available)"
-	}
-	return strings.TrimRight(string(out), "\n ")
-}

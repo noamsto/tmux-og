@@ -2375,9 +2375,10 @@ func TestWindowModePreviewCardNamesRemoteWindow(t *testing.T) {
 	if !ok {
 		t.Fatal("expected a previewMsg")
 	}
-	for _, want := range []string{"remote bridge → lab/api:2 logs", "og-remote-open"} {
-		if !strings.Contains(msg.content, want) {
-			t.Errorf("card %q lacks %q", msg.content, want)
+	plain := stripANSI(msg.content)
+	for _, want := range []string{"lab/api:2 logs", "og-remote-open"} {
+		if !strings.Contains(plain, want) {
+			t.Errorf("card %q lacks %q", plain, want)
 		}
 	}
 }

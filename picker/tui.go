@@ -3269,85 +3269,80 @@ func (m tuiModel) loadPreviewCmd() tea.Cmd {
 		return func() tea.Msg { return previewMsg{target: "", scrollTop: true} }
 	}
 	t := item.target
+	previewW, previewH := m.previewWidth(), 0
+	if m.height > 0 {
+		previewH = m.previewHeight()
+	}
+	opts, theme := m.tmuxOpts, m.theme
 	if item.remoteDirPath != "" {
 		// The path lives on the host; the local filesystem has nothing to show.
-		host, path := item.remoteDirHost, probekit.SanitizeStatusText(item.remoteDirPath)
+		info := remotePreviewInfo{
+			host:          item.remoteDirHost,
+			remoteDirName: item.remoteDirName,
+			remoteDirPath: item.remoteDirPath,
+		}
 		return func() tea.Msg {
-			msg := "new session on " + host + "\n\n" + path + "\n\nEnter creates the session on " + host + " and opens it as a mirror"
-			return previewMsg{content: msg, target: t, scrollTop: true}
+			return previewMsg{content: renderRemotePreview(info, opts, theme, previewW, previewH), target: t, scrollTop: true}
 		}
 	}
 	if cp := item.createPath; cp != "" {
+		createName := item.createName
+		seq := previewGate.request()
 		return func() tea.Msg {
-			return previewMsg{content: listDir(cp), target: t, scrollTop: true}
+			if !previewGate.admit(seq) {
+				return nil // a newer request took over while this one waited its turn
+			}
+			return previewMsg{content: loadNewSessionPreview(createName, cp, opts, theme, previewW, previewH), target: t, scrollTop: true}
 		}
 	}
 	if item.remoteHost != "" {
-		host, sess := item.remoteHost, item.remoteSess
-		inert, needsAuth := item.remoteInert, item.remoteNeedsAuth
-		tailscaleCheck, tailscaleURL := item.remoteTailscaleCheck, item.remoteTailscaleURL
-		mirrorTarget := item.remoteMirrorTarget
-		winCard := ""
-		if item.remoteWindowID != "" {
-			winCard = "/" + probekit.DisplayName(sess) + ":" + strconv.Itoa(item.remoteWindowIndex) + " " + item.remoteWindowName
+		info := remotePreviewInfo{
+			host:           item.remoteHost,
+			sess:           item.remoteSess,
+			winIdx:         item.remoteWindowIndex,
+			winName:        item.remoteWindowName,
+			winID:          item.remoteWindowID,
+			winPane:        item.remoteWindowPane,
+			mirrorTarget:   item.remoteMirrorTarget,
+			note:           item.remoteNote,
+			restore:        item.remoteRestore,
+			unreachable:    item.remoteUnreachable,
+			needsAuth:      item.remoteNeedsAuth,
+			inert:          item.remoteInert,
+			tailscaleCheck: item.remoteTailscaleCheck,
+			tailscaleURL:   item.remoteTailscaleURL,
+		}
+		if item.remoteSess == "" {
+			seen := map[string]bool{}
+			for _, it := range m.allItems {
+				if it.remoteHost == item.remoteHost && it.remoteSess != "" && !seen[it.remoteSess] {
+					seen[it.remoteSess] = true
+					info.sessions = append(info.sessions, remoteCachedSession{
+						name:        it.remoteSess,
+						note:        it.remoteNote,
+						unreachable: it.remoteUnreachable,
+					})
+				}
+			}
 		}
 		return func() tea.Msg {
-			var msg string
-			switch {
-			case mirrorTarget != "":
-				msg = "remote bridge → " + host
-				if sess != "" {
-					msg += "/" + sess
-				}
-				msg += "\n\nAlready mirrored locally — Enter switches to " + mirrorTarget + "."
-			case inert:
-				msg = "remote bridge → " + host +
-					"\n\nThe host key changed since it was last accepted. That is what a" +
-					"\nreinstalled host looks like — and also what an interception looks" +
-					"\nlike. Compare the fingerprint out of band, then fix known_hosts by" +
-					"\nhand. Enter does nothing here."
-			case tailscaleCheck:
-				msg = "remote bridge → " + host +
-					"\n\nA Tailscale ACL check is blocking this host, not ssh auth —" +
-					"\nog-remote-auth's remedy can't clear it. Enter does nothing" +
-					"\nhere.\n\nRun this yourself in a terminal:\n\n  ssh " + host
-				if tailscaleURL != "" {
-					msg += "\n\n(last-seen login URL, may be stale — the probe that" +
-						"\ncaptured it already timed out):\n" + tailscaleURL
-				}
-			case needsAuth:
-				msg = "remote bridge → " + host +
-					"\n\nEnter runs og-remote-auth: ssh takes this popup and asks for" +
-					"\nitself. It opens one shared connection, so the bridge and every" +
-					"\nlater probe reuse it without asking again."
-			default:
-				msg = "remote bridge → " + host
-				switch {
-				case winCard != "":
-					msg += winCard
-				case sess != "":
-					msg += "/" + sess
-				}
-				msg += "\n\nEnter runs og-remote-open (outbound ssh)."
-			}
-			return previewMsg{content: msg, target: t, scrollTop: true}
+			return previewMsg{content: renderRemotePreview(info, opts, theme, previewW, previewH), target: t, scrollTop: true}
 		}
 	}
 	// A local session row previews as a window roster card; the plain capture
 	// below stays its fallback and every other row's preview. A zero width
 	// (before the first WindowSizeMsg) has nothing to lay out.
-	cardSess, cardW := "", m.previewWidth()
-	if !m.windowMode && !item.isHeader && item.session != "" && item.session == t && cardW > 0 {
+	cardSess := ""
+	if !m.windowMode && !item.isHeader && item.session != "" && item.session == t && previewW > 0 {
 		cardSess = t
 	}
-	opts, theme := m.tmuxOpts, m.theme
 	seq := previewGate.request()
 	return func() tea.Msg {
 		if !previewGate.admit(seq) {
 			return nil // a newer request took over while this one waited its turn
 		}
 		if cardSess != "" {
-			if card, ok := loadSessionCard(cardSess, opts, theme, cardW); ok {
+			if card, ok := loadSessionCard(cardSess, opts, theme, previewW, previewH); ok {
 				return previewMsg{content: card, target: t, scrollTop: true}
 			}
 		}
