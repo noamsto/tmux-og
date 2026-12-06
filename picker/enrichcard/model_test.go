@@ -847,7 +847,7 @@ func TestCrewColor(t *testing.T) {
 		in, want string
 		ok       bool
 	}{
-		{"colour99", "99", true}, {"colour0", "0", true}, {"colour255", "255", true},
+		{"colour99", "99", true}, {"color99", "99", true}, {"colour0", "0", true}, {"colour255", "255", true},
 		{"colour256", "", false}, {"colour-1", "", false}, {"colourx", "", false},
 		{"#cba6f7", "#cba6f7", true}, {"#cba6f", "", false}, {"#zzzzzz", "", false},
 		{"default", "", false}, {"", "", false},
@@ -937,5 +937,40 @@ func TestPRMeta(t *testing.T) {
 	}
 	if got := prMeta(winState{}); got != nil {
 		t.Errorf("empty meta = %q", got)
+	}
+}
+
+func TestCardFooterNeverClipped(t *testing.T) {
+	t.Setenv("HOME", "/home/noams")
+	const raw = `@bridge_win 1
+@bridge_repo acme/widgets
+@bridge_branch feat/remote-card
+@bridge_dir /srv/widgets
+@bridge_issue_provider github
+@bridge_issue_id 77
+@bridge_issue_title "Widget overflow"
+@bridge_pr_number 7
+@bridge_pr_title "Fix widget overflow"
+@bridge_pr_state open
+@bridge_pr_check_state failure
+@bridge_pr_url https://github.com/acme/widgets/pull/7
+`
+	var o winOpts
+	parseWindowOptions(raw, &o)
+	mirror := model{cfg: bridgedCfg(), width: 64, height: 14, mirror: true, bridgeHost: "devbox"}.rebuild(o)
+	local := model{cfg: testCfg(), width: 64, height: 12, win: winState{
+		branch: "feat/1408-card", issueProvider: "linear", issueID: "ENG-1408", issueTitle: "Card",
+		issueURL: "https://linear.app/x/issue/ENG-1408",
+		prNumber: "7", prTitle: "Fix", prState: "open", prCheck: "failure",
+		prMergeable: "conflicting", prAutoMerge: "1", prReview: "changes_requested", prDraft: "1",
+	}}
+	for name, m := range map[string]model{"mirror": mirror, "local": local} {
+		out := render(m)
+		if !strings.Contains(out, "[q]") {
+			t.Errorf("%s: footer clipped\n%s", name, out)
+		}
+		if h := lipgloss.Height(out); h > m.height {
+			t.Errorf("%s: height %d > %d\n%s", name, h, m.height, out)
+		}
 	}
 }

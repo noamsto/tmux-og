@@ -263,10 +263,14 @@ func tildeHome(dir string) string {
 }
 
 // crewColor maps a tmux colour value to a lipgloss.Color argument: `colourN`
-// (0-255) becomes the bare palette index, `#rrggbb` passes through, anything
+// or `colorN` (0-255) becomes the bare palette index, `#rrggbb` passes through, anything
 // else is unstyled.
 func crewColor(c string) (string, bool) {
-	if n, ok := strings.CutPrefix(c, "colour"); ok {
+	n, ok := strings.CutPrefix(c, "colour")
+	if !ok {
+		n, ok = strings.CutPrefix(c, "color")
+	}
+	if ok {
 		v, err := strconv.Atoi(n)
 		if err != nil || v < 0 || v > 255 {
 			return "", false
@@ -418,20 +422,22 @@ func (m model) card() string {
 		return ""
 	}
 
-	// Rows are budgeted before clipping so the footer, the last row, is never
-	// the one cut: drop the worktree line, then the agent block, until it fits.
+	// Rows are budgeted before clipping: drop the worktree line, then the agent
+	// block, until it fits. If it still overflows, only the body (identity,
+	// agent, issue, PR) is clipped; the footer is joined after, never cut.
 	start := 0
 	if m.height < heightFloor {
 		start = 2
 	}
-	var inner string
+	footer := m.footer()
+	var body string
 	for drop := start; drop <= 2; drop++ {
 		agent := ""
 		if drop < 2 {
 			agent = m.agentBlock()
 		}
-		inner = sections(m.identityBlock(drop < 1), agent, m.issueBlock(), m.prBlock(), m.footer())
-		if lipgloss.Height(inner) <= innerH {
+		body = sections(m.identityBlock(drop < 1), agent, m.issueBlock(), m.prBlock())
+		if lipgloss.Height(body)+2 <= innerH {
 			break
 		}
 	}
@@ -441,7 +447,14 @@ func (m model) card() string {
 	// lipgloss's MaxWidth truncates the already-rendered (post-border) line,
 	// so applying it to the bordered style itself would clip the border
 	// character instead of the overwide content.
-	inner = lipgloss.NewStyle().MaxWidth(innerW).MaxHeight(innerH).Render(inner)
+	clamp := lipgloss.NewStyle().MaxWidth(innerW)
+	var inner string
+	if innerH < 3 {
+		inner = clamp.MaxHeight(innerH).Render(footer)
+	} else {
+		body = clamp.MaxHeight(innerH - 2).Render(body)
+		inner = clamp.Render(lipgloss.JoinVertical(lipgloss.Left, body, "", footer))
+	}
 
 	return outer.Render(inner)
 }
