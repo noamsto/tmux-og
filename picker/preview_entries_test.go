@@ -259,8 +259,11 @@ func TestLoadNewSessionPreviewGitAndReadme(t *testing.T) {
 		}
 	}
 
-	// At wider width, the full path appears alongside git status too.
-	wide := stripANSI(loadNewSessionPreview("proj", dir, nil, "dark", 140, 14))
+	// At wider width, the full path appears alongside git status too. The header's
+	// fixed parts take under 60 cells, so size the preview to the path's own length.
+	// The path is also cut at probekit.StatusTextMaxRunes (200), whatever the width.
+	wideW := max(140, visibleWidth(dir)+80)
+	wide := stripANSI(loadNewSessionPreview("proj", dir, nil, "dark", wideW, 14))
 	if !strings.Contains(wide, dir) || !strings.Contains(wide, "⎇ feat-x") {
 		t.Errorf("wide preview missing path or branch: %q", wide)
 	}
