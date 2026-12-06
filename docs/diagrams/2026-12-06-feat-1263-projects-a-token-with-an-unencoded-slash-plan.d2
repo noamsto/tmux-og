@@ -1,0 +1,17 @@
+direction: down
+decl: "declared remote\nhttps://TOKEN/x@h/o/r"
+check: "credentialBearing (registry.go)\n+ project-credentials.nix" {
+  direction: down
+  q: "? or # → refuse"
+  cut: "cut at first @\nbefore / after"
+  inpath: "path-@ branch\n(rest has /)"
+  rules: "NEW allowlist:\ndotted authority, no colon\npath = owner/repo (≥2 non-empty segs)\nafter = bare [A-Za-z0-9._-]+ ref,\nnot hostname-like (github.com)" {style.stroke: green; style.bold: true}
+  q -> cut -> inpath -> rules
+}
+refuse: "REFUSED\nTOKEN/x@h/o/r: path 1 seg, after has /" {style.stroke: green}
+accept: "accepted\nhttps://github.com/o/r@v1"
+cases: "credential-cases.json\n+17 cases (Go test + Nix check)" {style.stroke: green}
+decl -> check.q
+check.rules -> refuse: "any rule fails"
+check.rules -> accept: "all hold"
+cases -> check
