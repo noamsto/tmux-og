@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -36,7 +37,7 @@ func newCardSep() string {
 const cardRowFields = 41
 
 // sessionCardArgv builds the card's single tmux invocation: the session's pane
-// rows, then its path. sess is addressed `=name:`: a
+// rows, then its attached count and path. sess is addressed `=name:`: a
 // bare `=name` falls back to a window/pane match, so a vanished numeric-named
 // session would list another session's panes instead of failing the chain.
 func sessionCardArgv(sess, sep string) []string {
@@ -44,7 +45,7 @@ func sessionCardArgv(sess, sep string) []string {
 		"list-panes", "-s", "-t", "=" + sess + ":", "-f", notModalFilter, "-F",
 		windowsFormat + "|#{window_activity}|#{pane_id}|#{@bridge_placed}",
 		";", "display-message", "-p", sep,
-		";", "display-message", "-p", "-t", "=" + sess + ":", "#{session_path}",
+		";", "display-message", "-p", "-t", "=" + sess + ":", "#{session_attached}|#{session_path}",
 	}
 }
 
@@ -58,9 +59,14 @@ type cardWindow struct {
 
 // sessionCard is everything renderSessionCard draws.
 type sessionCard struct {
-	name    string
-	path    string
-	windows []cardWindow
+	name        string
+	path        string
+	attached    int
+	gitBranch   string
+	gitDirty    string
+	paneContent string
+	paneErr     bool
+	windows     []cardWindow
 }
 
 var cardPaneIDRe = regexp.MustCompile(`^[0-9]+$`)
@@ -108,7 +114,17 @@ func parseSessionCard(out, sep string) (card sessionCard, panes map[string]paneM
 		card.windows[i] = cardWindow{w: w, activity: activity[w.index], placed: placed[w.index]}
 	}
 	card.name = windows[0].session
-	card.path = strings.TrimSpace(pathPart)
+	trimmed := strings.TrimSpace(pathPart)
+	if aStr, p, hasAttached := strings.Cut(trimmed, "|"); hasAttached {
+		if n, err := strconv.Atoi(aStr); err == nil && n >= 0 {
+			card.attached = n
+			card.path = p
+		} else {
+			card.path = trimmed
+		}
+	} else {
+		card.path = trimmed
+	}
 	// A mirror's own session_path is the launcher's cwd.
 	if windows[0].bridgeWin {
 		card.path = windows[0].path
@@ -185,10 +201,10 @@ var cardRun = func(argv []string) ([]byte, error) {
 	return exec.Command("tmux", argv...).Output() //nolint:gosec // G204: fixed binary, argv passed without a shell
 }
 
-// loadSessionCard fetches and renders the card for sess in one tmux call. ok
-// is false when tmux failed the chain or returned no windows, and the caller
-// falls back to the plain pane capture.
-func loadSessionCard(sess string, opts map[string]string, theme string, width int) (string, bool) {
+// loadSessionCard fetches and renders the card for sess. ok is false when
+// tmux failed the chain or returned no windows, and the caller falls back to
+// the plain pane capture.
+func loadSessionCard(sess string, opts map[string]string, theme string, width, height int) (string, bool) {
 	sep := newCardSep()
 	out, err := cardRun(sessionCardArgv(sess, sep))
 	if err != nil {
@@ -199,7 +215,17 @@ func loadSessionCard(sess string, opts map[string]string, theme string, width in
 		return "", false
 	}
 	attachCardAgents(card.windows, panes)
-	return renderSessionCard(card, opts, theme, width, time.Now().Unix()), true
+	if len(card.windows) == 0 || card.windows[0].w.bridgeHost == "" {
+		card.gitBranch, card.gitDirty = sessionGitSummary(card.path)
+	}
+	if capOut, err := previewCapture(selfCaptureTarget(sess)); err != nil {
+		card.paneErr = true
+	} else {
+		cleaned := stripStringEscapes(string(capOut))
+		rows := trimBlankRows(strings.Split(cleaned, "\n"))
+		card.paneContent = strings.Join(rows, "\n")
+	}
+	return renderSessionCard(card, opts, theme, width, height, time.Now().Unix()), true
 }
 
 // cardAge is a compact last-activity age ("now", "5m", "3h", "2d"); the window
@@ -220,10 +246,10 @@ func cardAge(now, ts int64) string {
 	return strconv.Itoa(int(d/(24*time.Hour))) + "d"
 }
 
-// renderSessionCard draws the window roster card at width cells. Every
-// untrusted string passes probekit.SanitizeStatusText before it is sized or coloured,
-// and every emitted line is clamped to width.
-func renderSessionCard(c sessionCard, opts map[string]string, theme string, width int, now int64) string {
+// renderSessionCard draws the 3-band session preview card at width×height cells.
+// Every untrusted string passes probekit.SanitizeStatusText or stripStringEscapes
+// before it is sized or coloured, and every emitted line is clamped to width.
+func renderSessionCard(c sessionCard, opts map[string]string, theme string, width, height int, now int64) string {
 	if width <= 0 {
 		return ""
 	}
@@ -233,6 +259,9 @@ func renderSessionCard(c sessionCard, opts map[string]string, theme string, widt
 	cDim := thm(palette.Primary)
 	cFaint := thm(palette.Quiet)
 	cPeach := thm(palette.Highlight)
+	cTeal := thm(palette.Teal)
+	cText := thm(palette.Text)
+	cRule := thm(palette.Rule)
 	prCols := prColors{
 		success: cGreen, failure: thm(palette.Warn), pending: cPeach, merged: cMauve,
 		closed: thm(palette.Muted), required: thm(palette.Muted),
@@ -241,146 +270,456 @@ func renderSessionCard(c sessionCard, opts map[string]string, theme string, widt
 	const reset = "\033[0m"
 	const dim = "\033[2m"
 	clamp := func(s string) string { return truncateVisibleWidth(s, width) }
+	hostColor := hostColorFunc(opts)
 
-	path := probekit.SanitizeStatusText(c.path)
-	if home := os.Getenv("HOME"); home != "" && (path == home || strings.HasPrefix(path, home+"/")) {
-		path = "~" + path[len(home):]
+	// Band 1: compact session context header (no path duplication).
+	host := ""
+	if len(c.windows) > 0 {
+		host = probekit.SanitizeStatusText(c.windows[0].w.bridgeHost)
 	}
 	count := fmt.Sprintf("%d windows", len(c.windows))
 	if len(c.windows) == 1 {
 		count = "1 window"
 	}
-	host := ""
+	hostSeg := cFaint + "local" + reset
+	if host != "" {
+		hostSeg = hostColor(host) + host + reset
+	}
+	attachedSeg := cFaint + "detached" + reset
+	if c.attached > 0 {
+		attachedSeg = cGreen + fmt.Sprintf("%d attached", c.attached) + reset
+	}
+	headParts := []string{
+		cMauve + probekit.TruncateCells(probekit.SanitizeStatusText(sessionDisplayName(c.name, host)), max(width, 1)) + reset,
+		cDim + count + reset,
+		hostSeg,
+		attachedSeg,
+	}
+	if br := probekit.TruncateCells(probekit.SanitizeStatusText(c.gitBranch), 28); br != "" {
+		gitSeg := cTeal + "⎇ " + br + reset
+		if dirty := probekit.SanitizeStatusText(c.gitDirty); dirty != "" {
+			dirtyCol := cPeach
+			if dirty == "clean" {
+				dirtyCol = cGreen
+			}
+			gitSeg += " " + dirtyCol + dirty + reset
+		}
+		headParts = append(headParts, gitSeg)
+	}
+	if agents := formatSessionAgents(c.windows, theme, reset); agents != "" {
+		headParts = append(headParts, agents)
+	}
+	lines := []string{clamp(strings.Join(headParts, cFaint+"  ·  "+reset)), ""}
+
+	// Band 2: labelled window table.
 	if len(c.windows) > 0 {
-		host = probekit.SanitizeStatusText(c.windows[0].w.bridgeHost)
-	}
-	head := cMauve + probekit.TruncateCells(probekit.SanitizeStatusText(sessionDisplayName(c.name, host)), max(width, 1)) + reset + cDim + "  ·  " + count
-	if path != "" {
-		head += "  ·  " + path
-	}
-	lines := []string{clamp(head + reset), ""}
+		type cardLine struct {
+			idx, marker, name, host, hostColor, running, branch, badge, age, detail string
+			runningDW, badgeDW                                                      int
+		}
+		rows := make([]cardLine, len(c.windows))
+		idxDW, nameDW, hostDW, runningDW, branchDW, badgeDW, ageDW := 0, 0, 0, 0, 0, 0, 0
+		hasHost := false
+		allBridge := true
+		anyBridge := false
+		for i, cw := range c.windows {
+			w := cw.w
+			r := &rows[i]
+			r.idx = strconv.Itoa(w.index)
+			if w.active && len(c.windows) > 1 {
+				r.marker = cGreen + "▸" + reset
+			} else {
+				r.marker = " "
+			}
+			r.name = probekit.TruncateCells(probekit.SanitizeStatusText(w.name), 24)
+			if cw.placed {
+				hasHost = true
+				full := probekit.SanitizeStatusText(w.bridgeHost)
+				r.host, r.hostColor = probekit.TruncateCells(full, 12), hostColor(full)
+			}
+			r.running, r.runningDW = formatWindowRunning(w.procs, w.agent, theme, dim, reset)
+			if w.bridgeWin {
+				anyBridge = true
+			} else {
+				allBridge = false
+			}
+			br := w.branch
+			if w.bridgeWin {
+				br = w.bridgeName
+			}
+			r.branch = probekit.TruncateCells(probekit.SanitizeStatusText(br), 28)
+			var badge []string
+			if id := probekit.TruncateCells(strings.TrimSpace(probekit.SanitizeStatusText(w.labelID)), 16); id != "" {
+				badge = append(badge, cMauve+id+reset)
+				r.badgeDW += probekit.IconCellWidth(id)
+			}
+			pr := probekit.TruncateCells(probekit.SanitizeStatusText(w.prPlain), 14)
+			if b := colorPRBadge(pr, w.prState, w.prCheck, w.prMergeable, w.prReview, w.prAutoMerge, prCols); b != "" {
+				badge = append(badge, b)
+				r.badgeDW += probekit.IconCellWidth(strings.TrimSpace(pr))
+			}
+			if len(badge) == 2 {
+				r.badgeDW++
+			}
+			r.badge = strings.Join(badge, " ")
+			r.age = cardAge(now, cw.activity)
+			if cw.detail != "" {
+				r.detail = probekit.SanitizeStatusText(cw.detail)
+			}
+			idxDW = max(idxDW, len(r.idx))
+			nameDW = max(nameDW, probekit.IconCellWidth(r.name))
+			hostDW = max(hostDW, probekit.IconCellWidth(r.host))
+			runningDW = max(runningDW, r.runningDW)
+			branchDW = max(branchDW, probekit.IconCellWidth(r.branch))
+			badgeDW = max(badgeDW, r.badgeDW)
+			ageDW = max(ageDW, len(r.age))
+		}
 
-	type cardLine struct {
-		idx, marker, name, host, hostColor, icons, branch, badge, age, detail string
-		iconDW, badgeDW                                                       int
-	}
-	rows := make([]cardLine, len(c.windows))
-	idxDW, nameDW, hostDW, iconDW, branchDW, badgeDW, ageDW := 0, 0, 0, 0, 0, 0, 0
-	hostColor := hostColorFunc(opts)
-	for i, cw := range c.windows {
-		w := cw.w
-		r := &rows[i]
-		r.idx = strconv.Itoa(w.index)
-		switch {
-		case w.active && len(c.windows) > 1:
-			r.marker = cGreen + "▸" + reset
-		default:
-			r.marker = " "
+		branchHeader := "Branch"
+		if allBridge {
+			branchHeader = "Remote"
+		} else if anyBridge {
+			branchHeader = "Branch/Remote"
 		}
-		r.name = probekit.TruncateCells(probekit.SanitizeStatusText(w.name), 24)
-		if cw.placed {
-			full := probekit.SanitizeStatusText(w.bridgeHost)
-			r.host, r.hostColor = probekit.TruncateCells(full, 12), hostColor(full)
+		idxDW = max(idxDW, probekit.IconCellWidth("#"))
+		nameDW = max(nameDW, probekit.IconCellWidth("Window"))
+		if hasHost {
+			hostDW = max(hostDW, probekit.IconCellWidth("Host"))
 		}
-		icons, dw := buildProcIcons(w.procs, maxIconsPicker)
-		r.icons, r.iconDW = appendAgentIcon(icons, dw, w.agent, theme, dim, reset)
-		r.iconDW -= trailingSpaces(r.icons)
-		br := w.branch
-		if w.bridgeWin {
-			br = w.bridgeName
+		if runningDW > 0 {
+			runningDW = max(runningDW, probekit.IconCellWidth("Running"))
 		}
-		r.branch = probekit.TruncateCells(probekit.SanitizeStatusText(br), 28)
-		var badge []string
-		if id := probekit.TruncateCells(strings.TrimSpace(probekit.SanitizeStatusText(w.labelID)), 16); id != "" {
-			badge = append(badge, cMauve+id+reset)
-			r.badgeDW += probekit.IconCellWidth(id)
+		if branchDW > 0 {
+			branchDW = max(branchDW, probekit.IconCellWidth(branchHeader))
 		}
-		pr := probekit.TruncateCells(probekit.SanitizeStatusText(w.prPlain), 14)
-		if b := colorPRBadge(pr, w.prState, w.prCheck, w.prMergeable, w.prReview, w.prAutoMerge, prCols); b != "" {
-			badge = append(badge, b)
-			r.badgeDW += probekit.IconCellWidth(strings.TrimSpace(pr))
+		if badgeDW > 0 {
+			badgeDW = max(badgeDW, probekit.IconCellWidth("PR"))
 		}
-		if len(badge) == 2 {
-			r.badgeDW++
+		if ageDW > 0 {
+			ageDW = max(ageDW, probekit.IconCellWidth("Act"))
 		}
-		r.badge = strings.Join(badge, " ")
-		r.age = cardAge(now, cw.activity)
-		if cw.detail != "" {
-			r.detail = probekit.SanitizeStatusText(cw.detail)
-		}
-		idxDW = max(idxDW, len(r.idx))
-		nameDW = max(nameDW, probekit.IconCellWidth(r.name))
-		hostDW = max(hostDW, probekit.IconCellWidth(r.host))
-		iconDW = max(iconDW, r.iconDW)
-		branchDW = max(branchDW, probekit.IconCellWidth(r.branch))
-		badgeDW = max(badgeDW, r.badgeDW)
-		ageDW = max(ageDW, len(r.age))
-	}
 
-	// Fit: name and branch give way, the fixed columns never do. The roster
-	// is idx, marker, then each present column separated by a space.
-	fixed := func() int {
-		n := idxDW + 1 + 1 // idx, gap, marker
-		for _, w := range []int{nameDW, hostDW, iconDW, branchDW, badgeDW, ageDW} {
-			if w > 0 {
-				n += 1 + w
+		fixed := func() int {
+			n := idxDW + 1 + 1 // idx, gap, marker
+			for _, w := range []int{nameDW, hostDW, runningDW, branchDW, badgeDW, ageDW} {
+				if w > 0 {
+					n += 1 + w
+				}
+			}
+			return n
+		}
+		for over := fixed() - width; over > 0; over = fixed() - width {
+			switch {
+			case branchDW > 8:
+				branchDW = max(8, branchDW-over)
+			case nameDW > 8:
+				nameDW = max(8, nameDW-over)
+			case runningDW > 10:
+				runningDW = max(10, runningDW-over)
+			case branchDW > 0:
+				branchDW = 0
+			default:
+				over = 0
+			}
+			if over == 0 {
+				break
 			}
 		}
-		return n
-	}
-	for over := fixed() - width; over > 0; over = fixed() - width {
-		switch {
-		case branchDW > 8:
-			branchDW = max(8, branchDW-over)
-		case nameDW > 8:
-			nameDW = max(8, nameDW-over)
-		case branchDW > 0:
-			branchDW = 0
-		default:
-			over = 0 // fixed columns stay; the per-line clamp covers the rest
-		}
-		if over == 0 {
-			break
-		}
-	}
 
-	for _, r := range rows {
-		var b strings.Builder
-		b.WriteString(cFaint + strings.Repeat(" ", idxDW-len(r.idx)) + r.idx + reset + " " + r.marker)
-		cell := func(s string, dw, col int, color string) {
+		// Column header.
+		var hb strings.Builder
+		hb.WriteString(cFaint + strings.Repeat(" ", max(0, idxDW-1)) + "#" + reset + "  ")
+		hcell := func(label string, col int) {
 			if col == 0 {
 				return
 			}
-			s = strings.TrimRight(s, " ")
-			b.WriteString(" ")
-			if color != "" && s != "" {
-				b.WriteString(color + s + reset)
-			} else {
-				b.WriteString(s)
-			}
-			b.WriteString(strings.Repeat(" ", max(0, col-dw)))
+			t := probekit.TruncateCells(label, max(col, 1))
+			dw := probekit.IconCellWidth(t)
+			hb.WriteString(" " + cFaint + t + reset + strings.Repeat(" ", max(0, col-dw)))
 		}
-		name := probekit.TruncateCells(r.name, max(nameDW, 1))
-		cell(name, probekit.IconCellWidth(name), nameDW, "")
-		cell(r.host, probekit.IconCellWidth(r.host), hostDW, r.hostColor)
-		cell(r.icons, r.iconDW, iconDW, "")
-		br := probekit.TruncateCells(r.branch, max(branchDW, 1))
-		cell(br, probekit.IconCellWidth(br), branchDW, cFaint)
-		cell(r.badge, r.badgeDW, badgeDW, "")
+		hcell("Window", nameDW)
+		hcell("Host", hostDW)
+		hcell("Running", runningDW)
+		hcell(branchHeader, branchDW)
+		hcell("PR", badgeDW)
 		if ageDW > 0 {
-			b.WriteString(" " + strings.Repeat(" ", ageDW-len(r.age)) + cDim + r.age + reset)
+			hb.WriteString(" " + strings.Repeat(" ", max(0, ageDW-probekit.IconCellWidth("Act"))) + cFaint + "Act" + reset)
 		}
-		lines = append(lines, clamp(b.String()))
-		if r.detail != "" {
-			lines = append(lines, clamp(strings.Repeat(" ", idxDW+3+2)+cPeach+r.detail+reset))
+		lines = append(lines, clamp(hb.String()))
+
+		type renderedWin struct {
+			row    string
+			detail string
+		}
+		winBlocks := make([]renderedWin, len(rows))
+		totalRoster := 0
+		for i, r := range rows {
+			var b strings.Builder
+			b.WriteString(cFaint + strings.Repeat(" ", max(0, idxDW-len(r.idx))) + r.idx + reset + " " + r.marker)
+			cell := func(s string, dw, col int, color string) {
+				if col == 0 {
+					return
+				}
+				s = strings.TrimRight(s, " ")
+				b.WriteString(" ")
+				if color != "" && s != "" {
+					b.WriteString(color + s + reset)
+				} else {
+					b.WriteString(s)
+				}
+				b.WriteString(strings.Repeat(" ", max(0, col-dw)))
+			}
+			name := probekit.TruncateCells(r.name, max(nameDW, 1))
+			cell(name, probekit.IconCellWidth(name), nameDW, cText)
+			cell(r.host, probekit.IconCellWidth(r.host), hostDW, r.hostColor)
+			run, runDW := r.running, r.runningDW
+			if runningDW > 0 && runDW > runningDW {
+				run = truncateVisibleWidth(run, runningDW)
+				runDW = visibleWidth(run)
+			}
+			cell(run, runDW, runningDW, "")
+			br := probekit.TruncateCells(r.branch, max(branchDW, 1))
+			cell(br, probekit.IconCellWidth(br), branchDW, cFaint)
+			cell(r.badge, r.badgeDW, badgeDW, "")
+			if ageDW > 0 {
+				b.WriteString(" " + strings.Repeat(" ", max(0, ageDW-len(r.age))) + cDim + r.age + reset)
+			}
+			winBlocks[i].row = clamp(b.String())
+			totalRoster++
+			if r.detail != "" {
+				winBlocks[i].detail = clamp(strings.Repeat(" ", idxDW+3+2) + cPeach + r.detail + reset)
+				totalRoster++
+			}
+		}
+
+		maxRoster := totalRoster
+		if height >= 6 {
+			maxRoster = max(3, (height-3)/2)
+		}
+		if totalRoster <= maxRoster {
+			for _, wb := range winBlocks {
+				lines = append(lines, wb.row)
+				if wb.detail != "" {
+					lines = append(lines, wb.detail)
+				}
+			}
+		} else {
+			emitted := make([]string, 0, maxRoster)
+			shown := 0
+			limit := max(0, maxRoster-1)
+			for _, wb := range winBlocks {
+				if len(emitted) >= limit {
+					break
+				}
+				emitted = append(emitted, wb.row)
+				shown++
+				if wb.detail != "" && len(emitted) < limit {
+					emitted = append(emitted, wb.detail)
+				}
+			}
+			omitted := len(winBlocks) - shown
+			more := clamp(strings.Repeat(" ", idxDW+3) + cFaint + fmt.Sprintf("… +%d more windows", omitted) + reset)
+			emitted = append(emitted, more)
+			lines = append(lines, emitted...)
 		}
 	}
 
+	// Band 3: active pane live capture (omitted when height < 6 or no room for content).
+	if height == 0 || (height >= 6 && height-len(lines) >= 3) {
+		ruleLabel := "Active pane"
+		if len(c.windows) > 0 {
+			activeWin := c.windows[0].w
+			for _, cw := range c.windows {
+				if cw.w.active {
+					activeWin = cw.w
+					break
+				}
+			}
+			wName := probekit.TruncateCells(probekit.SanitizeStatusText(activeWin.name), 24)
+			if wName != "" {
+				ruleLabel = fmt.Sprintf("Active pane (%d: %s)", activeWin.index, wName)
+			} else {
+				ruleLabel = fmt.Sprintf("Active pane (%d)", activeWin.index)
+			}
+		}
+		prefix := "── " + ruleLabel + " "
+		pad := max(0, width-probekit.IconCellWidth(prefix))
+		rule := cRule + "── " + reset + cFaint + ruleLabel + reset + cRule + " " + strings.Repeat("─", pad) + reset
+		lines = append(lines, "", clamp(rule))
+
+		paneRows := 12
+		if height > 0 {
+			paneRows = max(0, height-len(lines))
+		}
+		if paneRows > 0 {
+			switch {
+			case c.paneErr:
+				lines = append(lines, clamp(cFaint+"(pane capture unavailable)"+reset))
+			case strings.TrimSpace(stripANSI(c.paneContent)) == "":
+				lines = append(lines, clamp(cFaint+"(pane is empty)"+reset))
+			default:
+				paneLines := strings.Split(c.paneContent, "\n")
+				if len(paneLines) > paneRows {
+					paneLines = paneLines[len(paneLines)-paneRows:]
+				}
+				for _, pl := range paneLines {
+					pl = stripStringEscapes(pl)
+					lines = append(lines, truncateVisibleWidth(pl, width)+captureBGReset+reset)
+				}
+			}
+		}
+	}
+
+	if height > 0 && len(lines) > height {
+		lines = lines[:height]
+	}
 	return strings.Join(lines, "\n")
 }
 
-// trailingSpaces counts the padding buildProcIcons/appendAgentIcon leave after
-// the last icon, which is not part of the cell's display width.
-func trailingSpaces(s string) int {
-	return len(s) - len(strings.TrimRight(s, " "))
+// gitDirtyRun runs git status in dir with a short timeout; a test seam.
+var gitDirtyRun = func(dir string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	return exec.CommandContext(ctx, "git", "-C", dir, "--no-optional-locks", "status", "--porcelain").Output() //nolint:gosec // G204: fixed binary, argv passed without a shell
+}
+
+// sessionGitSummary returns the branch and clean/dirty status for dir.
+// Non-git dirs and missing branches return early without forking gitDirtyRun.
+func sessionGitSummary(dir string) (branch, dirty string) {
+	if dir == "" {
+		return "", ""
+	}
+	branch = currentBranch(dir)
+	if branch == "" {
+		return "", ""
+	}
+	out, err := gitDirtyRun(dir)
+	if err != nil {
+		return branch, ""
+	}
+	n := 0
+	for line := range strings.SplitSeq(string(out), "\n") {
+		if strings.TrimSpace(line) != "" {
+			n++
+		}
+	}
+	if n == 0 {
+		return branch, "clean"
+	}
+	return branch, fmt.Sprintf("%d changed", n)
+}
+
+// normalizeProcName strips nix wrapper and versioned agent-host suffixes,
+// matching buildProcIcons.
+func normalizeProcName(proc string) string {
+	if m := wrappedProcRe.FindStringSubmatch(proc); m != nil {
+		proc = m[1]
+	}
+	if strings.HasPrefix(proc, "agent-host-") {
+		proc = "agent-host"
+	}
+	return proc
+}
+
+var agentStateWords = map[string]string{
+	"processing": "working",
+	"waiting":    "waiting",
+	"denied":     "denied",
+	"error":      "error",
+	"compacting": "compacting",
+	"done":       "done",
+	"idle":       "idle",
+}
+
+// formatWindowRunning renders a window's process icons, normalized process
+// names, and optional agent status + background shell count, returning the
+// rendered string and its exact display width.
+func formatWindowRunning(procs []string, agent agentCounts, theme, dim, reset string) (string, int) {
+	icons, _ := buildProcIcons(procs, maxIconsPicker)
+	icons = strings.TrimRight(icons, " ")
+
+	var names []string
+	seen := make(map[string]bool)
+	for _, proc := range procs {
+		name := probekit.SanitizeStatusText(normalizeProcName(proc))
+		if name == "" || seen[name] {
+			continue
+		}
+		seen[name] = true
+		names = append(names, name)
+		if len(names) == 2 {
+			break
+		}
+	}
+	procLabel := probekit.TruncateCells(strings.Join(names, ", "), 18)
+
+	var parts []string
+	if icons != "" {
+		parts = append(parts, icons)
+	}
+	if procLabel != "" {
+		parts = append(parts, procLabel)
+	}
+
+	if state := agentPriority(agent); state != "" {
+		var color string
+		if agent.allStale && !agent.anyUnseen {
+			color = dim
+		} else if hex, ok := claudeColors[theme][state]; ok {
+			color = ansiFg(hex)
+		}
+		seg := color + claudeStateIcon(state)
+		if word := agentStateWords[state]; word != "" {
+			seg += " " + word
+		}
+		seg += reset
+		if agent.bg > 0 {
+			count := strconv.Itoa(agent.bg)
+			var bgColor string
+			if hex, ok := claudeColors[theme]["compacting"]; ok {
+				bgColor = ansiFg(hex)
+			}
+			seg += " " + bgColor + claudeIconBG + " " + count + reset
+		}
+		parts = append(parts, seg)
+	}
+
+	rendered := strings.Join(parts, " ")
+	return rendered, probekit.IconCellWidth(stripANSI(rendered))
+}
+
+// formatSessionAgents summarizes non-zero agent buckets across all windows in
+// the session (working, blocked, done, idle), colored per theme.
+func formatSessionAgents(windows []cardWindow, theme, reset string) string {
+	var working, blocked, done, idle int
+	for _, cw := range windows {
+		a := cw.w.agent
+		working += a.processing + a.compacting
+		blocked += a.waiting + a.denied + a.errorCnt
+		done += a.done
+		idle += a.idle
+	}
+	buckets := []struct {
+		n     int
+		label string
+		key   string
+	}{
+		{working, "working", "processing"},
+		{blocked, "blocked", "waiting"},
+		{done, "done", "done"},
+		{idle, "idle", "idle"},
+	}
+	var parts []string
+	for _, b := range buckets {
+		if b.n <= 0 {
+			continue
+		}
+		text := fmt.Sprintf("%d %s", b.n, b.label)
+		if hex, ok := claudeColors[theme][b.key]; ok {
+			parts = append(parts, ansiFg(hex)+text+reset)
+		} else {
+			parts = append(parts, text)
+		}
+	}
+	return strings.Join(parts, " · ")
 }

@@ -510,12 +510,13 @@ func TestRemoteDirRowNoLocalPreview(t *testing.T) {
 	if !ok {
 		t.Fatalf("msg = %T", cmd())
 	}
-	if strings.Contains(msg.content, "marker-file") {
+	plain := stripANSI(msg.content)
+	if strings.Contains(plain, "marker-file") {
 		t.Fatalf("preview read the local filesystem: %q", msg.content)
 	}
 	for _, want := range []string{"alpha", local, "Enter creates the session on alpha and opens it as a mirror"} {
-		if !strings.Contains(msg.content, want) {
-			t.Fatalf("preview %q lacks %q", msg.content, want)
+		if !strings.Contains(plain, want) {
+			t.Fatalf("preview %q lacks %q", plain, want)
 		}
 	}
 	if msg.target != "remotedir:alpha:"+local {
@@ -527,8 +528,11 @@ func TestRemoteDirRowPreviewSanitizesPath(t *testing.T) {
 	m := zoxideRowModel(t, "red", "/srv/\x1b[31mred")
 	m.showPreview = true
 	msg := m.loadPreviewCmd()().(previewMsg)
-	if strings.Contains(msg.content, "\x1b") {
-		t.Fatalf("preview leaks an escape: %q", msg.content)
+	if strings.Contains(msg.content, "\x1b[31m") {
+		t.Fatalf("preview leaks injected escape: %q", msg.content)
+	}
+	if plain := stripANSI(msg.content); !strings.Contains(plain, "/srv/red") {
+		t.Fatalf("preview %q lacks sanitized path /srv/red", plain)
 	}
 }
 
