@@ -46,7 +46,11 @@ t() {
 	[ "$(t show -gv @og_side_status)" = left ]
 	[ "$(t show -gv side-status-width)" = 40 ]
 	[ "$(t show -gv side-status-style)" = 'fg=#{@thm_mauve},bg=#{@thm_bg}' ]
-	[[ $(t show -gv side-status-format) == *'#{W:'*'@window_label_id'* ]]
+	[[ $(t show -gv side-status-format) == *'#{W:'* ]]
+	# The row names its pieces; the window label lives in one of them.
+	[[ $(t show -gv @og_side_row_identity) == *'@window_label_id'* ]]
+	[[ $(t show -gv @og_side_row_line1) == *'@window_label_id'* ]]
+	[ -n "$(t display-message -p -t s: '#{E:side-status-format[0]}')" ]
 
 	reflow=$(t show -gv @reflow_bin)
 	t set-option -u -t s side-status

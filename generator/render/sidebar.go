@@ -2,6 +2,8 @@ package render
 
 import (
 	"fmt"
+	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/noamsto/tmux-og/generator/config"
@@ -30,6 +32,32 @@ const (
 	sideHostColor = "#{?#{@window_host_color},#{E:@window_host_color},#{@og_c_host_peach}}"
 	sideZoom      = "#{?window_zoomed_flag, 󰁌,}"
 )
+
+// sideRowPart is a piece of the row kept in its own global option and pulled in
+// with #{E:@name}, so the ancestors that hold only the reference stop re-scanning
+// its text (see rowParts).
+type sideRowPart struct{ name, text string }
+
+// rowParts collects the pieces ref moves out of the row. tmux expands every
+// #{...} node by scanning its whole text again, so a piece buried k nodes deep
+// is scanned k times; behind a reference it is scanned once, where it is
+// expanded. The expansion is the same text expanded at the same level, so the
+// rendered row is unchanged.
+type rowParts struct{ parts []sideRowPart }
+
+// ref registers text under name, once per name, and returns its reference. Two
+// uses of a name must carry the same text.
+func (r *rowParts) ref(name, text string) string {
+	if i := slices.IndexFunc(r.parts, func(p sideRowPart) bool { return p.name == name }); i < 0 {
+		r.parts = append(r.parts, sideRowPart{name, text})
+	} else if r.parts[i].text != text {
+		panic("side-status row piece " + name + " registered with two texts")
+	}
+	return "#{E:@" + sideRowOptPrefix + name + "}"
+}
+
+// sideRowOptPrefix names the global options that hold the row's pieces.
+const sideRowOptPrefix = "og_side_row_"
 
 // sideRowPieces are the row parts both the drawn row and its width probe need.
 // A probe is the same text without any #[…] so the title budget never depends on
@@ -147,10 +175,11 @@ func newSideRowPieces(base string) sideRowPieces {
 // (codename, host, issue id, chip, a repo tag that is line 1's only segment, and
 // on a two-row card the icon, zoom marker and age) the clip trims to the inner
 // width.
-func sideRow(current bool) string {
+func sideRow(current bool, parts *rowParts) string {
 	rangeOpen := "#[range=window|#{window_index}]"
 	topOpen, bottomEnd := rangeOpen, "#[norange]"
 	base, idStyle, tail := sideStyleOther, "#[bold]", "#[nobold]"
+	variant := ""
 	// The frame takes the window arm of the pane-border chain: a mirror's
 	// @bridge_crew_color, else @crew_color while an agent runs.
 	frame := "#{?@bridge_crew_color,#{@bridge_crew_color},#{?@window_has_agent,#{@crew_color},}}"
@@ -160,6 +189,7 @@ func sideRow(current bool) string {
 		topOpen, bottomEnd = "#[range=window|#{window_index} list=focus]", "#[norange list=on]"
 		base, idStyle, tail = sideStyleCurrent, "#[bold]", ""
 		fallback = "#{@thm_mauve}"
+		variant = "_cur"
 		side, l, r, l2, r2, dash = "┃", "┏", "┓", "┗", "┛", "━"
 	}
 	border := "#{?" + frame + ",#[fg=" + frame + "#,bg=#{@thm_bg}#,nobold]," +
@@ -261,17 +291,44 @@ func sideRow(current bool) string {
 		idxDrawn + dash + r + "#[norange]#[nl]"
 	bottomRule := rangeOpen + border + margin + l2 +
 		"#{R:" + dash + ",#{e|-:#{side-status-width},4}}" + r2 + bottomEnd + "#[nl]"
-	three := "#{?#{&&:" + identity + "," + statusProbe + "}," +
-		content(line1x) + content(line2x) + content(line2) + "," +
-		"#{?#{==:" + meta + ",}," + content(one) + "," +
-		content(line1) + content(line2) + "}}"
+	ref1x, ref2x, refTitle, ref1, refOne := parts.ref("line1x"+variant, line1x), parts.ref("line2x"+variant, line2x),
+		parts.ref("title"+variant, line2), parts.ref("line1"+variant, line1), parts.ref("one"+variant, one)
+	three := "#{?#{&&:" + parts.ref("identity", identity) + "," + parts.ref("status", statusProbe) + "}," +
+		content(ref1x) + content(ref2x) + content(refTitle) + "," +
+		"#{?#{==:" + parts.ref("meta", meta) + ",}," + content(refOne) + "," +
+		content(ref1) + content(refTitle) + "}}"
 	return topRule + three + bottomRule
 }
 
-// sideStatusRow is the side-status-format[0] value: a blank pad row, tmux's list
-// header, then one entry per window, the current one carrying list=focus.
-func sideStatusRow(*config.Config) string {
-	return sideStatusPad + sideStatusHeader + "#{W:" + sideRow(false) + "," + sideRow(true) + "}"
+// sideStatusFormat is the side-status-format[0] value and the options its
+// references name. The row is a blank pad row, tmux's list header, then one entry
+// per window, the current one carrying list=focus.
+func sideStatusFormat(*config.Config) (string, []sideRowPart) {
+	var parts rowParts
+	row := sideStatusPad + sideStatusHeader + "#{W:" + sideRow(false, &parts) + "," + sideRow(true, &parts) + "}"
+	pieces := make([]sideRowPart, len(parts.parts))
+	for i, p := range parts.parts {
+		pieces[i] = sideRowPart{p.name, directCondition(p.text)}
+	}
+	return directCondition(row), pieces
+}
+
+// directConditionRe matches a #{?} whose condition is a plain user option.
+var directConditionRe = regexp.MustCompile(`#\{\?#\{(@[A-Za-z0-9_]+)\},`)
+
+// directCondition names a user option as the condition itself: #{?@x,a,b} is
+// true exactly when #{?#{@x},a,b} is, and skips the nested expansion.
+func directCondition(text string) string {
+	return directConditionRe.ReplaceAllString(text, "#{?$1,")
+}
+
+// sideRowSets is the set line of each piece's option, in registration order.
+func sideRowSets(parts []sideRowPart) []string {
+	sets := make([]string, len(parts))
+	for i, p := range parts {
+		sets[i] = "set -g @" + sideRowOptPrefix + p.name + ` "` + quoteConfigString(p.text) + `"`
+	}
+	return sets
 }
 
 // SideStatusBlock is the %if-gated side-status block, no trailing newline. The
@@ -285,11 +342,13 @@ func SideStatusBlock(cfg *config.Config) string {
 	if wl.Placement == "top" {
 		lines = append(lines, "set -g @og_side_status off")
 	} else {
+		row, parts := sideStatusFormat(cfg)
 		lines = append(lines,
 			"set -g @og_side_status "+wl.Side,
 			fmt.Sprintf("set -g side-status-width %d", wl.Width),
-			`set -g side-status-style "`+sideStatusStyle+`"`,
-			`set -g side-status-format "`+quoteConfigString(sideStatusRow(cfg))+`"`)
+			`set -g side-status-style "`+sideStatusStyle+`"`)
+		lines = append(lines, sideRowSets(parts)...)
+		lines = append(lines, `set -g side-status-format "`+quoteConfigString(row)+`"`)
 	}
 	return strings.Join(append(lines, "%endif"), "\n")
 }

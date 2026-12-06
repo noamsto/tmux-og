@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -81,9 +82,9 @@ func newSideFixture(t *testing.T) *sideFixture {
 	// The row outgrows the client's command size limit (a display-message
 	// argument), so it reaches the server as a config file, as it does in the conf.
 	conf := filepath.Join(dir, "row.conf")
-	row := strings.ReplaceAll(sideStatusRow(sideCfg()), "#{client_prefix}", "#{@og_prefix_probe}")
-	line := `set -g @og_row "` + quoteConfigString(row) + "\"\n"
-	if err := os.WriteFile(conf, []byte(line), 0o600); err != nil {
+	row, parts := sideStatusFormat(sideCfg())
+	lines := append(sideRowSets(parts), `set -g @og_row "`+quoteConfigString(row)+`"`)
+	if err := os.WriteFile(conf, []byte(strings.ReplaceAll(strings.Join(lines, "\n"), "#{client_prefix}", "#{@og_prefix_probe}")+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	run("source-file", conf)
@@ -460,8 +461,10 @@ func TestSideStatusRowIndexAlwaysDrawn(t *testing.T) {
 	f.setW("2", "@window_icon_display", "ICOx")
 
 	// The index is not gated on the prefix, so the row never references it.
-	if strings.Contains(sideStatusRow(sideCfg()), "#{?#{client_prefix}, #{window_index}") {
-		t.Errorf("sideStatusRow gates the index on #{client_prefix} again")
+	for _, text := range sideRowTexts(sideCfg()) {
+		if strings.Contains(text, "#{?#{client_prefix}, #{window_index}") {
+			t.Errorf("the side-status row gates the index on #{client_prefix} again: %q", text)
+		}
 	}
 
 	// snapshot records, per window, its content rows and its top rule (plain).
@@ -1075,17 +1078,28 @@ func TestSideStatusRowTypedRenameIsTheLabel(t *testing.T) {
 	}
 }
 
+// sideRowTexts is the row followed by the text of every piece it references.
+func sideRowTexts(cfg *config.Config) []string {
+	row, parts := sideStatusFormat(cfg)
+	texts := []string{row}
+	for _, p := range parts {
+		texts = append(texts, p.text)
+	}
+	return texts
+}
+
 func TestSideStatusBlockSide(t *testing.T) {
 	cfg := sideCfg()
-	row := sideStatusRow(cfg)
-	want := strings.Join([]string{
+	row, parts := sideStatusFormat(cfg)
+	want := strings.Join(slices.Concat([]string{
 		`%if "#{side-status}"`,
 		`set -g @og_side_status left`,
 		`set -g side-status-width ` + strconv.Itoa(cfgWidth),
 		`set -g side-status-style "fg=#{@thm_mauve},bg=#{@thm_bg}"`,
+	}, sideRowSets(parts), []string{
 		`set -g side-status-format "` + row + `"`,
 		`%endif`,
-	}, "\n")
+	}), "\n")
 	if got := SideStatusBlock(cfg); got != want {
 		t.Fatalf("block =\n%s\nwant\n%s", got, want)
 	}
@@ -1127,12 +1141,42 @@ func TestSideStatusBlockGating(t *testing.T) {
 }
 
 func TestSideStatusRowIsConfigStringSafe(t *testing.T) {
-	row := sideStatusRow(sideCfg())
-	if strings.ContainsAny(row, "\"\\$\n") {
-		t.Errorf("row has a character a double-quoted config string would interpret: %q", row)
+	for _, text := range sideRowTexts(sideCfg()) {
+		if strings.ContainsAny(text, "\"\\$\n") {
+			t.Errorf("row text has a character a double-quoted config string would interpret: %q", text)
+		}
+		if strings.Contains(text, "#W") || strings.Contains(text, "window_name") {
+			t.Errorf("row text uses the window name: %q", text)
+		}
 	}
-	if strings.Contains(row, "#W") || strings.Contains(row, "window_name") {
-		t.Errorf("row uses the window name: %q", row)
+}
+
+// Every #{E:@og_side_row_X} the row or a piece names has a set line, and no set
+// line goes unreferenced: a missing one expands to nothing, a stray one is dead
+// weight in every config load.
+func TestSideStatusRowPieceReferences(t *testing.T) {
+	row, parts := sideStatusFormat(sideCfg())
+	refRe := regexp.MustCompile(`#\{E:@` + sideRowOptPrefix + `([A-Za-z0-9_]+)\}`)
+	set := map[string]bool{}
+	for _, p := range parts {
+		set[p.name] = true
+	}
+	used := map[string]bool{}
+	for _, text := range sideRowTexts(sideCfg()) {
+		for _, m := range refRe.FindAllStringSubmatch(text, -1) {
+			used[m[1]] = true
+			if !set[m[1]] {
+				t.Errorf("%s referenced without a set line", m[0])
+			}
+		}
+	}
+	for name := range set {
+		if !used[name] {
+			t.Errorf("@%s%s is set but nothing references it", sideRowOptPrefix, name)
+		}
+	}
+	if !strings.Contains(row, "#{E:@"+sideRowOptPrefix) {
+		t.Errorf("the row references no piece: %q", row)
 	}
 }
 
@@ -1163,8 +1207,15 @@ func TestSideStatusBlockSources(t *testing.T) {
 			if got := run("show-options", "-gv", "side-status-width"); got != strconv.Itoa(cfgWidth) {
 				t.Errorf("side-status-width = %q, want %d", got, cfgWidth)
 			}
-			if got := run("show-options", "-gv", "side-status-format"); got != sideStatusRow(cfg) {
-				t.Errorf("side-status-format =\n%s\nwant\n%s", got, sideStatusRow(cfg))
+			row, parts := sideStatusFormat(cfg)
+			if got := run("show-options", "-gv", "side-status-format"); got != row {
+				t.Errorf("side-status-format =\n%s\nwant\n%s", got, row)
+			}
+			for _, p := range parts {
+				opt := "@" + sideRowOptPrefix + p.name
+				if got := run("show-options", "-gv", opt); got != p.text {
+					t.Errorf("%s =\n%s\nwant\n%s", opt, got, p.text)
+				}
 			}
 			if got := run("show-options", "-gv", "side-status-style"); got != "fg=#{@thm_mauve},bg=#{@thm_bg}" {
 				t.Errorf("side-status-style = %q", got)
