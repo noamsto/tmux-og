@@ -120,7 +120,7 @@ type tuiModel struct {
 	mirrors      []bridgeMirror // local sessions mirroring a remote host+session, refreshed on the data-refresh tick
 	// remoteZoxide caches each host's zoxide dirs for the popup's lifetime.
 	remoteZoxide map[string]remoteZoxideEntry
-	// remoteExpanded records unreachable hosts the user expanded: nil means every host is collapsed, keyed by host, survives a probe result.
+	// remoteExpanded records hosts kept expanded, by the user or because the cursor sat on one of their cached rows when a probe result arrived: nil means every host is collapsed, keyed by host, survives a probe result.
 	remoteExpanded map[string]bool
 	visible        []listItem // after query + mode filter
 	cursor         int
