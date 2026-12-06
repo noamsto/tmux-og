@@ -3528,7 +3528,7 @@
                 # invokes `go build` — a non-FOD sandbox has no network.
                 # util-linux provides `script`, which the real-tty case uses to
                 # give the bridge a pty (so refresh-client + real cursor fire).
-                nativeBuildInputs = [pkgs.bats pkgs.coreutils pkgs.gnused pkgs.gnugrep pkgs.tmux pkgs.util-linux];
+                nativeBuildInputs = [pkgs.bats pkgs.coreutils pkgs.gnused pkgs.gnugrep pkgs.tmux pkgs.util-linux pkgs.procps];
                 BRIDGE = "${pickerChecked}/bin/og-remote-bridge";
               } ''
                 cp -r ${testsSrc ["remote-bridge-integration.bats"]} tests
@@ -4074,7 +4074,7 @@
           // lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
             og-focus-place-tests =
               pkgs.runCommand "og-focus-place-tests" {
-                nativeBuildInputs = [pkgs.bats pkgs.coreutils pkgs.gnugrep pkgs.bash pkgs.tmux pkgs.util-linux];
+                nativeBuildInputs = [pkgs.bats pkgs.coreutils pkgs.gnugrep pkgs.bash pkgs.tmux pkgs.util-linux pkgs.procps];
                 OG_FOCUS_BIN = "${pickerChecked}/bin/og-focus-bin";
               } ''
                 cp -r ${testsSrc ["og-focus-place.bats"]} tests
