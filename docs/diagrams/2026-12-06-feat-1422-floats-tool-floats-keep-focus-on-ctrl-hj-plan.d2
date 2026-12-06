@@ -1,0 +1,16 @@
+direction: down
+
+stamp: "mkFloat stamp + tmux-crew-dash.sh\nset -p @og_tool_float 1 (changed)"
+float: "tool float\n@og_tool_float=1"
+key: "Ctrl-h/j/k/l bind"
+vim: "is_vim? send-keys"
+gate: "if-shell -F pane_floating_flag && @og_tool_float\n(new, zero fork)"
+noop: "no-op: focus stays"
+nav: "tmux-smart-nav.sh\n(unchanged: user floats, tiles)"
+
+stamp -> float
+key -> vim
+vim -> gate: not vim
+float -> gate
+gate -> noop: tool float
+gate -> nav: otherwise

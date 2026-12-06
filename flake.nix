@@ -998,6 +998,15 @@
                   exit 1
                 fi
 
+                # Every tool float carries the marker Ctrl-hjkl keeps focus on
+                # (#1422): the same binds that need @float_geom, plus the crew
+                # dash launcher, which stamps its own copy.
+                if grep -E '^bind(-key)? .*new-pane' scrubbed | grep -v '@og_tool_float 1'; then
+                  echo "float bind above does not stamp @og_tool_float — Ctrl-hjkl would leave its tool float" >&2
+                  exit 1
+                fi
+                grep -qF '@og_tool_float 1' "$CREW_DASH"
+
                 # OSC 52 reads must cross the bridge (#694): default `buffer` would
                 # answer from the remote server's own stale paste buffer.
                 grep -qx 'set -s get-clipboard request' "$CONF"
@@ -3391,6 +3400,20 @@
                 cp -r ${testsSrc ["smart-nav-live.bats"]} tests
                 export HOME=$TMPDIR
                 bats tests/smart-nav-live.bats
+                touch $out
+              '';
+
+            # The generated Ctrl-hjkl binds against real floats (#1422): a tool
+            # float (@og_tool_float) keeps focus, an unmarked one still exits.
+            tool-float-nav-live-tests =
+              pkgs.runCommand "tool-float-nav-live-tests" {
+                nativeBuildInputs = [pkgs.bash pkgs.bats pkgs.coreutils pkgs.gnused pkgs.gnugrep pkgs.procps (mkTmux pkgs)];
+                CONF = tmuxConfig.tmuxConf;
+              } ''
+                cp -r ${scriptsSrc ["lib-float-cover.sh" "tmux-smart-nav.sh"]} scripts
+                cp -r ${testsSrc ["tool-float-nav-live.bats"]} tests
+                export HOME=$TMPDIR
+                bats tests/tool-float-nav-live.bats
                 touch $out
               '';
 

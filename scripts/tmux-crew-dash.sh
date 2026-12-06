@@ -285,6 +285,7 @@ id="$(tmux "${args[@]}" 'exec crew dash' 2>/dev/null)"
 # Same stamp the float binds write, so tmux-float-refit keeps the dash responsive.
 tmux set-option -p -t "$id" @float_geom '96% 94% 2% 3%' \; \
 	set-option -p -t "$id" remain-on-exit off \; \
+	set-option -p -t "$id" @og_tool_float 1 \; \
 	set-option -p -t "$id" @pane_label "$LABEL" \; \
 	set-option -p -t "$id" @float_group "$GROUP"
 ((detached)) && tmux set-option -p -t "$id" @pane_parent "$pane"

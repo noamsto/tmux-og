@@ -724,6 +724,10 @@ var verbs = map[string]verb{
 	// remote's own tmux-float-refit, which would then fight the mirror for
 	// authority over this float's geometry on the remote's next resize.
 	//
+	// Does not stamp @og_tool_float either: the mirrored local float is a
+	// daemon-made renderer pane that never sees the remote's pane options, so
+	// Ctrl-hjkl in a mirror keeps the untagged-float navigation (#1422).
+	//
 	// The press is a reuse gate, not a bare new-pane (#679): a second press for
 	// a tool whose float is already open focuses that float instead of stacking
 	// another one at the same geometry. The create branch's @pane_label stamp is
