@@ -1652,8 +1652,8 @@ func TestSideStatusRowIndexOnTopBorder(t *testing.T) {
 
 // Bytes of format text tmux may expand for the row on the crew fixture. tmux
 // abandons an expansion past 100 ms, so the work is bounded, in bytes because
-// time is not deterministic. The row that broke darwin CI (#1446) expanded 1.6
-// MB, about 7.8 ms here; this one is 0.36 MB. Raise it only with a reason.
+// time is not deterministic. 1.6 MB took about 7.8 ms here, enough to truncate
+// the row on a slow CI runner; the row is 0.36 MB now.
 const sideRowExpansionBudget = 450_000
 
 // tmux -v logs every format it expands ("#  expanding format: <template>") on

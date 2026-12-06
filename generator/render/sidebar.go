@@ -119,13 +119,9 @@ func newSideRowPieces(base string) sideRowPieces {
 // the last cell for the separator. The box is "│ ", the content padded to the
 // inner width I = side-status-width - 6, and " │". Every content row is clipped
 // to L = I - 1 cells with an ellipsis appended beyond L, so the content is at
-// most I cells and the pad is never negative. The pad is not measured: I spaces
-// are appended to the clipped content and one #{=/I:} cuts the sum to I cells, so
-// the content expands once. Measuring it with #{w:} would expand it twice, and a
-// plain probe would undercount by one cell, since #{=/L/…:} also appends its
-// ellipsis when the visible width is exactly L and the value ends in a style
-// directive. tmux abandons a format that takes over 100 ms to expand, so the
-// cost of this row is bounded by TestSideStatusRowExpansionBudget.
+// most I cells and the pad is never negative. The pad is not measured but cut to
+// size (see content); tmux abandons a format that takes over 100 ms to expand,
+// so the row's cost is bounded by TestSideStatusRowExpansionBudget.
 //
 // The window's index rides the top rule instead of a content row:
 // "╭──────── 3 ─╮". The rule is shortened by the index's cell width so its
@@ -233,13 +229,12 @@ func sideRow(current bool) string {
 	line2 := base + title2
 	// Every content row is clipped to the inner width, then padded to it. The pad
 	// is not measured: inner spaces are appended to the clipped content and one
-	// #{=/inner:} cuts the sum back to inner cells, so the content expands once
-	// (a #{w:} of it would expand it twice, and tmux abandons a format that takes
-	// over 100 ms to expand, which truncated the row on a slow CI runner). #{=/N:}
-	// counts cells like #{w:}, keeps every #[..] before its cut, and adds no marker
-	// of its own, so the clip's ellipsis (which #{=/L/…:} appends beyond L, and also
-	// when the visible width is exactly L and the value ends in a style directive)
-	// is the only one.
+	// #{=/inner:} cuts the sum back to inner cells, so the content expands once; a
+	// #{w:} of it would expand it twice, and a plain probe would undercount by one
+	// cell. #{=/N:} counts cells like #{w:}, keeps every #[..] before its cut, and
+	// adds no marker of its own, so the clip's ellipsis (which #{=/L/…:} appends
+	// beyond L, and also when the visible width is exactly L and the value ends in
+	// a style directive) is the only one.
 	clip := "#{=/" + budgetFull + "/…:"
 	content := func(c string) string {
 		return rangeOpen + border + margin + side + " " +
