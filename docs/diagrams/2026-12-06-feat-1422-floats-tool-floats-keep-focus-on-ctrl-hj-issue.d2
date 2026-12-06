@@ -1,0 +1,16 @@
+direction: down
+
+key: "Ctrl-h/j/k/l\n(config/tmux.conf.tmpl)"
+vim: "is_vim? send-keys"
+nav: "tmux-smart-nav.sh"
+float: "focused tool float\n(prdash, lazygit, yazi...)"
+strip: "tile strip visible\npast float edge?\n(lib-float-cover: >=8 cols / >=4 rows)"
+tile: "select-pane on tile\n(focus lost)"
+kitty: "kitty hand-off\n(focus lost)"
+
+key -> vim
+vim -> nav: not vim
+float -> nav: pane id, floating flag
+nav -> strip
+strip -> tile: yes
+strip -> kitty: no tile, at edge
