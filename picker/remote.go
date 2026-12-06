@@ -1114,9 +1114,8 @@ func collectRemoteItems(tmuxOpts map[string]string, bridges map[string]bool, pro
 		}(i, h)
 	}
 	wg.Wait()
-	// Config order, never grouped by probe state: first paint (pendingRemoteItems)
-	// draws config order, and a host flipping to unreachable must not move its
-	// rows under the cursor (#1457).
+	// Config order, never grouped by probe state: first paint draws config
+	// order, so a regroup would move rows under the cursor.
 
 	items := make([]listItem, 0, len(hosts)+1)
 	hasHosts := false

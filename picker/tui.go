@@ -708,8 +708,7 @@ func (m tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case remoteMsg:
 		keep := m.currentTarget()
-		// A host's cached rows under the cursor stay put when its probe fails:
-		// collapsing them would pull the cursor off its session (#1457).
+		// Collapsing the cursor's host would pull the cursor off its session.
 		for _, it := range m.remoteItems {
 			if it.target == keep && it.remoteSess != "" {
 				if m.remoteExpanded == nil {

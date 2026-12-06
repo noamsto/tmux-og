@@ -384,8 +384,7 @@ func collectRemoteWindowItems(tmuxOpts map[string]string, bridges map[string]boo
 		}(i, h)
 	}
 	wg.Wait()
-	// Config order like the session collector: a probe result never reorders
-	// hosts (#1457).
+	// Config order like the session collector: a probe result never reorders hosts.
 
 	items := make([]listItem, 0, len(hosts)+1)
 	hasHosts := false
