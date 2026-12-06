@@ -25,10 +25,10 @@ func privateDir(t *testing.T) string {
 }
 
 func TestParseAgentStatus(t *testing.T) {
-	// row builds a 12-field agentStatusFormat line. The free-form task is last,
+	// row builds a 13-field agentStatusFormat line. The free-form task is last,
 	// so a '|' inside it is absorbed by the final field instead of shifting.
 	row := func(pane, proc, status, screen, issues, role, state, color, img, tree, task string) string {
-		return strings.Join([]string{pane, proc, status, screen, issues, role, state, color, img, tree, "", task}, "|")
+		return strings.Join([]string{pane, proc, status, screen, issues, role, state, color, img, tree, "", "", task}, "|")
 	}
 	body := strings.Join([]string{
 		row("%1", "claude", "processing 1700000000 ", "", "", "", "", "", "", "", ""),
@@ -240,7 +240,8 @@ func TestAgentShipperClearsAfterForgetWhilePaneSurvives(t *testing.T) {
 		"set-option", "-p", "-t", "%7", "-u", "@bridge_crew_state", ";",
 		"set-option", "-p", "-t", "%7", "-u", "@bridge_crew_role_color", ";",
 		"set-option", "-p", "-t", "%7", "-u", "@bridge_img_src", ";",
-		"set-option", "-p", "-t", "%7", "-u", "@bridge_sidebar_view",
+		"set-option", "-p", "-t", "%7", "-u", "@bridge_sidebar_view", ";",
+		"set-option", "-p", "-t", "%7", "-u", "@bridge_tool_float",
 	}
 	if len(calls) != 2 || !reflect.DeepEqual(calls[1], want) {
 		t.Fatalf("re-seen pane stamps = %v, want one clear sequence %v", calls, want)
@@ -817,7 +818,7 @@ func TestParseAgentStatusSidebarView(t *testing.T) {
 	row := func(sidebar string) string {
 		f := make([]string, agentStatusFields)
 		f[0], f[1] = "%1", "fish"
-		f[10], f[11] = sidebar, "a|task"
+		f[10], f[12] = sidebar, "a|task"
 		return strings.Join(f, "|")
 	}
 	for in, want := range map[string]string{"dash": "dash", "images": "images", "junk": "", "dash x": "", "": ""} {
@@ -846,5 +847,224 @@ func TestAgentShipperStampsSidebarView(t *testing.T) {
 	a.apply(cfg, []paneStatus{{pane: "%1", proc: "fish"}})
 	if len(calls) != 1 || !slices.Contains(calls[0], "@bridge_sidebar_view") || !slices.Contains(calls[0], "-u") {
 		t.Errorf("dropped field must unset the option, got %v", calls)
+	}
+}
+
+func TestParseAgentStatusToolFloat(t *testing.T) {
+	row := func(v string) string {
+		f := make([]string, agentStatusFields)
+		f[0], f[1] = "%1", "fish"
+		f[11], f[12] = v, "a|task"
+		return strings.Join(f, "|")
+	}
+	for in, want := range map[string]bool{"1": true, "yes": false, "0": false, " 1": false, "1 ": false, "": false} {
+		got := parseAgentStatus(row(in))
+		if len(got) != 1 || got[0].toolFloat != want || got[0].task != "a|task" {
+			t.Errorf("tool float %q -> %+v, want %v and task kept", in, got, want)
+		}
+	}
+}
+
+func TestAgentShipperStampsToolFloat(t *testing.T) {
+	a := &agentShipper{dir: privateDir(t), sess: "lab-mono", written: map[string]paneStatus{}}
+	var calls [][]string
+	cfg := mirrorCfg(&calls)
+	stamped := func(c []string) bool { return slices.Contains(c, "@bridge_tool_float") }
+
+	a.apply(cfg, []paneStatus{{pane: "%1", proc: "fish", toolFloat: true}})
+	i := slices.IndexFunc(calls, stamped)
+	if len(calls) == 0 || i < 0 {
+		t.Fatalf("calls = %v, want @bridge_tool_float 1", calls)
+	}
+	if got := calls[i]; !slices.Contains(got, "1") || slices.Contains(got, "-u") {
+		t.Fatalf("calls = %v, want @bridge_tool_float 1", calls)
+	}
+
+	calls = nil
+	a.apply(cfg, []paneStatus{{pane: "%1", proc: "fish"}})
+	if len(calls) != 1 || !stamped(calls[0]) || !slices.Contains(calls[0], "-u") {
+		t.Errorf("cleared marker must unset the option, got %v", calls)
+	}
+}
+
+func TestAgentShipperRetriesUnmappedToolFloat(t *testing.T) {
+	a := &agentShipper{dir: privateDir(t), sess: "lab-mono", written: map[string]paneStatus{}, pending: map[string]paneStatus{}}
+	a.lastPoll = time.Now() // keep the backstop read out of the way
+	var calls [][]string
+	mapped := false
+	cfg := mirrorCfg(&calls)
+	cfg.LocalPanes = func() map[string]string {
+		if mapped {
+			return map[string]string{"%5": "%11"}
+		}
+		return map[string]string{}
+	}
+	stamped := func() bool {
+		return slices.ContainsFunc(calls, func(c []string) bool { return slices.Contains(c, "@bridge_tool_float") })
+	}
+
+	a.queue("%5|fish||||||||||1|")
+	a.flush(cfg, nil, 0, true)
+	if stamped() || len(a.pending) != 0 {
+		t.Fatalf("unmapped row must not stamp, calls = %v", calls)
+	}
+
+	mapped = true
+	a.lastApply = time.Now().Add(-unmappedRetryInterval)
+	a.flush(cfg, nil, 0, true)
+	if !stamped() {
+		t.Fatalf("calls = %v, want the retry to stamp @bridge_tool_float once mapped", calls)
+	}
+	if len(a.unmapped) != 0 || len(a.firstUnmapped) != 0 {
+		t.Errorf("a mapped pane must leave the retry set, got %v %v", a.unmapped, a.firstUnmapped)
+	}
+}
+
+func TestAgentShipperUnmappedRetryIsBounded(t *testing.T) {
+	a := &agentShipper{dir: privateDir(t), sess: "lab-mono", written: map[string]paneStatus{}, pending: map[string]paneStatus{}}
+	a.lastPoll = time.Now() // keep the backstop read out of the way
+	var calls [][]string
+	cfg := mirrorCfg(&calls)
+	cfg.LocalPanes = func() map[string]string { return map[string]string{} }
+
+	a.queue("%5|fish||||||||||1|")
+	a.flush(cfg, nil, 0, true)
+	a.lastApply = time.Now().Add(-unmappedRetryInterval)
+	a.flush(cfg, nil, 0, true)
+	if len(a.unmapped) != 1 {
+		t.Fatalf("a pane inside the window must keep retrying, unmapped = %v", a.unmapped)
+	}
+
+	a.firstUnmapped["%5"] = time.Now().Add(-unmappedRetryWindow - time.Second)
+	a.lastApply = time.Now().Add(-unmappedRetryInterval)
+	a.flush(cfg, nil, 0, true)
+	if len(a.unmapped) != 0 || len(a.pending) != 0 {
+		t.Errorf("a pane past the window must stop retrying, unmapped = %v pending = %v", a.unmapped, a.pending)
+	}
+}
+
+func TestAgentShipperExpiredUnmappedIsNotRetriedAgain(t *testing.T) {
+	a := &agentShipper{dir: privateDir(t), sess: "lab-mono", written: map[string]paneStatus{}, pending: map[string]paneStatus{}}
+	a.lastPoll = time.Now() // keep the backstop read out of the way
+	var calls [][]string
+	localCalls := 0
+	mapped := false
+	cfg := mirrorCfg(&calls)
+	cfg.LocalPanes = func() map[string]string {
+		localCalls++
+		if mapped {
+			return map[string]string{"%5": "%11"}
+		}
+		return map[string]string{}
+	}
+	row := "%5|fish||||||||||1|"
+
+	a.queue(row)
+	a.flush(cfg, nil, 0, true)
+	a.firstUnmapped["%5"] = time.Now().Add(-unmappedRetryWindow - time.Second)
+	a.lastApply = time.Now().Add(-unmappedRetryInterval)
+	a.flush(cfg, nil, 0, true)
+	if len(a.unmapped) != 0 || !a.expired["%5"] {
+		t.Fatalf("window must expire the pane, unmapped = %v expired = %v", a.unmapped, a.expired)
+	}
+
+	before := localCalls
+	a.queue(row)
+	a.lastApply = time.Now().Add(-unmappedRetryInterval)
+	a.flush(cfg, nil, 0, true)
+	if len(a.unmapped) != 0 || len(a.firstUnmapped) != 0 || len(a.pending) != 0 {
+		t.Errorf("an expired pane must not be retried again, unmapped = %v first = %v pending = %v", a.unmapped, a.firstUnmapped, a.pending)
+	}
+	if localCalls != before+1 {
+		t.Errorf("only the one queued stamp may list local panes, calls %d -> %d", before, localCalls)
+	}
+	a.lastApply = time.Now().Add(-unmappedRetryInterval)
+	a.flush(cfg, nil, 0, true)
+	if localCalls != before+1 {
+		t.Errorf("an idle flush must not fork LocalPanes again, calls %d -> %d", before, localCalls)
+	}
+
+	mapped = true
+	a.queue(row)
+	a.lastApply = time.Now().Add(-unmappedRetryInterval)
+	a.flush(cfg, nil, 0, true)
+	if a.expired["%5"] {
+		t.Errorf("a mapped pane must clear expired, got %v", a.expired)
+	}
+	if !slices.ContainsFunc(calls, func(c []string) bool { return slices.Contains(c, "@bridge_tool_float") }) {
+		t.Errorf("calls = %v, want the mapped row to stamp @bridge_tool_float", calls)
+	}
+}
+
+func TestAgentShipperNonToolFloatRowIsNotRetriedAndClearsExpired(t *testing.T) {
+	a := &agentShipper{dir: privateDir(t), sess: "lab-mono", written: map[string]paneStatus{}, pending: map[string]paneStatus{}}
+	a.lastPoll = time.Now()
+	var calls [][]string
+	cfg := mirrorCfg(&calls)
+	cfg.LocalPanes = func() map[string]string { return map[string]string{} }
+	a.expired = map[string]bool{"%5": true}
+
+	a.queue("%5|fish||||||||||0|")
+	a.flush(cfg, nil, 0, true)
+	if len(a.unmapped) != 0 || a.expired["%5"] {
+		t.Errorf("a non-tool-float row must not be retried and must clear expired, unmapped = %v expired = %v", a.unmapped, a.expired)
+	}
+}
+
+func TestAgentShipperRetryKeepsNewerPendingRow(t *testing.T) {
+	a := &agentShipper{pending: map[string]paneStatus{}}
+	a.noteUnmapped(paneStatus{pane: "%5", proc: "old", toolFloat: true})
+	a.pending["%5"] = paneStatus{pane: "%5", proc: "new"}
+	a.lastApply = time.Now().Add(-unmappedRetryInterval)
+	a.requeueUnmapped()
+	if got := a.pending["%5"].proc; got != "new" {
+		t.Errorf("pending row overwritten by a stale retry: %q", got)
+	}
+}
+
+func TestAgentShipperApplyPrunesRetryStateOfAbsentPanes(t *testing.T) {
+	a := &agentShipper{dir: privateDir(t), sess: "lab-mono", written: map[string]paneStatus{}}
+	var calls [][]string
+	cfg := mirrorCfg(&calls)
+	cfg.LocalPanes = func() map[string]string { return map[string]string{} }
+	a.noteUnmapped(paneStatus{pane: "%5", proc: "fish", toolFloat: true})
+	a.expired = map[string]bool{"%5": true}
+
+	a.apply(cfg, []paneStatus{{pane: "%6", proc: "fish"}})
+	if len(a.unmapped) != 0 || len(a.firstUnmapped) != 0 || len(a.expired) != 0 {
+		t.Errorf("retry state of an absent pane must be pruned, unmapped = %v first = %v expired = %v", a.unmapped, a.firstUnmapped, a.expired)
+	}
+}
+
+func TestAgentShipperApplyKeepsUnmappedEntryOfPresentPane(t *testing.T) {
+	a := &agentShipper{dir: privateDir(t), sess: "lab-mono", written: map[string]paneStatus{}}
+	var calls [][]string
+	cfg := mirrorCfg(&calls)
+	cfg.LocalPanes = func() map[string]string { return map[string]string{} }
+	row := paneStatus{pane: "%5", proc: "fish", toolFloat: true}
+	a.noteUnmapped(row)
+
+	a.apply(cfg, []paneStatus{row})
+	if _, ok := a.unmapped["%5"]; !ok {
+		t.Errorf("unmapped entry of a still-present pane must be kept, unmapped = %v", a.unmapped)
+	}
+	if _, ok := a.firstUnmapped["%5"]; !ok {
+		t.Errorf("firstUnmapped entry of a still-present pane must be kept, first = %v", a.firstUnmapped)
+	}
+}
+
+func TestAgentShipperApplyKeepsExpiredOfPresentPane(t *testing.T) {
+	a := &agentShipper{dir: privateDir(t), sess: "lab-mono", written: map[string]paneStatus{}}
+	var calls [][]string
+	cfg := mirrorCfg(&calls)
+	cfg.LocalPanes = func() map[string]string { return map[string]string{} }
+	a.expired = map[string]bool{"%5": true}
+
+	a.apply(cfg, []paneStatus{{pane: "%5", proc: "fish", toolFloat: true}})
+	if !a.expired["%5"] {
+		t.Errorf("expired mark of a still-present pane must be kept, expired = %v", a.expired)
+	}
+	if _, ok := a.unmapped["%5"]; ok {
+		t.Errorf("an expired pane must not be re-queued as unmapped, unmapped = %v", a.unmapped)
 	}
 }

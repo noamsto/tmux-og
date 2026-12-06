@@ -566,6 +566,22 @@ bridged window as agent-free. The bridge ships the remote's state instead:
   when the remote option goes away. Never `@og_sidebar`: a mirror pane that
   carried the real name would read as a local slot to `tmux-sidebar`. Its only
   reader is `tmux-apply-theme-colors`' sidebar border (see `status-bar.md`).
+- **`@bridge_tool_float` is the remote tool-float marker (#1436).**
+  `agentStatusFormat` reduces the remote's `@og_tool_float` to a presence bit
+  at the source (`#{?#{==:#{@og_tool_float},1},1,}`); the shipper keeps only the
+  exact `1` and stamps it as `@bridge_tool_float` on the local renderer pane
+  through `bridgePaneOptions` (unset when the remote option goes away). Never
+  `@og_tool_float`: that is the local name the float-aware nav gate and
+  `float-conf-assertions` own. The Ctrl-hjkl gate reads either option, so a
+  mirrored tool float keeps focus (`floats.md`). The renderer pane can appear
+  after the notification that carried the marker, and the remote value never
+  changes again, so `stamp` records rows whose remote pane has no local mapping
+  and `flush` re-queues them (250ms floor, 2s per pane from first unmapped,
+  never over a newer queued row) before leaving it to the 30s backstop. Only
+  tool-float rows are retried, and a pane whose window ran out is remembered in
+  `expired` so a later poll does not open a fresh window (a never-mapped pane,
+  e.g. an unselected window, would otherwise retry forever); a mapping or a
+  non-tool-float row clears it.
 - **Screen-scraped agents (pi, codex, cursor) cross the bridge too** (#635),
   on a second pane option: `agent-detect`'s `statefile.Writer` mirrors its
   verdict into `@agent_screen` (`"<state> <epoch> [name=count ...]"`) the same

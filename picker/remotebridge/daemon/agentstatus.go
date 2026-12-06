@@ -44,15 +44,17 @@ const agentStatusBackstopInterval = 30 * time.Second
 // @og_sidebar is the remote tmux-sidebar's view stamp; only the exact words
 // dash and images survive parsing, and it is pipe-stripped on the remote like
 // the crew trio so it cannot shift the row.
+// @og_tool_float is reduced to a presence bit at the source: only the exact
+// value 1 marks a tool float, and nothing else about it crosses.
 //
 // Unquoted: it is both a -F argument and a subscription format, and only the
 // call site knows which quoting each needs.
 const agentStatusFormat = "#{pane_id}|#{pane_current_command}|#{@claude_status}|#{@agent_screen}|#{@claude_issues}|" +
-	"#{s/[|]/ /:@crew_role}|#{s/[|]/ /:@crew_state}|#{s/[|]/ /:@crew_role_color}|#{?@claude_img_src,1,}|#{s/[|]/ /:@og_pane_agent}|#{s/[|]/ /:@og_sidebar}|#{@claude_task}"
+	"#{s/[|]/ /:@crew_role}|#{s/[|]/ /:@crew_state}|#{s/[|]/ /:@crew_role_color}|#{?@claude_img_src,1,}|#{s/[|]/ /:@og_pane_agent}|#{s/[|]/ /:@og_sidebar}|#{?#{==:#{@og_tool_float},1},1,}|#{@claude_task}"
 
 // agentStatusFields is agentStatusFormat's field count, shared with the test
 // fixture so the parser and the fixture cannot drift apart.
-const agentStatusFields = 12
+const agentStatusFields = 13
 
 const (
 	crewRoleMaxRunes  = 24
@@ -108,6 +110,9 @@ type paneStatus struct {
 	// sidebarView is the view the remote tmux-sidebar shows in this pane, "dash"
 	// or "images", "" for anything else.
 	sidebarView string
+	// toolFloat is the remote's @og_tool_float marker: this pane is a tool float,
+	// so the local renderer pane must keep focus on Ctrl-hjkl.
+	toolFloat bool
 
 	// screenState/screenTS/screenFlags mirror agent-detect's screen/<pane_id>
 	// file for a non-Claude agent (#635). screenFlags holds the raw
@@ -148,11 +153,12 @@ func parseAgentStatus(body string) []paneStatus {
 			crewColor: matching(cleanLabelValueExact(at(7), crewColorMaxRunes), crewColorRe),
 			imgSrc:    at(8) == "1",
 			treeAgent: matching(cleanLabelValueExact(at(9), agentNameMaxRunes), agentNameRe),
-			task:      at(11),
+			task:      at(12),
 		}
 		if v := at(10); v == "dash" || v == "images" {
 			row.sidebarView = v
 		}
+		row.toolFloat = at(11) == "1"
 		row.readStatus(at(2))
 		row.readScreen(at(3))
 		out = append(out, row)
@@ -225,7 +231,29 @@ type agentShipper struct {
 	// pane stays alive, and a pane re-seen carrying nothing must still unset an
 	// option the remote cleared (#895). Lazily initialised.
 	wasWritten map[string]bool
+
+	// unmapped holds rows whose remote pane had no local mapping when stamped,
+	// keyed by remote pane id. A float's renderer pane can land after the
+	// notification that carried its marker, and the value never changes again, so
+	// flush retries these for unmappedRetryWindow. firstUnmapped is when each was
+	// first seen unmapped, which bounds that retry. expired holds remote pane ids
+	// whose window ran out, so a later poll or notification for the same still
+	// unmapped pane does not start a fresh window; a mapping, or a row that is no
+	// longer a tool float, clears the entry. Only tool-float rows are retried.
+	// Lazily initialised.
+	unmapped      map[string]paneStatus
+	firstUnmapped map[string]time.Time
+	expired       map[string]bool
 }
+
+const (
+	// unmappedRetryWindow bounds how long a row with no local pane is retried
+	// before it is left to the next backstop read.
+	unmappedRetryWindow = 2 * time.Second
+	// unmappedRetryInterval floors the gap between two retries, so an idle loop
+	// does not fork LocalPanes on every wakeup.
+	unmappedRetryInterval = 250 * time.Millisecond
+)
 
 // queue records the row a %subscription-changed line carried. Pure: it is
 // called from dispatch, which may itself be running inside a reply reader's
@@ -242,6 +270,7 @@ func (a *agentShipper) queue(value string) {
 // Only the backstop half holds the whole remote pane set, so only it may reap —
 // see apply.
 func (a *agentShipper) flush(cfg Config, rt roundTrip, gen uint64, drained bool) {
+	a.requeueUnmapped()
 	if queuedApplyDue(len(a.pending), drained, a.lastApply) {
 		rows := make([]paneStatus, 0, len(a.pending))
 		for _, r := range a.pending {
@@ -260,6 +289,29 @@ func (a *agentShipper) flush(cfg Config, rt roundTrip, gen uint64, drained bool)
 		return
 	}
 	a.apply(cfg, parseAgentStatus(string(l.Data)))
+}
+
+// requeueUnmapped moves rows still waiting for a local pane back into pending,
+// never over a newer queued row, and drops those past unmappedRetryWindow.
+func (a *agentShipper) requeueUnmapped() {
+	if len(a.unmapped) == 0 || time.Since(a.lastApply) < unmappedRetryInterval {
+		return
+	}
+	now := time.Now()
+	for pane, r := range a.unmapped {
+		if now.Sub(a.firstUnmapped[pane]) > unmappedRetryWindow {
+			delete(a.unmapped, pane)
+			delete(a.firstUnmapped, pane)
+			if a.expired == nil {
+				a.expired = map[string]bool{}
+			}
+			a.expired[pane] = true
+			continue
+		}
+		if _, queued := a.pending[pane]; !queued {
+			a.pending[pane] = r
+		}
+	}
 }
 
 func newAgentShipper(localSess string, skew int64) *agentShipper {
@@ -312,6 +364,7 @@ func (a *agentShipper) apply(cfg Config, rows []paneStatus) {
 	if !ok {
 		return
 	}
+	a.pruneRetryState(rows)
 	// Reaping removes files; gate it the same way stamp gates writing them.
 	if !claudestatus.Ensure(a.dir) {
 		return
@@ -321,6 +374,31 @@ func (a *agentShipper) apply(cfg Config, rows []paneStatus) {
 			continue
 		}
 		a.forget(id)
+	}
+}
+
+// pruneRetryState drops the retry bookkeeping of remote panes absent from rows,
+// so a pane that vanished mid-window leaves nothing behind. rows must be the
+// whole remote pane set, as in apply.
+func (a *agentShipper) pruneRetryState(rows []paneStatus) {
+	present := make(map[string]bool, len(rows))
+	for _, r := range rows {
+		present[r.pane] = true
+	}
+	for pane := range a.unmapped {
+		if !present[pane] {
+			delete(a.unmapped, pane)
+		}
+	}
+	for pane := range a.firstUnmapped {
+		if !present[pane] {
+			delete(a.firstUnmapped, pane)
+		}
+	}
+	for pane := range a.expired {
+		if !present[pane] {
+			delete(a.expired, pane)
+		}
 	}
 }
 
@@ -344,8 +422,18 @@ func (a *agentShipper) stamp(cfg Config, rows []paneStatus) (map[string]bool, bo
 	for _, r := range rows {
 		localPane, ok := local[r.pane]
 		if !ok {
+			// Only a tool float's marker rides a value that never changes again;
+			// every other row is re-read by the next poll.
+			if !r.toolFloat {
+				delete(a.expired, r.pane)
+			} else if !a.expired[r.pane] {
+				a.noteUnmapped(r)
+			}
 			continue
 		}
+		delete(a.unmapped, r.pane)
+		delete(a.firstUnmapped, r.pane)
+		delete(a.expired, r.pane)
 		id := strings.TrimPrefix(localPane, "%")
 		live[id] = true
 		// Act only on a real change: rewriting an unchanged row would undo the
@@ -453,8 +541,21 @@ func (a *agentShipper) stamp(cfg Config, rows []paneStatus) (map[string]bool, bo
 	return live, true
 }
 
-// bridgePaneOptions maps each carried crew value, the carousel marker and the
-// sidebar view to the
+// noteUnmapped records a row for flush to retry, keeping the time it was first
+// seen unmapped.
+func (a *agentShipper) noteUnmapped(r paneStatus) {
+	if a.unmapped == nil {
+		a.unmapped = map[string]paneStatus{}
+		a.firstUnmapped = map[string]time.Time{}
+	}
+	a.unmapped[r.pane] = r
+	if _, ok := a.firstUnmapped[r.pane]; !ok {
+		a.firstUnmapped[r.pane] = time.Now()
+	}
+}
+
+// bridgePaneOptions maps each carried crew value, the carousel marker, the
+// sidebar view and the tool-float marker to the
 // daemon-owned @bridge_* option it is stamped into. The daemon never writes
 // @crew_* or @claude_img_src: those are the local names, and a mirror that
 // carried them would have a local tmux-og reading a remote pane's role as its
@@ -474,6 +575,12 @@ var bridgePaneOptions = []struct {
 		return ""
 	}},
 	{"@bridge_sidebar_view", func(r paneStatus) string { return r.sidebarView }},
+	{"@bridge_tool_float", func(r paneStatus) string {
+		if r.toolFloat {
+			return "1"
+		}
+		return ""
+	}},
 }
 
 // stampPaneOptions writes the carried values that moved onto one mirror pane, as

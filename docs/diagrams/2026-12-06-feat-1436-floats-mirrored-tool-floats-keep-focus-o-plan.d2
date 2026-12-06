@@ -1,0 +1,17 @@
+direction: down
+remote: "remote tmux" {
+  float: "tool float pane\n@og_tool_float=1\n(tool verb now stamps it)"
+}
+daemon: "bridge daemon" {
+  poll: "agentStatusFormat + exact-1 bit\n(changed)"
+  retry: "unmapped retry, 2s window\n(new)"
+  render: "local renderer pane\n@bridge_tool_float=1 (new)"
+}
+bind: "Ctrl-h/j/k/l bind\nfloating && (@og_tool_float || @bridge_tool_float)\n(changed)"
+stay: "no-op: focus stays"
+remote.float -> daemon.poll
+daemon.poll -> daemon.retry: "no local pane yet"
+daemon.retry -> daemon.render
+daemon.poll -> daemon.render: "mapped"
+daemon.render -> bind
+bind -> stay

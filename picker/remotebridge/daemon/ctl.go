@@ -370,8 +370,8 @@ func floatToolCommand(pane, win, tool, cwd string, toggle bool) string {
 	script := toolResolveScript(tool)
 	// -t <win>, not a bare set -p: the new pane is the window's active one,
 	// and this must not depend on which window the control client is on.
-	create := fmt.Sprintf("new-pane -t %s -c %s %s %s ; set -p -t %s @pane_label %s",
-		pane, cwd, flags, tmuxQuote("exec /bin/sh -c "+tmuxQuote(script)), win, tool)
+	create := fmt.Sprintf("new-pane -t %s -c %s %s %s ; set -p -t %s @pane_label %s ; set -p -t %s @og_tool_float 1",
+		pane, cwd, flags, tmuxQuote("exec /bin/sh -c "+tmuxQuote(script)), win, tool, win)
 	loop := floatLookup(tool)
 	act := "select-pane"
 	if toggle {
@@ -724,9 +724,9 @@ var verbs = map[string]verb{
 	// remote's own tmux-float-refit, which would then fight the mirror for
 	// authority over this float's geometry on the remote's next resize.
 	//
-	// Does not stamp @og_tool_float either: the mirrored local float is a
-	// daemon-made renderer pane that never sees the remote's pane options, so
-	// Ctrl-hjkl in a mirror keeps the untagged-float navigation (#1422).
+	// Stamps @og_tool_float on the remote float, as a local press does: the
+	// daemon carries it to the local renderer pane as @bridge_tool_float, which
+	// keeps Ctrl-hjkl inside the tool in a mirror (#1436).
 	//
 	// The press is a reuse gate, not a bare new-pane (#679): a second press for
 	// a tool whose float is already open focuses that float instead of stacking

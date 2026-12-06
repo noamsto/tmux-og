@@ -101,6 +101,25 @@ wait_active() {
 	[ ! -e "$OG_TMUX_DIR/kitty.log" ]
 }
 
+@test "a mirrored tool float (@bridge_tool_float only) keeps focus on every Ctrl-hjkl" {
+	make_float h
+	t set-option -p -t "$FLOAT" @bridge_tool_float 1
+	press C-h
+	[ "$(active)" = "$FLOAT" ]
+	press C-l
+	[ "$(active)" = "$FLOAT" ]
+	[ ! -e "$OG_TMUX_DIR/kitty.log" ]
+	t kill-pane -t "$RIGHT"
+	t kill-pane -t "$FLOAT"
+	make_float v
+	t set-option -p -t "$FLOAT" @bridge_tool_float 1
+	press C-k
+	[ "$(active)" = "$FLOAT" ]
+	press C-j
+	[ "$(active)" = "$FLOAT" ]
+	[ ! -e "$OG_TMUX_DIR/kitty.log" ]
+}
+
 @test "an unmarked float still exits to the tile visible beside it" {
 	make_float h
 	press C-h
