@@ -216,7 +216,7 @@ func sideRow(current bool) string {
 	// through used; a three-row one does not.
 	mtDrawn := "#[fg=#{@og_c_dim}]" + crewModelTier + " " + base
 	mtOf := func(lineW string) string {
-		return "#{?" + crewModelTierAny + ",#{?#{e|<=:" + fmtSum(lineW, "#{w:"+p.mtPlain+"}") + "," + inner + "}," + mtDrawn + ",},}"
+		return "#{?" + crewModelTierAny + ",#{?#{e|<:" + fmtSum(lineW, "#{w:"+p.mtPlain+"}") + "," + budgetFull + "}," + mtDrawn + ",},}"
 	}
 	// A space between the issue id and the chip only when both are drawn, so an
 	// id-only line 1 does not end in a stray separator.

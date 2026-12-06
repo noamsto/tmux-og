@@ -51,7 +51,9 @@ func TestSideStatusRowCrewPhase(t *testing.T) {
 		line1, line2 string
 	}{
 		{40, "ember neon·std dispatcher #1999", "X 3m ●●●●◉○ review 7/7"},
-		{34, "ember dispatcher #1999", "X 3m ●●●●◉○ review 7/7"},
+		{39, "ember neon·std dispatcher #1999", "X 3m ●●●●◉○ review 7/7"},
+		{38, "ember dispatcher #1999", "X 3m ●●●●◉○ review 7/7"},
+		{29, "ember #1999", "X 3m ●●●●◉○ review 7/7"},
 		{28, "ember #1999", "X 3m ●●●●◉○ review"},
 		{18, "ember #1999…", "X 3m ●●●●◉○"},
 		{14, "ember #…", "X 3m"},
@@ -71,6 +73,25 @@ func TestSideStatusRowCrewPhase(t *testing.T) {
 			t.Errorf("width %d line 3 = %q", c.width, got)
 		}
 		assertFrameColumn(t, f, c.width)
+	}
+}
+
+// A two-row card (identity only) drops model·tier before its PR chip loses a
+// cell, and at the same boundary as a three-row card.
+func TestSideStatusRowCrewModelTierTwoRow(t *testing.T) {
+	f := newSideFixture(t)
+	f.setW("0", "@crew_model_short", "neon")
+	f.setW("0", "@crew_tier", "std")
+	for w, want := range map[int]string{40: "ember neon·std dispatcher #1999", 39: "ember dispatcher #1999"} {
+		f.setWidth(w)
+		rows := f.entry(t, 0)
+		if len(rows) != 2 {
+			t.Fatalf("width %d: %d rows, want 2: %q", w, len(rows), rows)
+		}
+		if got := strings.TrimSpace(plain(rows[0])); got != want {
+			t.Errorf("width %d line 1 = %q, want %q", w, got, want)
+		}
+		assertFrameColumn(t, f, w)
 	}
 }
 
@@ -181,6 +202,12 @@ func TestSideStatusRowNoCrewOptionsIsUnchanged(t *testing.T) {
 	f.setW("0", "@window_claude_ago", "3m")
 	f.setW("2", "@window_icon_display", "Y")
 	f.zoom("1")
+	// A one-row window (nothing stamped) and a two-row one (an id alone).
+	f.run("new-window", "-d", "-t", "side:3")
+	f.run("new-window", "-d", "-t", "side:4")
+	f.setW("3", "@window_label_rest_long", " one")
+	f.setW("4", "@window_label_id", "#4")
+	f.setW("4", "@window_label_rest_long", " two")
 	for _, w := range []int{40, 28, 18} {
 		f.setWidth(w)
 		for _, prefixed := range []bool{true, false} {

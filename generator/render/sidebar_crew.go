@@ -87,7 +87,7 @@ func newCrewStatus(base, age, ageProbe, limit string) crewStatus {
 	gauge := "#{?" + fit(w1) + "," + gap(w0) + dim + cells.String() + ",}"
 	slot := "#{?" + crewAlertOpt + "," + alert + ",#{?" + crewSummaryOpt + "," + summary + ",#{?" + crewStepOpt + "," + gauge + ",}}}"
 	word := "#{?" + crewSummaryOpt + ",,#{?" + crewPhaseOpt + ",#{?" + fit(w2) + "," + base + gap(w1) + crewPhaseOpt + ",},}}"
-	ac := "#{?" + crewSummaryOpt + ",,#{?" + crewStepOpt + ",#{?" + crewACOpt + ",#{?" + fit(w3) + "," + gap(w2) + dim + crewACOpt + base + ",},},}}"
+	ac := "#{?" + crewSummaryOpt + ",,#{?" + crewStepOpt + ",#{?" + crewACOpt + ",#{?" + fit(w3) + "," + gap(w2) + dim + crewACOpt + ",},},}}"
 
 	return crewStatus{
 		drawn: icon + "#{?" + ageOn + "," + age + ",}" + sideZoom + slot + word + ac,
