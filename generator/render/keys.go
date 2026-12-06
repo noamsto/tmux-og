@@ -50,7 +50,7 @@ func mkFloat(w, h, x, y string) floatShape {
 	return floatShape{
 		flags:    base + " -A",
 		flagsNoA: base,
-		stamp:    fmt.Sprintf("set -p @float_geom '%s %s %s %s' \\; set -p remain-on-exit off", w, h, x, y),
+		stamp:    fmt.Sprintf("set -p @float_geom '%s %s %s %s' \\; set -p remain-on-exit off \\; set -p @og_tool_float 1", w, h, x, y),
 	}
 }
 

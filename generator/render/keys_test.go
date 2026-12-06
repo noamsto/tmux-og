@@ -31,9 +31,9 @@ func TestFloatNewPaneGuardEscapesInnerCommandOnly(t *testing.T) {
 	got := floatNewPaneGuard(f, "", `"echo hi" \; set -p @pane_label hi`)
 	want := `if-shell "tmux list-commands new-pane | grep -q -- -A" ` +
 		`"new-pane -x 96% -y 94% -X 2% -Y 3% -B heavy -A \"echo hi\" \; set -p @pane_label hi \; ` +
-		`set -p @float_geom '96% 94% 2% 3%' \; set -p remain-on-exit off" ` +
+		`set -p @float_geom '96% 94% 2% 3%' \; set -p remain-on-exit off \; set -p @og_tool_float 1" ` +
 		`"new-pane -x 96% -y 94% -X 2% -Y 3% -B heavy \"echo hi\" \; set -p @pane_label hi \; ` +
-		`set -p @float_geom '96% 94% 2% 3%' \; set -p remain-on-exit off"`
+		`set -p @float_geom '96% 94% 2% 3%' \; set -p remain-on-exit off \; set -p @og_tool_float 1"`
 	if got != want {
 		t.Fatalf("guard =\n%q\nwant\n%q", got, want)
 	}
@@ -59,6 +59,9 @@ func TestBridgedFloatToolsReuseTheirOwnLabel(t *testing.T) {
 		{"btop", btopBind(p), "btop"},
 		{"k9s", k9sBind(p), "k9s"},
 	} {
+		if !strings.Contains(tc.bind, "set -p @og_tool_float 1") {
+			t.Fatalf("%s: bind does not mark the float @og_tool_float: %q", tc.name, tc.bind)
+		}
 		if !strings.Contains(tc.bind, "set -p @pane_label "+tc.tool) {
 			t.Fatalf("%s: bind does not stamp @pane_label %s: %q", tc.name, tc.tool, tc.bind)
 		}
@@ -161,5 +164,14 @@ func TestBridgedFloatToolIsKeyPlusBody(t *testing.T) {
 func TestEnrichIconDefaultsPRGlyph(t *testing.T) {
 	if got := enrichIconDefaults["pr"]; got != "" {
 		t.Errorf(`enrichIconDefaults["pr"] = %U, want U+F407 (nf-oct-git_pull_request)`, []rune(got))
+	}
+}
+
+// The enrich card is not bridged, so TestBridgedFloatToolsReuseTheirOwnLabel
+// never sees it; it must still carry the marker Ctrl-hjkl keys on (#1422).
+func TestEnrichCardMarksToolFloat(t *testing.T) {
+	got := enrichCardBind(&config.Config{}, keysPaths())
+	if !strings.Contains(got, "set -p @og_tool_float 1") {
+		t.Fatalf("enrich card bind lacks @og_tool_float: %q", got)
 	}
 }
