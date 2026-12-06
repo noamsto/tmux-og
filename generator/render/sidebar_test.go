@@ -1677,3 +1677,58 @@ func TestSideStatusRowExpansionBudget(t *testing.T) {
 		t.Errorf("row expands %d bytes of format, want under %d: tmux abandons a format expansion that takes over 100 ms (FORMAT_TIME_LIMIT), which truncates the side-status row on a slow machine; this sums the bytes tmux expands as a deterministic stand-in for time; never measure a content row's width by expanding it a second time (#{w:...})", got, sideRowExpansionBudget)
 	}
 }
+
+// The active card's index is a reverse-video chip (bold, the card's own accent
+// colour); every other card keeps a plain index. The chip is as wide as the
+// plain index, so TestSideStatusRowIndexOnTopBorder's width math still holds.
+func TestSideStatusRowActiveIndexChip(t *testing.T) {
+	f := newSideFixture(t)
+	const chip = "#[reverse,bold] "
+	top := func(idx int) string {
+		for _, e := range f.entries(t) {
+			if e.idx == idx {
+				return e.raw[0]
+			}
+		}
+		t.Fatalf("window %d draws no rows", idx)
+		return ""
+	}
+	// 0 is a local worker, 1 a placed mirror, 2 a plain window.
+	for _, active := range []int{0, 1, 2} {
+		f.run("select-window", "-t", "side:"+strconv.Itoa(active))
+		for idx := range 3 {
+			got := top(idx)
+			has := strings.Contains(got, chip+strconv.Itoa(idx)+" #[noreverse,nobold]")
+			if idx == active && !has {
+				t.Errorf("active window %d: top rule lacks the index chip: %q", idx, got)
+			}
+			if idx != active && (has || strings.Contains(got, "reverse")) {
+				t.Errorf("window %d (active %d): inactive top rule carries the chip: %q", idx, active, got)
+			}
+		}
+	}
+}
+
+// A two-digit active index keeps the card at width: the fill subtracts the
+// chip's three-plus cells exactly.
+func TestSideStatusRowActiveIndexChipTwoDigits(t *testing.T) {
+	f := newSideFixture(t)
+	for i := 3; i <= 10; i++ {
+		f.run("new-window", "-d", "-t", "side:", "-n", "SENTINELNAME")
+	}
+	f.run("select-window", "-t", "side:10")
+	for _, e := range f.entries(t) {
+		if e.idx != 10 {
+			continue
+		}
+		top := plain(e.raw[0])
+		if !strings.HasSuffix(top, " 10 ━┓") {
+			t.Errorf("window 10 top rule = %q, want it to end ` 10 ━┓`", top)
+		}
+		if got, want := utf8.RuneCountInString(top), cfgWidth-1; got != want {
+			t.Errorf("window 10 top rule is %d cells, want %d: %q", got, want, top)
+		}
+		return
+	}
+	t.Fatal("window 10 draws no rows")
+}

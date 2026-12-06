@@ -203,6 +203,13 @@ func sideRow(current bool) string {
 	// probe charges it.
 	idxSeg := " #{window_index} "
 	idxW := "#{w:" + idxSeg + "}"
+	// The active card's index is a reverse-video chip in the border's colour
+	// (the crew colour when the card has one, else mauve): the same three cells,
+	// so idxW still charges the rule exactly.
+	idxDrawn := idxSeg
+	if current {
+		idxDrawn = "#[reverse#,bold]" + idxSeg + "#[noreverse#,nobold]"
+	}
 	iconProbe := "#{@window_icon_display}#{?#{@window_icon_display}, ,}"
 	iconDrawn := iconProbe + base
 	// The one-row title keeps one cell in hand: the clip replaces the last cell
@@ -251,7 +258,7 @@ func sideRow(current bool) string {
 	}
 	topRule := topOpen + border + margin + l +
 		"#{R:" + dash + ",#{e|-:#{e|-:#{side-status-width},5}," + idxW + "}}" +
-		idxSeg + dash + r + "#[norange]#[nl]"
+		idxDrawn + dash + r + "#[norange]#[nl]"
 	bottomRule := rangeOpen + border + margin + l2 +
 		"#{R:" + dash + ",#{e|-:#{side-status-width},4}}" + r2 + bottomEnd + "#[nl]"
 	three := "#{?#{&&:" + identity + "," + statusProbe + "}," +
