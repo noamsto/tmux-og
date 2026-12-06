@@ -20,17 +20,18 @@ func TestParseWindowLabels(t *testing.T) {
 	full := "@1|nova|#89b4fa|123|open|success|mergeable| PR #123|" +
 		"github|460|https://github.com/o/r/issues/460|https://github.com/o/r/pull/123|1|" +
 		"feat/460-card|/home/noams/wt/card|Card reads bridge state|Ship the card|" +
-		"approved|1|3/8|feat/985-x|1791968080-89470|github.com/o/r.git /home/noams/wt/card|GH #460| ship it"
+		"approved|1|3/8|feat/985-x|1791968080-89470|github.com/o/r.git /home/noams/wt/card|" +
+		"plan|2/5|3/7|blocked on review|did a thing|opus-4.7|high|GH #460| ship it"
 	// The remote's #{s/[|]/ /:…} has already run over positions 8-16, so a title
 	// that held a '|' arrives carrying a space and shifts nothing. Only the
 	// trailing @window_label_rest_long is unwrapped, where a '|' lands in itself.
-	piped := "@2|orbit|#[fg=red]|none|OPEN|success|unknown|||||||||a  piped title||||||||| a #[fg=red]title | with a pipe"
+	piped := "@2|orbit|#[fg=red]|none|OPEN|success|unknown|||||||||a  piped title|||||||||||||||| a #[fg=red]title | with a pipe"
 	if n := strings.Count(full, "|") + 1; n != windowLabelFields {
 		t.Fatalf("full fixture has %d fields, want %d", n, windowLabelFields)
 	}
 	// piped carries an extra '|' inside its trailing field on purpose, so it is
 	// counted the way the parser counts: everything past the last separator is
-	// field 18.
+	// the last field.
 	if n := len(strings.SplitN(piped, "|", windowLabelFields)); n != windowLabelFields {
 		t.Fatalf("piped fixture splits into %d fields, want %d", n, windowLabelFields)
 	}
@@ -61,6 +62,9 @@ func TestParseWindowLabels(t *testing.T) {
 		prReview: "approved", prAutoMerge: "1", prProgress: "3/8",
 		crewBranch: "feat/985-x", crewID: "1791968080-89470",
 		originDir: "/home/noams/wt/card", repo: "o/r",
+		crewPhase: "plan", crewPhaseStep: "2/5", crewAC: "3/7",
+		crewAlert: "blocked on review", crewSummary: "did a thing",
+		crewModelShort: "opus-4.7", crewTier: "high",
 		labelID: "GH #460", labelRest: " ship it",
 	}
 	if got[0] != want0 {
@@ -216,12 +220,12 @@ func TestWindowLabelValidation(t *testing.T) {
 	// The titles and the label segments are display text, so they strip markup
 	// and truncate where the identity fields above drop whole. Dropping a title
 	// for holding markup would regress what already ships.
-	for _, f := range []int{15, 16, 23, 24} {
+	for _, f := range []int{15, 16, 30, 31} {
 		if got := rowField(t, oneRow(t, f, "a #[fg=red]title"), f); got != "a title" {
 			t.Errorf("field %d: markup value = %q, want it stripped and kept", f, got)
 		}
 	}
-	for f, limit := range map[int]int{15: labelTitleMaxRunes, 16: labelTitleMaxRunes, 23: labelTextMaxRunes, 24: labelTitleMaxRunes} {
+	for f, limit := range map[int]int{15: labelTitleMaxRunes, 16: labelTitleMaxRunes, 30: labelTextMaxRunes, 31: labelTitleMaxRunes} {
 		got := []rune(rowField(t, oneRow(t, f, strings.Repeat("x", 300)), f))
 		if len(got) != limit {
 			t.Errorf("field %d capped to %d runes, want %d", f, len(got), limit)
@@ -231,7 +235,7 @@ func TestWindowLabelValidation(t *testing.T) {
 	// LocalTmux execs without a shell, so tmux's own args_parse would read this
 	// as a flag. The titles have no validator to fall back on, so this drop and
 	// the ';' one below are their only guard.
-	for _, f := range []int{15, 16, 23, 24} {
+	for _, f := range []int{15, 16, 30, 31} {
 		if got := rowField(t, oneRow(t, f, "-n oops"), f); got != "" {
 			t.Errorf("field %d: flag-shaped value = %q, want it dropped", f, got)
 		}
@@ -240,12 +244,12 @@ func TestWindowLabelValidation(t *testing.T) {
 	// A lone ';' is the separator apply joins its per-window sequence with:
 	// tmux fails the whole batch on it and drops every later option in the
 	// sequence. One *inside* a value is not a separator and is kept.
-	for _, f := range []int{1, 7, 15, 16, 23, 24} {
+	for _, f := range []int{1, 7, 15, 16, 26, 27, 30, 31} {
 		if got := rowField(t, oneRow(t, f, ";"), f); got != "" {
 			t.Errorf("field %d: lone ';' = %q, want it dropped", f, got)
 		}
 	}
-	if got := oneRow(t, 24, " a;b").labelRest; got != " a;b" {
+	if got := oneRow(t, 31, " a;b").labelRest; got != " a;b" {
 		t.Errorf("labelRest(%q) = %q, want it kept", " a;b", got)
 	}
 }
@@ -301,8 +305,22 @@ func rowField(t *testing.T, r labelRow, i int) string {
 	case 22:
 		return r.originDir
 	case 23:
-		return r.labelID
+		return r.crewPhase
 	case 24:
+		return r.crewPhaseStep
+	case 25:
+		return r.crewAC
+	case 26:
+		return r.crewAlert
+	case 27:
+		return r.crewSummary
+	case 28:
+		return r.crewModelShort
+	case 29:
+		return r.crewTier
+	case 30:
+		return r.labelID
+	case 31:
 		return r.labelRest
 	}
 	t.Fatalf("rowField: index %d is not mapped to a labelRow field", i)
@@ -489,5 +507,99 @@ func TestWindowLabelReviewAutoMergeProgress(t *testing.T) {
 		if got := oneRow(t, 19, c.in).prProgress; got != c.want {
 			t.Errorf("prProgress(%q) = %q, want %q", c.in, got, c.want)
 		}
+	}
+}
+
+func TestWindowLabelCrewStamps(t *testing.T) {
+	exact := []struct {
+		field int
+		name  string
+		ok    []string
+		bad   []string
+	}{
+		{23, "phase", []string{"plan", "in_review"}, []string{"Plan", "9x", "_a", "a-b", "#(id)", "#{x}", "a b", strings.Repeat("a", 17), "-n"}},
+		{24, "step", []string{"2/5", "10/12"}, []string{"2/", "a/b", "2/5/6", "#(id)", strings.Repeat("1", 4) + "/" + strings.Repeat("1", 4), " 2/5"}},
+		{25, "ac", []string{"3/7", "0/0"}, []string{"3-7", "x/1", "#{x}", "1/" + strings.Repeat("1", 16)}},
+		{28, "model", []string{"opus-4.7", "o1", "gpt_5.1"}, []string{"-opus", ".x", "a b", "#(id)", "#{m}", strings.Repeat("a", 25)}},
+		{29, "tier", []string{"high", "low"}, []string{"High", "h1", "#(id)", "a-b", strings.Repeat("a", 17)}},
+	}
+	for _, f := range exact {
+		for _, v := range f.ok {
+			if got := rowField(t, oneRow(t, f.field, v), f.field); got != v {
+				t.Errorf("%s(%q) = %q, want it kept", f.name, v, got)
+			}
+		}
+		for _, v := range f.bad {
+			if got := rowField(t, oneRow(t, f.field, v), f.field); got != "" {
+				t.Errorf("%s(%q) = %q, want it dropped", f.name, v, got)
+			}
+		}
+	}
+
+	// alert and summary are display text interpolated into a rendered format, so
+	// every '#' is deleted: neither '#(' nor '#{' may survive.
+	for _, field := range []int{26, 27} {
+		cases := []struct{ in, want string }{
+			{"blocked on review", "blocked on review"},
+			{"run #(rm -rf ~) now", "run (rm -rf ~) now"},
+			{"x #{@secret} y", "x {@secret} y"},
+			{"a ## b", "a  b"},
+			{"#;", ""},
+			{"#-n", ""},
+			{"#[fg=red]hi", "[fg=red]hi"},
+		}
+		for _, c := range cases {
+			if got := rowField(t, oneRow(t, field, c.in), field); got != c.want {
+				t.Errorf("field %d (%q) = %q, want %q", field, c.in, got, c.want)
+			}
+		}
+		if got := []rune(rowField(t, oneRow(t, field, strings.Repeat("x", 300)), field)); len(got) != labelTextMaxRunes {
+			t.Errorf("field %d capped to %d runes, want %d", field, len(got), labelTextMaxRunes)
+		}
+	}
+
+	// A pipe a remote wrapper turned into a space cannot shift the row.
+	row := oneRow(t, 26, "a  b")
+	if row.crewAlert != "a  b" || row.labelID != "" || row.labelRest != "" {
+		t.Errorf("row = %+v", row)
+	}
+}
+
+func TestLabelShipperCrewStampOptions(t *testing.T) {
+	reg := newRegistry()
+	reg.add("@1", "@101")
+	s := newLabelShipper()
+	var calls [][]string
+	cfg := mirrorCfg(&calls)
+
+	row := labelRow{
+		id: "@1", crewPhase: "plan", crewPhaseStep: "2/5", crewAC: "3/7",
+		crewAlert: "blocked", crewSummary: "did a thing",
+		crewModelShort: "opus-4.7", crewTier: "high",
+	}
+	s.apply(cfg, reg, []labelRow{row})
+	if len(calls) != 1 {
+		t.Fatalf("first pass = %d tmux calls, want one: %v", len(calls), calls)
+	}
+	first := strings.Join(calls[0], " ")
+	for opt, v := range map[string]string{
+		"@bridge_crew_phase": "plan", "@bridge_crew_phase_step": "2/5",
+		"@bridge_crew_ac": "3/7", "@bridge_crew_alert": "blocked",
+		"@bridge_crew_summary":     "did a thing",
+		"@bridge_crew_model_short": "opus-4.7", "@bridge_crew_tier": "high",
+	} {
+		if !strings.Contains(first, "set-option -w -t @101 "+opt+" "+v) {
+			t.Errorf("%s not stamped with %q: %q", opt, v, first)
+		}
+	}
+
+	row.crewAlert = ""
+	s.apply(cfg, reg, []labelRow{row})
+	want := []string{"set-option", "-w", "-t", "@101", "-u", "@bridge_crew_alert"}
+	if len(calls) != 2 {
+		t.Fatalf("cleared alert made %d tmux calls, want 2: %v", len(calls), calls)
+	}
+	if !reflect.DeepEqual(calls[1], want) {
+		t.Errorf("cleared alert wrote %v, want only %v", calls[1], want)
 	}
 }

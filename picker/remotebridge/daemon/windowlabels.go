@@ -46,41 +46,50 @@ const windowLabelFormat = "#{window_id}|#{@crew_name}|#{@crew_color}|#{@pr_numbe
 	"#{s/[|]/ /:@pr_review}|#{s/[|]/ /:@pr_auto_merge}|#{s/[|]/ /:@pr_check_progress}|" +
 	"#{s/[|]/ /:@crew_branch}|#{s/[|]/ /:@crew_id}|" +
 	"#{s/[|]/ /:@og_bridge_origin}|" +
+	"#{s/[|]/ /:@crew_phase}|#{s/[|]/ /:@crew_phase_step}|#{s/[|]/ /:@crew_ac}|#{s/[|]/ /:@crew_alert}|" +
+	"#{s/[|]/ /:@crew_summary}|#{s/[|]/ /:@crew_model_short}|#{s/[|]/ /:@crew_tier}|" +
 	"#{@window_label_id}|#{@window_label_rest_long}"
 
 // windowLabelFields is windowLabelFormat's field count, shared with the test
 // fixture so the parser and the fixture cannot drift apart.
-const windowLabelFields = 25
+const windowLabelFields = 32
 
 // labelRow is one remote window's carried label state, already sanitized and
 // validated. Comparable, so the unchanged-row check is a struct compare.
 type labelRow struct {
-	id            string // remote window id, @N
-	crewName      string
-	crewColor     string
-	prNumber      string
-	prState       string
-	prCheck       string
-	prMergeable   string
-	prPlain       string
-	issueProvider string
-	issueID       string
-	issueURL      string
-	prURL         string
-	prDraft       string
-	branch        string
-	dir           string // the remote's worktree || git_root, already resolved
-	issueTitle    string
-	prTitle       string
-	prReview      string
-	prAutoMerge   string
-	prProgress    string
-	crewBranch    string
-	crewID        string
-	originDir     string // the dir the remote's origin probe ran for; "" when unstamped
-	repo          string // owner/name, only when originDir equals dir
-	labelID       string
-	labelRest     string
+	id             string // remote window id, @N
+	crewName       string
+	crewColor      string
+	prNumber       string
+	prState        string
+	prCheck        string
+	prMergeable    string
+	prPlain        string
+	issueProvider  string
+	issueID        string
+	issueURL       string
+	prURL          string
+	prDraft        string
+	branch         string
+	dir            string // the remote's worktree || git_root, already resolved
+	issueTitle     string
+	prTitle        string
+	prReview       string
+	prAutoMerge    string
+	prProgress     string
+	crewBranch     string
+	crewID         string
+	originDir      string // the dir the remote's origin probe ran for; "" when unstamped
+	repo           string // owner/name, only when originDir equals dir
+	crewPhase      string
+	crewPhaseStep  string
+	crewAC         string
+	crewAlert      string // '#' deleted: safe to interpolate into a format
+	crewSummary    string // '#' deleted: safe to interpolate into a format
+	crewModelShort string
+	crewTier       string
+	labelID        string
+	labelRest      string
 }
 
 // bridgeLabelOptions maps each carried value to the daemon-owned @bridge_*
@@ -119,6 +128,13 @@ var bridgeLabelOptions = []struct {
 	{"@bridge_pr_check_progress", func(r labelRow) string { return r.prProgress }},
 	{"@bridge_label_id", func(r labelRow) string { return r.labelID }},
 	{"@bridge_label_rest_long", func(r labelRow) string { return r.labelRest }},
+	{"@bridge_crew_phase", func(r labelRow) string { return r.crewPhase }},
+	{"@bridge_crew_phase_step", func(r labelRow) string { return r.crewPhaseStep }},
+	{"@bridge_crew_ac", func(r labelRow) string { return r.crewAC }},
+	{"@bridge_crew_alert", func(r labelRow) string { return r.crewAlert }},
+	{"@bridge_crew_summary", func(r labelRow) string { return r.crewSummary }},
+	{"@bridge_crew_model_short", func(r labelRow) string { return r.crewModelShort }},
+	{"@bridge_crew_tier", func(r labelRow) string { return r.crewTier }},
 }
 
 const (
@@ -142,6 +158,12 @@ const (
 
 	reviewMaxRunes   = 17 // len("changes_requested")
 	progressMaxRunes = 16
+
+	crewPhaseMaxRunes     = 16
+	crewPhaseStepMaxRunes = 8
+	crewACMaxRunes        = 16
+	crewModelMaxRunes     = 24
+	crewTierMaxRunes      = 16
 )
 
 var (
@@ -169,6 +191,9 @@ var (
 
 	reviewRe   = regexp.MustCompile(`^(approved|changes_requested|review_required)$`)
 	progressRe = regexp.MustCompile(`^[0-9]+/[0-9]+$`)
+
+	crewPhaseRe = regexp.MustCompile(`^[a-z][a-z_]*$`)
+	crewModelRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 )
 
 // parseWindowLabels turns a windowLabelFormat reply body into one sanitized row
@@ -213,24 +238,31 @@ func parseWindowLabels(body string) []labelRow {
 			prPlain:     cleanLabelValue(at(7), labelTextMaxRunes),
 			// Identity fields drop rather than truncate; the two titles are
 			// display text and truncate. See cleanLabelValueExact.
-			issueProvider: matching(cleanLabelValueExact(at(8), providerMaxRunes), lowerWordRe),
-			issueID:       matching(cleanLabelValueExact(at(9), issueIDMaxRunes), issueIDRe),
-			issueURL:      matching(cleanLabelValueExact(at(10), urlMaxRunes), urlRe),
-			prURL:         matching(cleanLabelValueExact(at(11), urlMaxRunes), urlRe),
-			prDraft:       matching(cleanLabelValueExact(at(12), prDraftMaxRunes), prDraftRe),
-			branch:        matching(cleanLabelValueExact(at(13), branchMaxRunes), branchRe),
-			dir:           dir,
-			issueTitle:    cleanLabelValue(at(15), labelTitleMaxRunes),
-			prTitle:       cleanLabelValue(at(16), labelTitleMaxRunes),
-			prReview:      matching(cleanLabelValueExact(at(17), reviewMaxRunes), reviewRe),
-			prAutoMerge:   matching(cleanLabelValueExact(at(18), prDraftMaxRunes), prDraftRe),
-			prProgress:    matching(cleanLabelValueExact(at(19), progressMaxRunes), progressRe),
-			crewBranch:    matching(cleanLabelValueExact(at(20), crewBranchMaxRunes), crewBranchRe),
-			crewID:        matching(cleanLabelValueExact(at(21), crewIDMaxRunes), crewIDRe),
-			originDir:     originDir,
-			repo:          repo,
-			labelID:       cleanLabelValue(at(23), labelTextMaxRunes),
-			labelRest:     cleanLabelValue(at(24), labelTitleMaxRunes),
+			issueProvider:  matching(cleanLabelValueExact(at(8), providerMaxRunes), lowerWordRe),
+			issueID:        matching(cleanLabelValueExact(at(9), issueIDMaxRunes), issueIDRe),
+			issueURL:       matching(cleanLabelValueExact(at(10), urlMaxRunes), urlRe),
+			prURL:          matching(cleanLabelValueExact(at(11), urlMaxRunes), urlRe),
+			prDraft:        matching(cleanLabelValueExact(at(12), prDraftMaxRunes), prDraftRe),
+			branch:         matching(cleanLabelValueExact(at(13), branchMaxRunes), branchRe),
+			dir:            dir,
+			issueTitle:     cleanLabelValue(at(15), labelTitleMaxRunes),
+			prTitle:        cleanLabelValue(at(16), labelTitleMaxRunes),
+			prReview:       matching(cleanLabelValueExact(at(17), reviewMaxRunes), reviewRe),
+			prAutoMerge:    matching(cleanLabelValueExact(at(18), prDraftMaxRunes), prDraftRe),
+			prProgress:     matching(cleanLabelValueExact(at(19), progressMaxRunes), progressRe),
+			crewBranch:     matching(cleanLabelValueExact(at(20), crewBranchMaxRunes), crewBranchRe),
+			crewID:         matching(cleanLabelValueExact(at(21), crewIDMaxRunes), crewIDRe),
+			originDir:      originDir,
+			repo:           repo,
+			crewPhase:      matching(cleanLabelValueExact(at(23), crewPhaseMaxRunes), crewPhaseRe),
+			crewPhaseStep:  matching(cleanLabelValueExact(at(24), crewPhaseStepMaxRunes), progressRe),
+			crewAC:         matching(cleanLabelValueExact(at(25), crewACMaxRunes), progressRe),
+			crewAlert:      cleanLabelValue(neutralizeFormat(at(26)), labelTextMaxRunes),
+			crewSummary:    cleanLabelValue(neutralizeFormat(at(27)), labelTextMaxRunes),
+			crewModelShort: matching(cleanLabelValueExact(at(28), crewModelMaxRunes), crewModelRe),
+			crewTier:       matching(cleanLabelValueExact(at(29), crewTierMaxRunes), lowerWordRe),
+			labelID:        cleanLabelValue(at(30), labelTextMaxRunes),
+			labelRest:      cleanLabelValue(at(31), labelTitleMaxRunes),
 		})
 	}
 	return out
@@ -247,16 +279,17 @@ func parseWindowLabels(body string) []labelRow {
 // ("empty value", exit 1) and drops every later option in that sequence. A ';'
 // inside a value is not a separator and is kept.
 //
-// NOT format-safe, and no caller may assume it is: stripWindowName removes
-// '#[...]' markup but leaves '#{...}' and '#(...)' intact. Every consumer of
+// NOT format-safe by itself: stripWindowName removes '#[...]' markup but leaves
+// '#{...}' and '#(...)' intact. Only a value passed through neutralizeFormat
+// first (crewAlert, crewSummary) is safe to interpolate into a rendered format.
+// Every consumer of
 // the values this cleaner produces reads them as plain text — the enrich card
 // via `show-options -w` stdout, then Go string rendering — so a remote-supplied
 // title carrying '#(cmd)' can only garble a display today. Interpolate one into
 // a rendered tmux format and that becomes command execution on the LOCAL host,
 // off a remote-controlled value: a genuine remote-to-local crossing, not the
 // garbling this currently is. A future consumer that needs a format-safe value
-// must double every '#' itself (the @window_bridge_name dialect) rather than
-// assume this did it.
+// must call neutralizeFormat itself rather than assume this did it.
 func cleanLabelValue(v string, maxRunes int) string {
 	v = stripWindowName(v)
 	if strings.HasPrefix(v, "-") || v == ";" {
@@ -267,6 +300,13 @@ func cleanLabelValue(v string, maxRunes int) string {
 		return string(r[:maxRunes])
 	}
 	return v
+}
+
+// neutralizeFormat deletes every '#', the only byte that opens '#(…)', '#{…}'
+// or '#[…]' in a tmux format. Delete before cleanLabelValue so '#;' and '#-n'
+// collapse to a value its whole-value drops then reject.
+func neutralizeFormat(v string) string {
+	return strings.ReplaceAll(v, "#", "")
 }
 
 // cleanLabelValueExact rejects where cleanLabelValue repairs: it shares the
@@ -391,7 +431,7 @@ func (s *labelShipper) flush(cfg Config, reg *registry, rt roundTrip, gen uint64
 // apply stamps the rows whose values moved, and reports whether any did.
 //
 // A bare mirror's FIRST pass counts as changed: seen is false, so the row
-// compare cannot fire and the window gets twenty-one `-u` for a row carrying
+// compare cannot fire and the window gets one `-u` per option for a row carrying
 // nothing, forcing one reflow at daemon start.
 func (s *labelShipper) apply(cfg Config, reg *registry, rows []labelRow) (changed bool) {
 	for _, r := range rows {
