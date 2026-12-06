@@ -577,7 +577,11 @@ bridged window as agent-free. The bridge ships the remote's state instead:
   after the notification that carried the marker, and the remote value never
   changes again, so `stamp` records rows whose remote pane has no local mapping
   and `flush` re-queues them (250ms floor, 2s per pane from first unmapped,
-  never over a newer queued row) before leaving it to the 30s backstop.
+  never over a newer queued row) before leaving it to the 30s backstop. Only
+  tool-float rows are retried, and a pane whose window ran out is remembered in
+  `expired` so a later poll does not open a fresh window (a never-mapped pane,
+  e.g. an unselected window, would otherwise retry forever); a mapping or a
+  non-tool-float row clears it.
 - **Screen-scraped agents (pi, codex, cursor) cross the bridge too** (#635),
   on a second pane option: `agent-detect`'s `statefile.Writer` mirrors its
   verdict into `@agent_screen` (`"<state> <epoch> [name=count ...]"`) the same

@@ -236,9 +236,14 @@ type agentShipper struct {
 	// keyed by remote pane id. A float's renderer pane can land after the
 	// notification that carried its marker, and the value never changes again, so
 	// flush retries these for unmappedRetryWindow. firstUnmapped is when each was
-	// first seen unmapped, which bounds that retry. Lazily initialised.
+	// first seen unmapped, which bounds that retry. expired holds remote pane ids
+	// whose window ran out, so a later poll or notification for the same still
+	// unmapped pane does not start a fresh window; a mapping, or a row that is no
+	// longer a tool float, clears the entry. Only tool-float rows are retried.
+	// Lazily initialised.
 	unmapped      map[string]paneStatus
 	firstUnmapped map[string]time.Time
+	expired       map[string]bool
 }
 
 const (
@@ -297,6 +302,10 @@ func (a *agentShipper) requeueUnmapped() {
 		if now.Sub(a.firstUnmapped[pane]) > unmappedRetryWindow {
 			delete(a.unmapped, pane)
 			delete(a.firstUnmapped, pane)
+			if a.expired == nil {
+				a.expired = map[string]bool{}
+			}
+			a.expired[pane] = true
 			continue
 		}
 		if _, queued := a.pending[pane]; !queued {
@@ -387,11 +396,18 @@ func (a *agentShipper) stamp(cfg Config, rows []paneStatus) (map[string]bool, bo
 	for _, r := range rows {
 		localPane, ok := local[r.pane]
 		if !ok {
-			a.noteUnmapped(r)
+			// Only a tool float's marker rides a value that never changes again;
+			// every other row is re-read by the next poll.
+			if !r.toolFloat {
+				delete(a.expired, r.pane)
+			} else if !a.expired[r.pane] {
+				a.noteUnmapped(r)
+			}
 			continue
 		}
 		delete(a.unmapped, r.pane)
 		delete(a.firstUnmapped, r.pane)
+		delete(a.expired, r.pane)
 		id := strings.TrimPrefix(localPane, "%")
 		live[id] = true
 		// Act only on a real change: rewriting an unchanged row would undo the
