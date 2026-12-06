@@ -58,7 +58,16 @@ func TestUnregisterResizeNudgePlaced(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg, calls := placedNudgeCfg(tc.out, tc.err)
+			var read []string
+			out := cfg.LocalTmuxOut
+			cfg.LocalTmuxOut = func(args ...string) (string, error) {
+				read = args
+				return out(args...)
+			}
 			unregisterResizeNudge(cfg)
+			if want := []string{"list-windows", "-t", "$4", "-F", hostWindowsFormat}; !reflect.DeepEqual(read, want) {
+				t.Errorf("read = %v, want the hub-scoped %v", read, want)
+			}
 			if !reflect.DeepEqual(*calls, tc.want) {
 				t.Errorf("calls = %v, want %v", *calls, tc.want)
 			}

@@ -159,6 +159,9 @@ func mirrorPaneRows(cfg Config) (live, deadRenderer map[string]bool, ok bool) {
 	if cfg.LocalTmuxOut == nil {
 		return nil, nil, false
 	}
+	if cfg.Placed {
+		return placedMirrorPaneRows(cfg)
+	}
 	out, err := cfg.LocalTmuxOut("list-panes", "-s", "-t", cfg.target(), "-F", mirrorPaneListFormat)
 	if err != nil {
 		return nil, nil, false
@@ -169,19 +172,57 @@ func mirrorPaneRows(cfg Config) (live, deadRenderer map[string]bool, ok bool) {
 		if len(f) != 4 || !strings.HasPrefix(f[0], "@") {
 			continue
 		}
-		live[f[0]] = true
-		// Keyed on @bridge_pane being set, not on the pane merely being dead. A
-		// mirror window can hold a float this daemon never created (prefix +
-		// b/k/I, and ^o's remote picker), remain-on-exit keeps that float's
-		// corpse too, and it is not ours to reap — rebuilding the window on its
-		// death drops the user's float. @bridge_pane is the daemon's own stamp,
-		// written only on panes it spawned as renderers, and it survives
-		// respawn-pane -k.
-		if f[2] == "1" && f[3] != "" {
-			deadRenderer[f[0]] = true
-		}
+		noteMirrorPane(live, deadRenderer, f)
 	}
 	return live, deadRenderer, true
+}
+
+// placedMirrorPaneListFormat is mirrorPaneListFormat for a placed daemon, whose
+// windows may sit in any session: the session id leads so the hub's presence
+// can be told, and the sock goes last because a socket path may hold '|'.
+const placedMirrorPaneListFormat = "#{session_id}|" + mirrorPaneListFormat + "|#{@bridge_sock}"
+
+// placedMirrorPaneRows is mirrorPaneRows over every session of the server,
+// keeping the panes of windows stamped with this daemon's socket. A listing
+// with no row for the hub is a failed one, as in placedWindowSet.
+func placedMirrorPaneRows(cfg Config) (live, deadRenderer map[string]bool, ok bool) {
+	out, err := cfg.LocalTmuxOut("list-panes", "-a", "-F", placedMirrorPaneListFormat)
+	if err != nil {
+		return nil, nil, false
+	}
+	live, deadRenderer = map[string]bool{}, map[string]bool{}
+	hub := false
+	for line := range strings.SplitSeq(strings.TrimSpace(out), "\n") {
+		f := strings.SplitN(strings.TrimSpace(line), "|", 6)
+		if len(f) != 6 || !strings.HasPrefix(f[1], "@") {
+			continue
+		}
+		hub = hub || f[0] == cfg.LocalTarget
+		if f[5] != cfg.SockPath {
+			continue
+		}
+		noteMirrorPane(live, deadRenderer, f[1:5])
+	}
+	if !hub {
+		return nil, nil, false
+	}
+	return live, deadRenderer, true
+}
+
+// noteMirrorPane records one mirrorPaneListFormat row (window, pane, dead,
+// @bridge_pane) into the live and dead-renderer sets.
+func noteMirrorPane(live, deadRenderer map[string]bool, f []string) {
+	live[f[0]] = true
+	// Keyed on @bridge_pane being set, not on the pane merely being dead. A
+	// mirror window can hold a float this daemon never created (prefix +
+	// b/k/I, and ^o's remote picker), remain-on-exit keeps that float's
+	// corpse too, and it is not ours to reap — rebuilding the window on its
+	// death drops the user's float. @bridge_pane is the daemon's own stamp,
+	// written only on panes it spawned as renderers, and it survives
+	// respawn-pane -k.
+	if f[2] == "1" && f[3] != "" {
+		deadRenderer[f[0]] = true
+	}
 }
 
 // deadRendererStrikes caps how many times one mirror is rebuilt for a dead

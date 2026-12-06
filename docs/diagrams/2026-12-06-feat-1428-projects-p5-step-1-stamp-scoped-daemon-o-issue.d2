@@ -1,0 +1,23 @@
+direction: down
+
+moved: "mirror @W moved out of hub\n(hand move today; P5 hide later)" { class: accent }
+
+daemon: "placed daemon (--into \$N)" {
+  direction: down
+  sweep: "windowSweeper.sweep\n(1 s, per stream line)"
+  rows: "mirrorPaneRows / localWindowSet\nlist-panes -s -t hub" { class: warn }
+  heal: "healLostWindows -> retireMirror\nkill-window @W"
+  create: "createMirrorWindow\nnew-window in hub"
+  own: "ownWindows -> hostWindows\nlist-windows -t hub" { class: warn }
+  teardown: "teardown: killOwnWindows\n(pin-gated)"
+  vanish: "hub killed: localSessionVanished\nskips every kill" { class: warn }
+}
+
+moved -> daemon.sweep: "next stream line"
+daemon.sweep -> daemon.rows
+daemon.rows -> daemon.heal: "@W absent = lost"
+daemon.heal -> daemon.create: "rebuilt within 1-4 s" { class: warn }
+daemon.teardown -> daemon.own
+daemon.own -> leak: "@W never listed"
+daemon.vanish -> leak
+leak: "@W outlives its daemon\n(remain-on-exit corpse)" { class: warn }

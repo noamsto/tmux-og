@@ -327,3 +327,67 @@ func TestFilteredAddWindowMirrorsOnlyASelectedWindow(t *testing.T) {
 		})
 	}
 }
+
+// A placed daemon's windows can sit in any session, so the pane listing is
+// server-wide and filtered on the sock stamp; another daemon's panes and the
+// user's local ones never count as ours.
+func TestMirrorPaneRowsPlacedIsStampScoped(t *testing.T) {
+	const format = "#{session_id}|#{window_id}|#{pane_id}|#{pane_dead}|#{@bridge_pane}|#{@bridge_sock}"
+	cfgFor := func(rows string, argv *[]string) Config {
+		return Config{
+			LocalSess:   "host-sess",
+			LocalTarget: "$4",
+			Placed:      true,
+			SockPath:    "/s|x",
+			LocalTmuxOut: func(args ...string) (string, error) {
+				*argv = args
+				return rows, nil
+			},
+		}
+	}
+
+	var argv []string
+	cfg := cfgFor(strings.Join([]string{
+		"$4|@2|%1|0|%r1|/s|x",
+		"$7|@3|%2|1|%r2|/s|x",
+		"$7|@3|%3|1||/s|x",
+		"$7|@8|%4|1|%r4|/other",
+		"$4|@1|%5|0||",
+	}, "\n")+"\n", &argv)
+	live, dead, ok := mirrorPaneRows(cfg)
+	if !ok {
+		t.Fatal("mirrorPaneRows reported the listing unreadable")
+	}
+	if want := map[string]bool{"@2": true, "@3": true}; !reflect.DeepEqual(live, want) {
+		t.Errorf("live = %v, want own windows only %v", live, want)
+	}
+	if want := map[string]bool{"@3": true}; !reflect.DeepEqual(dead, want) {
+		t.Errorf("deadRenderer = %v, want only the own dead renderer %v", dead, want)
+	}
+	if want := []string{"list-panes", "-a", "-F", format}; !reflect.DeepEqual(argv, want) {
+		t.Errorf("asked %v, want %v", argv, want)
+	}
+
+	cfg = cfgFor("$7|@3|%2|1|%r2|/s|x\n", &argv)
+	if _, _, ok := mirrorPaneRows(cfg); ok {
+		t.Error("a listing without a hub-session row was taken as complete")
+	}
+}
+
+func TestMirrorPaneRowsDedicatedUnchanged(t *testing.T) {
+	var argv []string
+	cfg := Config{
+		LocalSess: "host-sess",
+		LocalTmuxOut: func(args ...string) (string, error) {
+			argv = args
+			return "@1|%0|0|%0\n@2|%1|1|%1\n", nil
+		},
+	}
+	live, dead, ok := mirrorPaneRows(cfg)
+	if !ok || !reflect.DeepEqual(live, map[string]bool{"@1": true, "@2": true}) || !reflect.DeepEqual(dead, map[string]bool{"@2": true}) {
+		t.Errorf("mirrorPaneRows = (%v, %v, %v)", live, dead, ok)
+	}
+	if want := []string{"list-panes", "-s", "-t", "host-sess", "-F", mirrorPaneListFormat}; !reflect.DeepEqual(argv, want) {
+		t.Errorf("asked %v, want %v", argv, want)
+	}
+}
