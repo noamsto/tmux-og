@@ -53,3 +53,12 @@ func TestScriptErrorKeepsCauseWithoutTimeout(t *testing.T) {
 		t.Errorf("err = %v", err)
 	}
 }
+
+func TestScriptErrorKeepsCauseOnCancel(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	err := scriptErr(ctx, "ssh lab", remoteScriptTimeout, "", errors.New("signal: killed"))
+	if strings.Contains(err.Error(), "no answer within") || !strings.Contains(err.Error(), "signal: killed") {
+		t.Errorf("err = %v", err)
+	}
+}

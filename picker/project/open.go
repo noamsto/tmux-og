@@ -448,7 +448,7 @@ func (o *opener) remote(ctx context.Context, host, script string) (string, error
 // scriptErr words a failed script run. A deadline kill surfaces as "signal: killed", which hides that
 // the host simply did not answer.
 func scriptErr(ctx context.Context, prefix string, timeout time.Duration, stderr string, err error) error {
-	if ctx.Err() != nil {
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		return fmt.Errorf("%s: no answer within %s: %s", prefix, timeout, clean(stderr))
 	}
 	return fmt.Errorf("%s: %w: %s", prefix, err, clean(stderr))

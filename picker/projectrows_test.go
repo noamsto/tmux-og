@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -396,5 +397,15 @@ func TestProjectRowConfiguredStaleHostKeepsDimChip(t *testing.T) {
 	hub := itemFor(buildSessionItems(nil, hubSnap(), nil, "dark", false, ""), "hub")
 	if !strings.Contains(hub.display, "\033[2m"+hostColorFunc(nil)("lab")+"lab\033[0m") {
 		t.Errorf("stale configured host lacks a dim chip: %q", hub.display)
+	}
+}
+
+func TestProjectRowUnreadableConfigKeepsRemoteChips(t *testing.T) {
+	useProjectCache(t)
+	seedCache("lab", project.CacheOK, 0, false, project.Drift{Known: true}, "main", project.Window{Session: "s", WindowID: "@1"})
+	loadProjectConfig = func() (project.Config, error) { return project.Config{}, errors.New("broken") }
+	hub := itemFor(buildSessionItems(nil, hubSnap(), nil, "dark", false, ""), "hub")
+	if !strings.Contains(hub.plain, "lab") {
+		t.Errorf("hub row lacks remote chip: %q", hub.plain)
 	}
 }

@@ -37,11 +37,9 @@ type projectView struct {
 // no cache holds gets an empty view in state idle.
 func loadProjectViews(keys []string) map[string]projectView {
 	caches := readProjectCaches()
-	// An unreadable config shows only local chips: a cache of a host no longer configured is a ghost.
-	cfg, err := loadProjectConfig()
-	if err != nil {
-		cfg = project.Config{}
-	}
+	// A cache of a host no longer configured is a ghost. A broken config disables the filter: treating it
+	// as empty would blank every remote chip.
+	cfg, cfgErr := loadProjectConfig()
 	remotes := cfg.RemoteHosts()
 	now := time.Now()
 	views := make(map[string]projectView, len(keys))
@@ -49,7 +47,7 @@ func loadProjectViews(keys []string) map[string]projectView {
 		v := projectView{state: "idle"}
 		live, reachable := false, false
 		for _, hc := range caches {
-			if hc.Host != project.LocalHost && !slices.Contains(remotes, hc.Host) {
+			if cfgErr == nil && hc.Host != project.LocalHost && !slices.Contains(remotes, hc.Host) {
 				continue
 			}
 			i := indexSnapshot(hc.Snapshots, key)
