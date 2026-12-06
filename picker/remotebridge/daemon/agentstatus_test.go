@@ -1052,3 +1052,19 @@ func TestAgentShipperApplyKeepsUnmappedEntryOfPresentPane(t *testing.T) {
 		t.Errorf("firstUnmapped entry of a still-present pane must be kept, first = %v", a.firstUnmapped)
 	}
 }
+
+func TestAgentShipperApplyKeepsExpiredOfPresentPane(t *testing.T) {
+	a := &agentShipper{dir: privateDir(t), sess: "lab-mono", written: map[string]paneStatus{}}
+	var calls [][]string
+	cfg := mirrorCfg(&calls)
+	cfg.LocalPanes = func() map[string]string { return map[string]string{} }
+	a.expired = map[string]bool{"%5": true}
+
+	a.apply(cfg, []paneStatus{{pane: "%5", proc: "fish", toolFloat: true}})
+	if !a.expired["%5"] {
+		t.Errorf("expired mark of a still-present pane must be kept, expired = %v", a.expired)
+	}
+	if _, ok := a.unmapped["%5"]; ok {
+		t.Errorf("an expired pane must not be re-queued as unmapped, unmapped = %v", a.unmapped)
+	}
+}
