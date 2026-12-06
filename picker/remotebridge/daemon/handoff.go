@@ -10,8 +10,8 @@ import (
 	"strings"
 )
 
-// handoffEntry is one validated prdash worktree hand-off: mode is "switch" or
-// "create" (wt switch -c), pr is 0 for an issue or a repo.
+// handoffEntry is one validated prdash worktree hand-off: mode is "switch",
+// "create" (wt switch -c) or "focus" (og focus), pr is 0 for an issue or a repo.
 type handoffEntry struct {
 	repo, mode, target string
 	pr                 int
@@ -112,12 +112,17 @@ func parseHandoffLine(line string) (handoffEntry, error) {
 		mode = "switch"
 	case len(w.Args) == 3 && w.Args[0] == "switch" && w.Args[1] == "-c" && w.Kind == "issue":
 		mode = "create"
+	case len(w.Args) == 3 && w.Args[0] == "focus" && w.Kind == "pr" && w.Args[1] == w.Repo:
+		mode = "focus"
+	case len(w.Args) == 2 && w.Args[0] == "focus" && w.Kind == "repo" && w.Args[1] == w.Repo:
+		// A repo focus names the repo, not a ref: its args end in the repo.
+		mode = "focus"
 	default:
 		// A user-configured switch action with extra flags lands here; naming
 		// the args tells them which action to simplify.
 		return handoffEntry{}, fmt.Errorf("unexpected args %q", w.Args)
 	}
-	if w.Args[len(w.Args)-1] != w.Target {
+	if (mode != "focus" || w.Kind != "repo") && w.Args[len(w.Args)-1] != w.Target {
 		return handoffEntry{}, fmt.Errorf("args %q do not end in target %q", w.Args, w.Target)
 	}
 	if !validHandoffTarget(w.Target, w.Kind, w.PR) {
@@ -158,12 +163,16 @@ func validHandoffTarget(t, kind string, pr int) bool {
 // repos root; a case-insensitive match because prdash spells the repo as GitHub
 // or the user typed it. A PR whose branch this checkout has neither locally nor
 // on origin opens as pr:<N>, prdash's own standalone rule applied where the
-// checkout is. A failure holds the float open long enough to read.
+// checkout is. A focus entry runs og focus on the absolute main checkout (the
+// parent of the git common dir): og resolves owner/repo only through a project
+// snapshot a remote may lack, or an absolute path to a main checkout, never a
+// linked worktree. Only create and switch entries need wt, so a host without
+// it still serves focus entries (which need og). A failure holds the float
+// open long enough to read.
 const handoffScript = "p=$(tmux show-environment -g PATH 2>/dev/null); " +
 	"case $p in PATH=?*) PATH=${p#*=}:$PATH; export PATH;; esac; " +
 	"b=$(tmux show-environment -g BROWSER 2>/dev/null); " +
 	"case $b in BROWSER=?*) BROWSER=${b#*=}; export BROWSER;; esac; " +
-	"if ! command -v wt >/dev/null 2>&1; then echo tmux-og: wt is not on PATH on this host; sleep 5; exit; fi; " +
 	"root=${PRDASH_REPOS_ROOT:-$HOME/git}; fail=0; " +
 	"while [ -n \"$1\" ]; do " +
 	"repo=$1 mode=$2 target=$3 pr=$4; shift 4; " +
@@ -173,11 +182,17 @@ const handoffScript = "p=$(tmux show-environment -g PATH 2>/dev/null); " +
 	"case $o in *[@/]github.com[:/]\"$want\") dir=$c; break;; esac; " +
 	"done; " +
 	"if [ -z \"$dir\" ]; then echo \"tmux-og: no checkout of $repo here or at $root/$repo\"; fail=1; continue; fi; " +
+	"if [ \"$mode\" != focus ] && ! command -v wt >/dev/null 2>&1; then echo tmux-og: wt is not on PATH on this host; fail=1; continue; fi; " +
 	"if [ \"$mode\" = create ]; then wt -C \"$dir\" switch -c \"$target\" || fail=1; continue; fi; " +
 	"case $target in pr:*) ;; *) " +
 	"if [ \"$pr\" != 0 ] && ! git -C \"$dir\" rev-parse --verify --quiet \"refs/heads/$target\" >/dev/null && " +
 	"! git -C \"$dir\" rev-parse --verify --quiet \"refs/remotes/origin/$target\" >/dev/null; then target=pr:$pr; fi;; " +
 	"esac; " +
+	"if [ \"$mode\" = focus ]; then " +
+	"if ! command -v og >/dev/null 2>&1; then echo tmux-og: og is not on PATH on this host; fail=1; continue; fi; " +
+	"gd=$(git -C \"$dir\" rev-parse --path-format=absolute --git-common-dir 2>/dev/null); " +
+	"case $gd in /*/.git) top=${gd%/.git};; *) echo \"tmux-og: no main checkout for $repo at $dir\"; fail=1; continue;; esac; " +
+	"if [ \"$target\" = ^ ]; then og focus \"$top\" || fail=1; else og focus \"$top\" \"$target\" || fail=1; fi; continue; fi; " +
 	"wt -C \"$dir\" switch \"$target\" || fail=1; " +
 	"done; " +
 	"[ \"$fail\" = 0 ] || sleep 5"
