@@ -768,8 +768,8 @@ func readClients(localTmuxArgv []string, localSess string) []clientDims {
 // content dims. A placed host session's current window may be a local one or
 // another daemon's mirror, and its own windows may all sit outside the hub, so
 // a non-empty ownSock reads the first window stamped with it, server-wide,
-// instead. Returns 0,0 if the session doesn't exist yet or the
-// query fails.
+// instead. Returns 0,0 if the session doesn't exist yet (placed: if no own
+// window exists anywhere) or the query fails.
 func sessionWinSize(localTmuxArgv []string, target, ownSock string) (int, int) {
 	if ownSock != "" {
 		out, err := exec.Command(localTmuxArgv[0], append(append([]string{}, localTmuxArgv[1:]...), //nolint:gosec // argv is fixed or config-derived and exec'd directly, no shell

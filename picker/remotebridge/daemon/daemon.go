@@ -1376,10 +1376,10 @@ func runMirror(cfg Config) error {
 	var sessionGone sessionGoneTracker
 	// localSessionVanished records that this run is ending because the local
 	// mirror session is gone (the tick's strikes; a placed teardown also asks
-	// once itself). teardown then leaves the session name alone — it
-	// belongs to nobody now, and a reopen that recreated it in the gap must not
-	// have the fresh session killed out from under it. A placed run still kills
-	// its registry windows left in other sessions.
+	// the pin and has-session itself). teardown then leaves the session name
+	// alone — it belongs to nobody now, and a reopen that recreated it in the
+	// gap must not have the fresh session killed out from under it. A placed
+	// run still kills its registry windows left in other sessions.
 	var localSessionVanished bool
 	// ending is how the last reattach ended; teardown's final step reads it.
 	var ending reattachEnd
@@ -1466,10 +1466,12 @@ func runMirror(cfg Config) error {
 		if cfg.LocalSess == "" {
 			return
 		}
-		// A placed teardown also asks once whether the hub is gone, since a run
-		// can end before the tick's strikes; a wrong answer only kills registry
-		// windows the pin-gated path would have killed anyway.
-		if localSessionVanished || (cfg.Placed && localSessionGone(cfg)) {
+		// A placed run can end before the tick's strikes with its hub already
+		// gone, where every pin-gated kill below refuses and a window moved
+		// out of the hub would outlive the daemon. One has-session exit 1 is
+		// not evidence on its own, so the pin must read notOwned too: a live
+		// hub answers owned and costs this one probe.
+		if localSessionVanished || (cfg.Placed && cfg.local.check(cfg) == notOwned && localSessionGone(cfg)) {
 			if cfg.Placed {
 				killVanishedHubWindows(cfg, reg)
 			}
