@@ -3407,7 +3407,7 @@
             # float (@og_tool_float) keeps focus, an unmarked one still exits.
             tool-float-nav-live-tests =
               pkgs.runCommand "tool-float-nav-live-tests" {
-                nativeBuildInputs = [pkgs.bash pkgs.bats pkgs.coreutils pkgs.gnused pkgs.gnugrep (mkTmux pkgs)];
+                nativeBuildInputs = [pkgs.bash pkgs.bats pkgs.coreutils pkgs.gnused pkgs.gnugrep pkgs.procps (mkTmux pkgs)];
                 CONF = tmuxConfig.tmuxConf;
               } ''
                 cp -r ${scriptsSrc ["lib-float-cover.sh" "tmux-smart-nav.sh"]} scripts

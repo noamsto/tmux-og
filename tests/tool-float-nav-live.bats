@@ -66,10 +66,21 @@ make_float() {
 press() {
 	t list-keys -T root "$1" | sed "s/^bind-key  *-T root $1 //" >"$OG_TMUX_DIR/cmd.conf"
 	t source-file "$OG_TMUX_DIR/cmd.conf"
-	sleep 0.3
+	# run-shell is asynchronous: a move needs wait_active, a stay needs this pause.
+	sleep 0.5
 }
 
 active() { t display-message -p -t "$WIN" '#{pane_id}'; }
+
+# wait_active PANE: poll (10 s deadline) until PANE is focused.
+wait_active() {
+	local i
+	for ((i = 0; i < 100; i++)); do
+		[ "$(active)" = "$1" ] && return 0
+		sleep 0.1
+	done
+	return 1
+}
 
 @test "a marked tool float keeps focus on every Ctrl-hjkl, no kitty hand-off" {
 	make_float h
@@ -93,19 +104,19 @@ active() { t display-message -p -t "$WIN" '#{pane_id}'; }
 @test "an unmarked float still exits to the tile visible beside it" {
 	make_float h
 	press C-h
-	[ "$(active)" = "$LEFT" ]
+	wait_active "$LEFT"
 	t select-pane -t "$FLOAT"
 	press C-l
-	[ "$(active)" = "$RIGHT" ]
+	wait_active "$RIGHT"
 }
 
 @test "an unmarked float exits through a visible strip vertically" {
 	make_float v
 	press C-k
-	[ "$(active)" = "$LEFT" ]
+	wait_active "$LEFT"
 	t select-pane -t "$FLOAT"
 	press C-j
-	[ "$(active)" = "$RIGHT" ]
+	wait_active "$RIGHT"
 }
 
 @test "a tile still enters a float, marked or not" {
@@ -113,5 +124,5 @@ active() { t display-message -p -t "$WIN" '#{pane_id}'; }
 	t set-option -p -t "$FLOAT" @og_tool_float 1
 	t select-pane -t "$LEFT"
 	press C-l
-	[ "$(active)" = "$FLOAT" ]
+	wait_active "$FLOAT"
 }
