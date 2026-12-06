@@ -79,7 +79,7 @@ func newSideRowPieces(base string) sideRowPieces {
 	color := b["crew_color"]
 	// The bar's gate: a local @crew_name only while an agent runs, a mirror's
 	// @bridge_crew_name always.
-	nameGate := "#{&&:#{?#{@bridge_win},1,#{@window_has_agent}}," + name + "}"
+	nameGate := "#{?#{@bridge_win},#{@bridge_crew_name},#{&&:#{@window_has_agent},#{@crew_name}}}"
 
 	// The PR chip draws reflow's stamps; the tint chains are the bar's, so both
 	// bars colour a PR the same way.
