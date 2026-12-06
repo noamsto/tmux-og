@@ -299,7 +299,7 @@ func sideRow(current bool, parts *rowParts) string {
 		"#{R:" + dash + ",#{e|-:#{side-status-width},4}}" + r2 + bottomEnd + "#[nl]"
 	ref1x, ref2x, refTitle, ref1, refOne := parts.ref("line1x"+variant, line1x), parts.ref("line2x"+variant, line2x),
 		parts.ref("title"+variant, line2), parts.ref("line1"+variant, line1), parts.ref("one"+variant, one)
-	three := "#{?#{&&:" + parts.ref("identity", identity) + "," + parts.ref("status", statusProbe) + "}," +
+	three := "#{?#{?" + parts.ref("status", statusProbe) + ",#{?" + parts.ref("identity", identity) + ",1,0},0}," +
 		content(ref1x) + content(ref2x) + content(refTitle) + "," +
 		"#{?#{==:" + parts.ref("meta", meta) + ",}," + content(refOne) + "," +
 		content(ref1) + content(refTitle) + "}}"
