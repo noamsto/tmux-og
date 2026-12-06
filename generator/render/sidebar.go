@@ -209,7 +209,7 @@ func sideRow(current bool, parts *rowParts) string {
 	budgetFull := "#{e|-:#{side-status-width},7}"
 	// line 2 of a three-row card: icons, age, zoom marker, then the crew's phase
 	// gauge (or alert, or the dispatcher's summary), phase word and AC count.
-	crew := newCrewStatus(base, age, ageProbe, budgetFull)
+	crew := newCrewStatus(parts, base, age, ageProbe, budgetFull)
 	statusDrawn := crew.drawn
 	statusProbe := "#{@window_icon_display}" + ageProbe + sideZoom + crew.probe
 	// Row-count predicates. identity and status items are disjoint: a card with

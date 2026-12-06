@@ -63,7 +63,7 @@ func fmtGap(w string) string { return "#{?#{e|>:" + w + ",0},1,0}" }
 // push the row past tmux's 100 ms format budget on a slow machine. The branches
 // (alert, summary, gauge, word only) each know whether a separator precedes an
 // item, so most gaps are the literal 1.
-func newCrewStatus(base, age, ageProbe, limit string) crewStatus {
+func newCrewStatus(parts *rowParts, base, age, ageProbe, limit string) crewStatus {
 	dim := "#[fg=#{@og_c_dim}]"
 	icon := "#{@window_icon_display}"
 	fit := func(w string) string { return "#{e|<=:" + w + "," + limit + "}" }
@@ -103,6 +103,7 @@ func newCrewStatus(base, age, ageProbe, limit string) crewStatus {
 		n := strconv.Itoa(k)
 		cells.WriteString("#{?#{e|<:" + n + "," + idx + "},●,#{?#{e|==:" + n + "," + idx + "},◉,○}}")
 	}
+	gaugeCells := parts.ref("gauge", cells.String())
 
 	// An alert is drawn whatever the width; the summary suppresses word and AC.
 	alertAfter := func(w0 string) string {
@@ -115,9 +116,15 @@ func newCrewStatus(base, age, ageProbe, limit string) crewStatus {
 	ageFits := fit(fmtSum(wBase, fmtSum(fmtGap(wBase), alertW)))
 	withAlert := when(ageFits, age+sideZoom+alertAfter(wBase), sideZoom+alertAfter(wIcons))
 
-	wGauge := fmtSum(fmtSum(wBase, strconv.Itoa(crewGaugeCells)), fmtGap(wBase))
-	gaugeWord, gaugeAC := wordAC(wGauge, true)
-	gauge := when(fit(wGauge), gap(wBase)+dim+cells.String()+gaugeWord+gaugeAC, "")
+	// The gauge's width is the base, the cells and a gap that exists only when the
+	// base is not empty; deciding that once spares each gate the gap's own test.
+	gaugeAt := func(w1, lead string) string {
+		word, ac := wordAC(w1, true)
+		return when(fit(w1), lead+dim+gaugeCells+word+ac, "")
+	}
+	gauge := when("#{e|>:"+wBase+",0}",
+		gaugeAt(fmtSum(wBase, strconv.Itoa(crewGaugeCells+1)), " "),
+		gaugeAt(strconv.Itoa(crewGaugeCells), ""))
 	wordOnly, _ := wordAC(wBase, false)
 	noAlert := age + sideZoom + when(crewSummaryOpt, gap(wBase)+crewSummaryOpt,
 		when(crewStepOpt, gauge, wordOnly))
