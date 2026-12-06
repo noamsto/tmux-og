@@ -1,0 +1,14 @@
+direction: down
+prdash: "prdash (mirror, path-free)\nfocus | switch | switch -c"
+ctl: "ctl.go handoff verb"
+parse: "parseHandoffLine\n+ mode focus: pr → [focus repo target]\nrepo → [focus repo], target ^" {style.stroke: green}
+cmd: "handoffCommand → handoffScript\n(same float, same quoting)"
+dir: "checkout: float cwd or repos root/owner/repo\n→ absolute main checkout (git-common-dir)" {style.stroke: green}
+focus: "og focus <checkout> [<target>]" {style.stroke: green}
+wt: "wt -C <checkout> switch [-c] <target>"
+prdash -> ctl
+ctl -> parse
+parse -> cmd
+cmd -> dir
+dir -> focus: "mode focus"
+dir -> wt: "switch / create"

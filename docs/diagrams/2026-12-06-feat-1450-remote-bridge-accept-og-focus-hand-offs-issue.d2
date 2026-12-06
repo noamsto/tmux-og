@@ -1,0 +1,12 @@
+direction: down
+prdash: "prdash (mirror, path-free)\nemits {args:[focus, owner/repo, target]}"
+ctl: "ctl.go handoff verb"
+parse: "handoff.go parseHandoffLine\naccepts only switch / switch -c" {style.stroke: red}
+reject: "whole batch rejected\nnothing runs" {style.fill: "#fdd"}
+cmd: "handoffCommand → handoffScript"
+wt: "wt -C <checkout> switch <target>"
+prdash -> ctl: "handoff <pane> <dir> lines"
+ctl -> parse
+parse -> reject: "focus line"
+parse -> cmd: "switch line"
+cmd -> wt

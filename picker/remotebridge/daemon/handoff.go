@@ -166,8 +166,9 @@ func validHandoffTarget(t, kind string, pr int) bool {
 // checkout is. A focus entry runs og focus on the absolute main checkout (the
 // parent of the git common dir): og resolves owner/repo only through a project
 // snapshot a remote may lack, or an absolute path to a main checkout, never a
-// linked worktree. Only create and switch entries need wt, so a host without it still
-// serves focus entries (which need og). A failure holds the float open long enough to read.
+// linked worktree. Only create and switch entries need wt, so a host without
+// it still serves focus entries (which need og). A failure holds the float
+// open long enough to read.
 const handoffScript = "p=$(tmux show-environment -g PATH 2>/dev/null); " +
 	"case $p in PATH=?*) PATH=${p#*=}:$PATH; export PATH;; esac; " +
 	"b=$(tmux show-environment -g BROWSER 2>/dev/null); " +
