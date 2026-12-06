@@ -751,13 +751,13 @@ event. B also has *linked* (never hidden).
 
 | Case | Unlinked (A) | Relinked after 0.3 s (A) | Deciding code |
 |---|---|---|---|
-| Hide and show, nothing else (`move-window` out and back) | The daemon **kills the window and builds a new one in the hub**: `@2` was gone and `@4` appended at the hub's end after 1.0 s and 4.1 s (two idle runs), at the first control-stream line after the 1 s floor; relinking `@2` then fails `can't find window: @2`. Mirror content keeps painting in the replacement. | Window kept, no duplicate, paints. | `windowSweeper.sweep` (`reconcilewindows.go:309`, floor `windowSweepInterval` `:274`, called per stream line, `daemon.go:1722`) reads `mirrorPaneRows` (`:158`, `list-panes -s -t <hub>`); a window the hub lacks is "lost", `healLostWindows` (`:123`) → `retireMirror` (`daemon.go:2267`) → `closeWindow` (`:2240`, `kill-window -t @2`, which removes the window from every session) → `reconcileWindows` → `createMirrorWindow` (`:293`, `new-window -a -t <hub>:{end}`). The same one-session view is `localWindowSet` (`localpanes.go:82`). |
+| Hide and show, nothing else (`move-window` out and back) | The daemon **kills the window and builds a new one in the hub**: `@2` was gone and `@4` appended at the hub's end after 1.0 s and 4.1 s (two idle runs), at the first control-stream line after the 1 s floor; relinking `@2` then fails `can't find window: @2`. Mirror content keeps painting in the replacement. | Window kept, no duplicate, paints. | `windowSweeper.sweep` (`reconcilewindows.go:309`, floor `windowSweepInterval` `:274`, called per stream line, `daemon.go:1830`) reads `mirrorPaneRows` (`:158`, `list-panes -s -t <hub>`); a window the hub lacks is "lost", `healLostWindows` (`:123`) → `retireMirror` (`daemon.go:2374`) → `closeWindow` (`:2347`, `kill-window -t @2`, which removes the window from every session) → `reconcileWindows` → `createMirrorWindow` (`:295`, `new-window -a -t <hub>:{end}`). The same one-session view is `localWindowSet` (`localpanes.go:82`). |
 | Remote reshape (`split-window`) | Replaced as above; the rebuilt window shows both panes (2 panes, built from the remote's current layout). | Layout followed: 2 panes, window kept. | `%layout-change` routing is by registry entry, which the retire removed. |
 | Reconnect (transport killed) | Transport redialled (new `attach-session` child); the window was replaced as in row 1. | Redialled; window kept, paints. | `reattach` (`conn.go:390`); the retire as above. |
-| Reseed (blank pane, excursion) | Not reachable: the window was replaced first (its replacement is seeded fresh). | Marker back in the pane (2 occurrences; 0 right after the blank). | `reseedWindow` (`daemon.go:2498`) and the pin-back act on registry entries, not sessions. |
-| Remote window close | Window removed everywhere, **no leak**: the registry holds `@2`, and `kill-window -t @2` finds it in the holding session. | Removed. | `closeWindow` (`daemon.go:2240`). |
-| Remote window add | New window lands in the **hub**, not the holding session: the filtered view would show a hidden host's new window (`hub=[@3,@4,@5]`). | Same (`hub=[@2,@3,@4]`). | `createMirrorWindow` (`daemon.go:293`) always targets `cfg.target()`. |
-| Client resize (120x39 → 140x49 client) | The window had been replaced (as in row 1); the remote followed to 140x47. | Mirror and remote both followed within 1 s. | `localArea` (`cmd/daemon/main.go:593`) reads the hub's clients; the hub's `client-resized` hook touches the hub's `@bridge_nudge`. |
+| Reseed (blank pane, excursion) | Not reachable: the window was replaced first (its replacement is seeded fresh). | Marker back in the pane (2 occurrences; 0 right after the blank). | `reseedWindow` (`daemon.go:2607`) and the pin-back act on registry entries, not sessions. |
+| Remote window close | Window removed everywhere, **no leak**: the registry holds `@2`, and `kill-window -t @2` finds it in the holding session. | Removed. | `closeWindow` (`daemon.go:2347`). |
+| Remote window add | New window lands in the **hub**, not the holding session: the filtered view would show a hidden host's new window (`hub=[@3,@4,@5]`). | Same (`hub=[@2,@3,@4]`). | `createMirrorWindow` (`daemon.go:295`) always targets `cfg.target()`. |
+| Client resize (120x39 → 140x49 client) | The window had been replaced (as in row 1); the remote followed to 140x47. | Mirror and remote both followed within 1 s. | `localArea` (`cmd/daemon/main.go:608`) reads the hub's clients; the hub's `client-resized` hook touches the hub's `@bridge_nudge`. |
 | Teardown, SIGTERM and `kill-session -t rem` | Hub windows killed; **`@2` survives in the holding session** as a dead-renderer corpse (`remain-on-exit`), an orphan nothing will kill. | All killed. | `killOwnWindows` (`placedteardown.go:22`) lists the hub only through `ownWindows` (`placed.go:66`, `hostWindows` `:52`, `list-windows -t <hub>`). |
 | Refused attach | The daemon parks (`lab unreachable; parked until the mirror is focused or typed into`) and, with its window replaced and nothing viewable, never reaches `refused the attach`. | Woke on input, `refused the attach` ×6, `closeOwnWindows` killed the hub windows, daemon ended. | `localViewing` (`park.go:131`) counts only a hub client viewing an own window; a hidden window cannot be viewed. `closeOwnWindows` (`placedteardown.go:39`). |
 
@@ -782,13 +782,13 @@ race, not a mechanism.
 | Refused attach | Woke on input; `refused the attach`; all windows gone. | Same; hidden window included. |
 
 Why B fails resize: `readClients` and `localArea` read the clients of the
-daemon's own session (`cmd/daemon/main.go:707`, `-t <target>`), and the daemon
-stamps `@bridge_nudge` on that session (`registerResizeNudge`, `daemon.go:588`).
+daemon's own session (`cmd/daemon/main.go:721`, `-t <target>`), and the daemon
+stamps `@bridge_nudge` on that session (`registerResizeNudge`, `daemon.go:629`).
 A hub client's `client-resized` hook evaluates `#{@bridge_nudge}` in the hub, so
 it is unset and nothing nudges. Five more queries share the assumption (read in
 code, not measured): `ResolveLocalViewIdentity` (`viewident.go:147`),
-`clientViewsArgs` (`reveal.go:56`), `localViewing` (`park.go:131`),
-`paste.go:803` and `pasteprogress.go:138`.
+`clientViewsArgs` (`reveal.go:91`), `localViewing` (`park.go:131`),
+`paste.go:848` and `pasteprogress.go:138`.
 
 Also in B: a window moved **out of the daemon's session** is the same loss as
 in A. Measured: with the daemon in `hold`, `move-window -s @4 -t host:` made it
@@ -801,8 +801,8 @@ Placed ownership is by `@bridge_sock` (`ownWindows`, `placed.go:66`), but every
 *liveness and listing* question is scoped to the hub (`cfg.target()`):
 `hostWindows` (`placed.go:52`), `localWindowSet` (`localpanes.go:82`),
 `mirrorPaneRows` (`reconcilewindows.go:158`), `createMirrorWindow`
-(`daemon.go:293`), and, for panes, `localPaneMap` (`cmd/daemon/main.go:631`) and
-`paste.go:764`. The session pin itself (`pinLocalSession`, `ownership.go:24`;
+(`daemon.go:295`), and, for panes, `localPaneMap` (`cmd/daemon/main.go:646`).
+The session pin itself (`pinLocalSession`, `ownership.go:24`;
 `ownsLocalSession`, `reopen.go:119`) is by session id and is unaffected.
 
 The scratch patch behind variant C is the first three of those, each changed
@@ -811,51 +811,255 @@ from "windows of the hub" to "windows (`-a`) whose `@bridge_sock` is mine":
 `list-panes -a -F …|#{@bridge_sock}` in `mirrorPaneRows`, and `list-windows -a`
 in `hostWindows`. Because the patch changed `hostWindows` itself, every caller
 moved with it: `ownWindows` (so `killOwnWindows`, `sweepStrayOwnWindows`,
-`rebuildPlaceholder`) and `unregisterPlacedNudge` (`mirroropts.go:116`). Client
+`rebuildPlaceholder`) and `unregisterPlacedNudge` (`mirroropts.go:115`). Client
 queries stay on the hub, which is where the clients are. It passed 22 runs (11
 events × hidden and relinked; the table above groups SIGTERM and
-`kill-session`). Not measured and not patched: `localPaneMap` and
-`paste.go:764` (a hidden window's agent status is not shipped to local options
-until it is shown again, and a paste into a hidden window cannot happen). For
-P5 `hostWindows` splits in two: an `-a` own-window listing for the callers
+`kill-session`). Not measured and not patched: `localPaneMap` (without the
+change a hidden window's agent status is not shipped to local options until it
+is shown again; see "Holding-session exposure"). The spike's first draft also
+named `paste.go:764` as a second pane map; that line is the clipboard
+extractor (`extractClipboardImage`). The pane listing in `paste.go` is
+`bridgeProc` (`paste.go:809`, `list-panes -s -t <hub>`), read for the pane a
+paste is aimed at, and a paste into a hidden window cannot happen (nothing is
+focused in the holding session), so it stays hub-scoped and P5 does not change
+it. For P5 `hostWindows` splits in two: an `-a` own-window listing for the callers
 above, and the hub-scoped listing kept for `unregisterPlacedNudge`, since a
 stale `@bridge_nudge` is the safe error. The daemon change is therefore **three
 measured queries (`hostWindows` split, `localWindowSet`, `mirrorPaneRows`) plus
-two pane maps (`localPaneMap`, `paste.go:764`) that P5 changes unmeasured**.
+one pane map (`localPaneMap`) that P5 changes unmeasured**. The change is
+`cfg.Placed`-only (see "Dedicated mirrors").
 
 ### Recommended mechanism
 
 **C: the hub stays the daemon's target; hide is `move-window` into a holding
-session; ownership becomes stamp-scoped (three measured queries, two pane maps).** B needs the
+session; ownership becomes stamp-scoped (three measured queries, one pane map).** B needs the
 daemon to learn about clients of other sessions in six places and a nudge on a
 second session; A is unsafe. C changes only "which windows are mine", which the
 daemon already decides by stamp. The v1 claim "the bridge daemon does not
 change" is untouched: this is post-v1, and the change is P5's first step.
 
-- **Hide a host**: one tmux invocation,
-  `move-window -d -s @a -t <holding id>: ; move-window -d -s @b -t …`,
-  for every window of that host (read from a `list-windows -a` scan:
+- **Hide a host**: `move-window -d -s @a -t <holding id>:` for every window of
+  that host, as a `;` chain re-planned on failure (B4), not trusted to run to
+  the end (read from a `list-windows -a` scan:
   `@bridge_host` equal to the host, `@og_omni` empty). The omni slot is
   excluded: it is linked in both the hub and the holding session, and
   `move-window -s @N -t <holding>:` on such a window resolved the holding
   session's own link and left the hub link in place (rc 0, nothing hidden), so
-  an omni slot is only ever swapped, never hidden. The local chip's windows are
-  the hub windows with no `@bridge_host` and no `@og_omni`. **Show** is the
+  an omni slot is only ever swapped, never hidden. **Local windows (no
+  `@bridge_host`, no `@og_omni`) are never hidden** (D13): they have no
+  teardown owner, so a hidden one would outlive the hub (B1), hiding them can
+  empty the hub (B2), and `openLocal` (`picker/project/open.go:314-325`) scans
+  `list-windows -a` and focuses the match in whatever session holds it, so a
+  hidden local window would be focused in the holding session. A host's "view
+  only" therefore still shows the local tabs. **Show** is the
   same with `-t <hub id>:` over the windows in the holding session.
   `move-window` with no index takes the lowest free index, filling gaps; D7's
   ordering pass restores order when it is on.
 - **A new window of a hidden host** lands in the hub (measured) and a
   `window-linked` hook moves it out. The hook is gated by a zero-fork `if -F` on
-  the hub's `@og_project` stamp, the window's `@bridge_host`, and the host
+  the hub's `@og_project` stamp, the window's `@bridge_host`, `@og_omni` being
+  **empty** (a remote omni slot is a placed mirror too: without this the hook
+  moves a freshly linked slot straight out of the hub), and the host
   **not being in** `@og_view_hosts` (the gate pattern of `performance.md`). The
   last condition matters: show is itself a `move-window` into the hub, which
   fires `window-linked`, and a gate without it moves the window straight back
   out (the C prototype's hook lacked it: after the relink `@4` was still
   moved to `hold`).
 - **Holding session** is created on the first hide, never at project open
-  (nothing starts eagerly), stamped `@og_project_hold`, hidden from the session
-  and window pickers with the `@og_project` conditional-row idiom, and excluded
-  from persistence (`persist.md`; verify in P5).
+  (nothing starts eagerly), with a mandatory anchor window (B2), stamped
+  `@og_project_hold`, hidden from the session and window pickers with the
+  `@og_project` conditional-row idiom, and excluded from persistence
+  (`persist.md`; verify in P5).
+
+### Hardening from the design review (B1 to B4)
+
+An independent review of the section above, checked against the code at
+`569a299a`, found four gaps that lose or strand windows or invalidate the
+measured cost. Each claim below was re-read in the code; where a number or a
+symbol in the earlier text was wrong it is corrected in place (the line
+references throughout this section now match main). Each item gives the
+problem, the mechanism P5 builds and an acceptance statement.
+
+**B1. Hub death leaks every hidden window.** Verified. `killOwnWindows`,
+`sweepStrayOwnWindows` and `rebuildPlaceholder` each open with
+`ownsLocalSession` (`placedteardown.go:23`, `:55`, `:87`). `localPin.check`
+(`ownership.go:68`) answers `notOwned` once the hub `$N` is gone (a client-less
+`display-message -t $N` prints `<pid>|` with an empty id), so none of the three
+kills anything and a window hidden in `og-hold-<slug>` survives its daemon. The
+spike never killed the hub, and the holding session is itself hidden from every
+picker, so nobody would find the corpses.
+
+- **Mechanism, hook:** a `session-closed` hook kills the holding session of a
+  closed hub, the `scratch-` pattern (`config/tmux.conf.tmpl:787`). The holding
+  session carries `@og_hold_hub=<hub $N>`; the hook finds it without a fork,
+  `if -F '#{S:#{?#{==:#{@og_hold_hub},#{hook_session}},x,}}'`, then
+  `run-shell -C` with `kill-session -t <id>` for each match. Killing the
+  holding session kills every hidden window that is linked nowhere else, which
+  is every hidden mirror (after the hub is gone the omni slots are linked only in the holding
+  session, so its kill takes them too). Two format assumptions are verified in
+  P5: that `#{hook_session}` is set in `session-closed`, and that it is visible
+  inside a `#{S:}` loop (the `scratch-` hook only reads `hook_session_name`); if
+  not, the stamp stores the hub's name and renames are handled by `og project`
+  rewriting it.
+- **Mechanism, daemon:** the stamp-scoped kill may run on a **server-pid match
+  alone** when the pin reads `notOwned`: `ownsLocalSession` exists because a
+  restarted server reuses window ids, and the pid in `#{pid}` tells that case
+  apart (a different pid is a different server, so nothing is killed; the same
+  pid with the hub gone means the ids are still ours). Recommended, as the
+  second line of defence behind the hook (the hook can be missed by a server
+  that is itself dying; the daemon is not). It is a decision the owner takes at
+  P5 Step 1's review (it widens the guard in the area `bridge-daemon.md`
+  describes); the hook alone is the minimum.
+- **Acceptance:** a bats case "hub killed while a host is hidden" (P5 Step 1)
+  hides a host's window, kills the hub with `kill-session`, and finds no window
+  stamped with the daemon's socket in any session and no `og-hold-*` session
+  within a few seconds.
+
+**B2. Emptying a session is unspecified.** Verified against tmux's rule that a
+session with no windows is destroyed. Hiding every window of the hub destroys
+the hub (B1 follows); showing the last hidden window destroys the holding
+session and leaves `@og_hold_id` pointing at nothing; and "created on the first
+hide" never named the holding session's first window.
+
+- **Mechanism:** (1) the planner **refuses a hide that would leave the hub with
+  no window**: it counts the hub windows that stay (local windows, shown hosts'
+  windows, an omni slot) and, when that is zero, prints `can't hide every host:
+  nothing would be left to show` and emits no argv. (2) The holding session is
+  **ensure-exists**, not create-once: every view and omni operation starts with
+  `has-session -t <@og_hold_id>`; absent, it runs `new-session -d -P -F
+  '#{session_id}' -s og-hold-<slug> -n hold 'tail -f /dev/null'` and rewrites
+  `@og_hold_id`. (3) That first window is a **placeholder anchor** (`hold`,
+  stamped `@og_hold_anchor=1`, running `tail -f /dev/null`, the portable idle
+  command) that is never a host window, so the holding session never empties,
+  and the planners skip it (it has no `@bridge_host` and no `@og_omni`). It is
+  created in the same step as the holding session, at the first hide, so
+  nothing starts eagerly.
+- **Acceptance:** hiding the only visible host while local windows exist keeps
+  the hub; hiding when nothing would remain is refused with the message;
+  showing the last hidden window leaves the holding session alive with its
+  anchor; deleting the holding session by hand makes the next hide recreate it
+  and rewrite `@og_hold_id`.
+
+**B3. A resident daemon older than the binary.** Verified: nothing in the
+`view` path asks the daemon anything. A daemon from before P5 Step 1 still
+asks "is my window alive" of the hub only, so it rebuilds a hidden window
+within one to four seconds and leaks it at teardown (the variant A rows
+above). The same class as #407 (a resident tmux server older than the rebuilt
+binary): the version has to be asked of the running thing.
+
+- **Mechanism:** the Step 1 daemon **stamps a capability on every own window**
+  it creates: the window option `@bridge_scope=stamp` beside `@bridge_sock`
+  (in `mirrorIdentity`, `placed.go`, `cfg.Placed` only). A pre-P5 daemon never
+  writes it. `og project view` hides a window only if it carries the stamp;
+  for a window without it the planner **refuses** that host's hide
+  (`<host>: its bridge daemon predates host views; restart its bridge`) rather
+  than moving it. Only restarting the daemon on the new binary helps
+  (`og-remote-detach`, then reopen): `reattach` (`conn.go:390`) runs inside
+  the same old process and rebuilds with old code, so it never adds the
+  stamp. Only the creating process writes the stamp, so a stamped window means
+  its owner is a P5 daemon. There is no fallback to the status filter per
+  window: a half-filtered host is the worse error.
+- **Acceptance:** a unit test with a fake runner gives the planner one window
+  with the stamp and one without and asserts that the unstamped host's hide
+  emits no argv and prints the message; a Step 1 test asserts a new daemon
+  stamps its windows.
+
+**B4. Fork budget and batch design.** Three parts, each verified:
+
+- **(a) A chained hide is not atomic.** A failed command in a `;` chain skips
+  the rest (the comment on `killOwnWindows`, `placedteardown.go:20-21`), so a
+  window closed on the remote mid-toggle leaves a half-hidden host.
+  *Mechanism:* hide and show are **idempotent and re-planned**: the runner
+  executes the chain and, on any non-zero exit, re-lists the host's windows
+  (`list-windows -a`) and plans the remainder from the new state, at most
+  three passes; the desired state is the `@og_view_hosts` option, which is
+  written first after the planner's refusals (B2, B3) pass, so a refused hide
+  leaves no host recorded as hidden, and a retry or a later `og project view` converges. Per-window
+  invocations remain the simple alternative if the retry rule proves
+  unreadable: k tmux execs instead of one, with the reflow cost (below) the
+  same. *Acceptance:* a fake runner that fails the second `move-window` of
+  three ends with all three windows hidden or a refusal that names the
+  stragglers, never a silent partial state.
+- **(b) The batch flag can strand.** `@og_view_batch` set on the hub
+  suppresses its `window-unlinked` reflow; if the toggle process dies between
+  set and clear, the hub's grid stops reflowing. *Mechanism:* the flag's
+  value is the **start time** (epoch seconds), the toggle clears it in a
+  `defer` and on SIGTERM, and the existing 5 s sweep tick (`@og-sweep-tick`,
+  `tmux-update-icons` sweep) clears any `@og_view_batch` older than 10 s and
+  runs one forced reflow, so a strand heals within 10 s plus one tick. The
+  tick hook gates the check with a zero-fork
+  `if -F '#{S:#{?@og_view_batch,x,}}'` so it costs nothing while no flag is
+  set (today the tick only calls `arm_agent_detect force`,
+  `tmux-update-icons.sh:376-379`, so the expiry is new work in that script). The zero-fork gate cannot read the clock, which is why the sweep
+  owns the expiry. *Acceptance:* a bats case kills the toggle after setting
+  the flag; within 10 s plus one tick the flag is unset and a window add reflows.
+- **(c) The fork table undercounts.** It counts only `tmux-reflow-windows`
+  on plain windows. Hiding the **current** window also fires
+  `session-window-changed` (a synchronous `run-shell` reflow,
+  `config/tmux.conf.tmpl:540`, and `claude-status-update mark-seen`, `:790`),
+  the `window-linked[60]` float-stamp hook (`:711`) on every link, our own
+  hide hook, and, for mirror windows, daemon-side work triggered by the
+  moves (not enumerated here: Step 6 lists what it observes). None of these
+  was measured. *Mechanism:* the budget in "Fork budget per toggle" is
+  **provisional**; P5 Step 6 re-measures with placed mirrors (not plain
+  windows) and with the current window among the hidden ones, and records the
+  measured numbers, not the estimate. The toggle first selects a window that
+  stays visible when the current one is about to be hidden, so the
+  `session-window-changed` pair fires once, not once per hidden window.
+  *Acceptance:* the Step 6 table is a measurement, labelled with its
+  conditions; the `performance.md` entry names every hook that fired.
+
+### Notes and risks from the review
+
+Non-blocking; each is verified and placed.
+
+- **Omni gate.** The `window-linked` hide hook's gate lists `@og_project`,
+  `@bridge_host` and the host not in `@og_view_hosts`; it also needs
+  `@og_omni` empty (added above and in plan Step 3).
+- **Omni slot durability.** A slot retired and rebuilt by its daemon comes back
+  as a hub-only window with no `@og_omni` and no link in the holding session,
+  and the next `link-window -k` swap destroys it (`-k` is safe only for an
+  occupant linked elsewhere); a freshly created slot is raced by the hide hook
+  before `og project` stamps it. Mitigations: the swap checks the occupant is
+  linked in the holding session (the planner already refuses otherwise); a
+  retire or rebuild of a remote slot must re-link the replacement into the
+  holding session and carry `@og_omni` (how is a Step 5 design point, as the
+  daemon today stamps only `mirrorIdentity`); and the swap is measured **with
+  mirror windows** before Step 5 starts, because it was only measured with
+  plain windows.
+- **Dedicated mirrors.** `localWindowSet` and `mirrorPaneRows` also serve
+  non-placed (dedicated-session) daemons, which stamp no window-scoped sock
+  (`placed.go:17-18`, `mirrorIdentity` returns nil). The change is
+  `cfg.Placed`-only; the dedicated path keeps `-s -t <session>`. A regression
+  test runs a dedicated daemon through both queries and asserts they are
+  unchanged.
+- **Sweep cost.** Each placed daemon's 1 s sweep (`windowSweepInterval`)
+  becomes a server-wide `list-panes -a` and `list-windows -a` instead of a
+  hub-scoped one. P5 records the cost in `performance.md` for a server with
+  many sessions.
+- **User-visible change of Step 1.** A placed mirror the user moves by hand to
+  another session is now **kept and still mirrored** (it used to be killed and
+  rebuilt in the hub within seconds), and the stray sweep at startup reaches
+  every session, so it also kills a stamped window left in any session.
+- **v1 conflict, resolved.** `openLocal` scans `list-windows -a` and focuses
+  the match in its own session (`picker/project/open.go:314-325`), which would
+  focus a hidden local window in the holding session. D13 (as changed) makes
+  local windows not hideable, so the conflict does not arise; it is stated in
+  the hide bullet above.
+- **Holding-session exposure.** About thirteen scripts list with `-a`
+  (`tmux-update-icons`, `tmux-window-picker`, `tmux-issue-stamp`, ...), so the
+  holding session's windows are visible to them, and persistence of the
+  holding session is "verify in P5". P5 decides, per consumer, whether a
+  hidden agent's attention state still surfaces (it does when `localPaneMap`
+  is `-a`: the shipped status is keyed onto the hidden pane) and which
+  scripts skip `@og_project_hold` sessions; a hidden agent needing attention
+  should still reach the host bar. Scripts that must skip the holding session
+  are listed in `scripts.md` at P5.
+- **Fallback is under-costed.** The status-only filter adds a third format
+  consumer of `@og_view_hidden` to reflow's grid-width pass and `M-1…M-7`
+  stay wrong (they address window numbers). It stays the named fallback, as a
+  separate PR, not a cheap option.
+- **Scope.** `paste.go` is not changed (see "What the daemon asks").
 
 ### Fallback if unlink proves unsafe
 
@@ -963,7 +1167,9 @@ already starts in the right directory.
    and `Snapshot.Worktrees[].Branch/Path`, as an exported function, not a
    second probe; the host-name validation, shared with the chips.
 5. **Hub id pair**: `@og_hold_id` (the holding session's `$N`), written when the
-   holding session is created.
+   holding session is created, and `@og_hold_hub` (the hub's `$N`, on the
+   holding session) for the B1 `session-closed` hook; both are rewritten when
+   ensure-exists recreates the session (B2).
 
 ### Fork budget per toggle
 
@@ -986,7 +1192,7 @@ show fewer did not spawn the job; the cause was not chased). A full reflow pass 
 53 to 73 ms at 5 windows (`performance.md`, #1110). `link-window` fires no
 reflow, so the hub's `@reflow_key` stays at the old window count (measured
 `2:200:49` after the third window was linked; the tab itself rendered, the grid
-stayed stale). Budget: a host toggle with k windows is **one** `move-window`
+stayed stale). Budget: a host toggle with k windows is, on the happy path (B4a retries add passes), **one** `move-window`
 invocation plus **one** forced reflow (`tmux-reflow-windows --force <hub>`), not
 k passes. To get that, `window-unlinked` must skip its reflow while a batch flag
 (`@og_view_batch`, set by the toggle on the hub) is set, checked in a zero-fork
@@ -995,8 +1201,14 @@ shows windows by unlinking them from the holding session, which nobody views:
 `move-window` hold → hub measured 2 forks, hub → hold 1). `--debounce` is not
 enough: it still forks one bash per event (`scripts/tmux-reflow-windows.sh`,
 token write plus a short sleep) and coalesces passes, not forks. The toggle then
-clears the flag and runs one `tmux-reflow-windows --force <hub>`. P5 measures
-the result against this table.
+clears the flag and runs one `tmux-reflow-windows --force <hub>`. **This
+budget is provisional** (B4c): the table above was measured on plain windows
+with a non-current window moved, and omits the `session-window-changed` and
+`mark-seen` hooks a hidden current window fires, the `session-window-changed[40]` autofold hook (it forks with `run-shell -b`), the `window-linked[60]` hook (tmux-command work only)
+and the daemon-side work for mirror windows. P5 Step 6 re-measures with
+placed mirrors and with the current window hidden, and records the measured
+numbers; none are asserted here. The batch flag's value and expiry are
+specified in B4b.
 
 ### Interaction with D7
 
@@ -1010,10 +1222,14 @@ non-default view. D7 stays off by default and independent.
 
 ### Owner decisions (host views)
 
-| # | Decision | Options | Recommendation |
-|---|---|---|---|
-| D10 | Daemon change to make hide safe | Stamp-scoped ownership (C, three measured queries plus two pane maps); view-link into a holding daemon (B, about six queries plus a second nudge); status-only filter (fallback) | **C.** Measured safe 22/22; the smallest change; B fails resize (27 s). Keep the status filter as the fallback only. |
-| D11 | Prefix key to cycle the active host | `V`, `e`, `u` | **`V`** ("views"). Free in the shipped prefix table: `list-keys -T prefix` on the wrapped build leaves `e j K P Q R u U v V X` and `" % + ^` unbound (`h`/`H` are taken). Also register it in the which-key table at P5 (D6 rule). |
-| D12 | Host slots and omni slots: eager or on demand | Eager at project open; on demand | **On demand.** The holding session at the first hide, an omni slot at the first switch to its host. Eager means a remote shell and a mirror per host at project open, against "nothing starts at server boot". |
-| D13 | Is `local` a chip | Yes; no | **Yes**, the first chip: it is the omni slot of the local shell and the filter for local windows (the hub windows with no `@bridge_host` and no `@og_omni`). |
-| D14 | Default filter | All hosts marked; active host only | **All hosts marked.** A project opens as v1 shows it; the filter is something the user turns on. The active host drives only the omni window. |
+Decided by the owner on 2026-12-06 ("yes for all"): D10, D11, D12 and D14
+accepted as recommended, D10 conditional on B1 to B3 above; D13 **changed**.
+The options and the original recommendation stay visible.
+
+| # | Decision | Options | Recommendation | Outcome |
+|---|---|---|---|---|
+| D10 | Daemon change to make hide safe | Stamp-scoped ownership (C, three measured queries plus one pane map); view-link into a holding daemon (B, about six queries plus a second nudge); status-only filter (fallback) | **C.** Measured safe 22/22; the smallest change; B fails resize (27 s). Keep the status filter as the fallback only. | **Decided: C**, conditional on B1 (hub-death cleanup), B2 (no emptied session) and B3 (capability stamp) being built in P5. |
+| D11 | Prefix key to cycle the active host | `V`, `e`, `u` | **`V`** ("views"). Free in the shipped prefix table: `list-keys -T prefix` on the wrapped build leaves `e j K P Q R u U v V X` and `" % + ^` unbound (`h`/`H` are taken). Also register it in the which-key table at P5 (D6 rule). | **Decided: `V`.** |
+| D12 | Host slots and omni slots: eager or on demand | Eager at project open; on demand | **On demand.** The holding session at the first hide, an omni slot at the first switch to its host. Eager means a remote shell and a mirror per host at project open, against "nothing starts at server boot". | **Decided: on demand.** |
+| D13 | Is `local` a chip | Yes; no | **Yes**, the first chip: it is the omni slot of the local shell and the filter for local windows (the hub windows with no `@bridge_host` and no `@og_omni`). | **Decided, changed: a chip for the omni slot only.** Local windows are **not hideable** in the first cut: they have no teardown owner (B1), hiding them can empty the hub (B2) and they break `openLocal`'s all-sessions focus (`picker/project/open.go:314-325`). Consequence: "view only <host>" still shows the local tabs. |
+| D14 | Default filter | All hosts marked; active host only | **All hosts marked.** A project opens as v1 shows it; the filter is something the user turns on. The active host drives only the omni window. | **Decided: all hosts marked.** |
