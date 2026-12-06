@@ -42,6 +42,7 @@ type sideRowPieces struct {
 	repo, repoPlain         string
 	host, hostPlain         string
 	chip, chipPlain         string
+	mtPlain                 string // the dim model·tier segment's probe, "" when neither is stamped
 }
 
 func newSideRowPieces(base string) sideRowPieces {
@@ -89,6 +90,7 @@ func newSideRowPieces(base string) sideRowPieces {
 		hostPlain: "#{?#{@bridge_placed},#{@icon_remote} #{@bridge_host} ,}",
 		chip:      prColor + "#{@window_pr_glyph}" + prNumTint + prNum + "#[nounderscore]",
 		chipPlain: "#{@window_pr_glyph}" + prNum,
+		mtPlain:   "#{?" + crewModelTierAny + "," + crewModelTier + " ,}",
 	}
 }
 
@@ -146,7 +148,7 @@ func sideRow(current bool) string {
 	base, idStyle, tail := sideStyleOther, "#[bold]", "#[nobold]"
 	// The frame takes the window arm of the pane-border chain: a mirror's
 	// @bridge_crew_color, else @crew_color while an agent runs.
-	crew := "#{?@bridge_crew_color,#{@bridge_crew_color},#{?@window_has_agent,#{@crew_color},}}"
+	frame := "#{?@bridge_crew_color,#{@bridge_crew_color},#{?@window_has_agent,#{@crew_color},}}"
 	fallback := "#{@og_c_dim}"
 	side, l, r, l2, r2, dash, margin := "│", "╭", "╮", "╰", "╯", "─", " "
 	if current {
@@ -155,7 +157,7 @@ func sideRow(current bool) string {
 		fallback = "#{@thm_mauve}"
 		side, l, r, l2, r2, dash = "┃", "┏", "┓", "┗", "┛", "━"
 	}
-	border := "#{?" + crew + ",#[fg=" + crew + "#,bg=#{@thm_bg}#,nobold]," +
+	border := "#{?" + frame + ",#[fg=" + frame + "#,bg=#{@thm_bg}#,nobold]," +
 		"#[fg=" + fallback + "#,bg=#{@thm_bg}#,nobold]}"
 	if current {
 		margin = "#[fg=#{@thm_mauve}#,bg=#{@thm_bg}#,nobold]▌" + border
@@ -168,16 +170,19 @@ func sideRow(current bool) string {
 	idGap := "#{?" + id + ", ,}"
 	suffix := idGap + "#{@window_icon_display}" + sideZoom + age + p.chip
 	suffixPlain := idGap + "#{@window_icon_display}" + sideZoom + ageProbe + p.chipPlain
-	// line 2 of a three-row card: icons, age, zoom marker.
-	statusDrawn := "#{@window_icon_display}" + age + sideZoom
-	statusProbe := "#{@window_icon_display}" + ageProbe + sideZoom
+	inner := "#{e|-:#{side-status-width},6}"
+	budgetFull := "#{e|-:#{side-status-width},7}"
+	// line 2 of a three-row card: icons, age, zoom marker, then the crew's phase
+	// gauge (or alert, or the dispatcher's summary), phase word and AC count.
+	crew := newCrewStatus(base, age, ageProbe, budgetFull)
+	statusDrawn := crew.drawn
+	statusProbe := "#{@window_icon_display}" + ageProbe + sideZoom + crew.probe
 	// Row-count predicates. identity and status items are disjoint: a card with
 	// both takes three rows, otherwise today's two/one rule applies (age counts as
 	// metadata, the icon and the zoom marker do not).
-	identity := p.codenamePlain + p.repoPlain + p.hostPlain + id + p.chipPlain
-	meta := p.codenamePlain + p.repoPlain + p.hostPlain + id + ageProbe + p.chipPlain
+	identity := p.codenamePlain + p.mtPlain + p.repoPlain + p.hostPlain + id + p.chipPlain
+	meta := p.codenamePlain + p.mtPlain + p.repoPlain + p.hostPlain + id + ageProbe + p.chipPlain
 	otherMeta := p.codenamePlain + p.hostPlain + id + "#{@window_icon_display}" + ageProbe + p.chipPlain
-	inner := "#{e|-:#{side-status-width},6}"
 	used := "#{e|+:#{w:" + p.codenamePlain + p.repoPlain + p.hostPlain + id + "},#{w:" + suffixPlain + "}}"
 	repoOf := func(tag string) string {
 		return "#{?#{&&:#{e|>:" + used + "," + inner + "},#{!=:" + otherMeta + ",}},," + tag + "}"
@@ -193,7 +198,6 @@ func sideRow(current bool) string {
 	// charges it any more.
 	idxSeg := "#{?#{client_prefix}, #{window_index} ,}"
 	idxW := "#{w:" + idxSeg + "}"
-	budgetFull := "#{e|-:#{side-status-width},7}"
 	iconProbe := "#{@window_icon_display}#{?#{@window_icon_display}, ,}"
 	iconDrawn := iconProbe + base
 	// The one-row title keeps one cell in hand: the clip replaces the last cell
@@ -206,11 +210,21 @@ func sideRow(current bool) string {
 	}
 	title1, title2 := titleOf(budget1), titleOf(budgetFull)
 	one := base + iconDrawn + title1 + sideZoom
-	line1 := base + p.codename + repoOf(p.repo) + p.host + idStyle + id + tail + suffix
+	// The model·tier segment follows the codename and is the first thing line 1
+	// drops: only when the whole line, repo tag included, still fits the inner
+	// width with it. A two-row line 1 also carries the suffix, so it is charged
+	// through used; a three-row one does not.
+	mtDrawn := "#[fg=#{@og_c_dim}]" + crewModelTier + " " + base
+	mtOf := func(lineW string) string {
+		return "#{?" + crewModelTierAny + ",#{?#{e|<=:" + fmtSum(lineW, "#{w:"+p.mtPlain+"}") + "," + inner + "}," + mtDrawn + ",},}"
+	}
 	// A space between the issue id and the chip only when both are drawn, so an
 	// id-only line 1 does not end in a stray separator.
 	chipGap := "#{?#{&&:" + id + "," + p.chipPlain + "}, ,}"
-	line1x := base + p.codename + repoOf3(p.repo) + p.host + idStyle + id + tail + chipGap + p.chip
+	mt2 := mtOf(used)
+	mt3 := mtOf("#{w:" + p.codenamePlain + p.repoPlain + p.hostPlain + id + chipGap + p.chipPlain + "}")
+	line1 := base + p.codename + mt2 + repoOf(p.repo) + p.host + idStyle + id + tail + suffix
+	line1x := base + p.codename + mt3 + repoOf3(p.repo) + p.host + idStyle + id + tail + chipGap + p.chip
 	line2x := base + statusDrawn
 	line2 := base + title2
 	// Every content row is clipped to the inner width, and the pad is measured

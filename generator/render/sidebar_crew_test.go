@@ -1,0 +1,195 @@
+package render
+
+import (
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"unicode/utf8"
+)
+
+// crewWorker stamps window 0 as the dispatcher stamps a worker mid-pipeline:
+// phase 5/6, 7/7 acceptance, a model and tier, with an icon and an age so line 2
+// has something before the gauge.
+func (f *sideFixture) crewWorker() {
+	for k, v := range map[string]string{
+		"@crew_phase": "review", "@crew_phase_step": "5/6", "@crew_ac": "7/7",
+		"@crew_model_short": "neon", "@crew_tier": "std",
+		"@window_icon_display": "X", "@window_claude_ago": "3m",
+	} {
+		f.setW("0", k, v)
+	}
+	f.run("set-option", "-g", "@thm_red", "redcol")
+}
+
+func (f *sideFixture) setWidth(w int) {
+	f.run("set-option", "-g", "side-status-width", strconv.Itoa(w))
+}
+
+// assertFrameColumn checks every row of every card is side-status-width - 1
+// cells, so the right frame sits in one column whatever the crew rows hold.
+func assertFrameColumn(t *testing.T, f *sideFixture, width int) {
+	t.Helper()
+	for _, e := range f.entries(t) {
+		for _, raw := range e.raw {
+			if n := utf8.RuneCountInString(plain(raw)); n != width-1 {
+				t.Errorf("width %d window %d: row is %d cells, want %d: %q", width, e.idx, n, width-1, plain(raw))
+			}
+		}
+	}
+}
+
+// Line 2 draws gauge, phase word and AC after the icon and age; line 1 carries
+// model·tier after the codename. Short widths drop model·tier, then AC, then the
+// phase word, then the gauge, never moving the right frame.
+func TestSideStatusRowCrewPhase(t *testing.T) {
+	f := newSideFixture(t)
+	f.crewWorker()
+	for _, c := range []struct {
+		width        int
+		line1, line2 string
+	}{
+		{40, "ember neon·std dispatcher #1999", "X 3m ●●●●◉○ review 7/7"},
+		{34, "ember dispatcher #1999", "X 3m ●●●●◉○ review 7/7"},
+		{28, "ember #1999", "X 3m ●●●●◉○ review"},
+		{18, "ember #1999…", "X 3m ●●●●◉○"},
+		{14, "ember #…", "X 3m"},
+	} {
+		f.setWidth(c.width)
+		rows := f.entry(t, 0)
+		if len(rows) != 3 {
+			t.Fatalf("width %d: %d rows, want 3: %q", c.width, len(rows), rows)
+		}
+		if got := plain(rows[0]); got != c.line1 {
+			t.Errorf("width %d line 1 = %q, want %q", c.width, got, c.line1)
+		}
+		if got := plain(rows[1]); got != c.line2 {
+			t.Errorf("width %d line 2 = %q, want %q", c.width, got, c.line2)
+		}
+		if got := plain(rows[2]); got != "title0" {
+			t.Errorf("width %d line 3 = %q", c.width, got)
+		}
+		assertFrameColumn(t, f, c.width)
+	}
+}
+
+// The gauge is one cell per stage: ● done, ◉ current, ○ pending.
+func TestSideStatusRowCrewGaugeSteps(t *testing.T) {
+	f := newSideFixture(t)
+	f.crewWorker()
+	f.setWidth(60)
+	for step, want := range map[string]string{
+		"1/6": "◉○○○○○", "3/6": "●●◉○○○", "6/6": "●●●●●◉",
+	} {
+		f.setW("0", "@crew_phase_step", step)
+		if got, want := plain(f.entry(t, 0)[1]), "X 3m "+want+" review 7/7"; got != want {
+			t.Errorf("step %s line 2 = %q, want %q", step, got, want)
+		}
+	}
+}
+
+// A blocked worker's alert replaces the gauge and survives the age, which goes
+// first when the two do not fit.
+func TestSideStatusRowCrewAlert(t *testing.T) {
+	f := newSideFixture(t)
+	f.crewWorker()
+	f.setW("0", "@crew_alert", "quota")
+	for _, c := range []struct {
+		width int
+		line2 string
+	}{
+		{40, "X 3m ▲ quota review 7/7"},
+		{28, "X 3m ▲ quota review"},
+		{18, "X ▲ quota"},
+	} {
+		f.setWidth(c.width)
+		line2 := f.entry(t, 0)[1]
+		if got := plain(line2); got != c.line2 {
+			t.Errorf("width %d line 2 = %q, want %q", c.width, got, c.line2)
+		}
+		if strings.ContainsAny(plain(line2), "●◉○") {
+			t.Errorf("width %d: alert row still draws the gauge: %q", c.width, plain(line2))
+		}
+		if !strings.Contains(line2, "#[fg=redcol]▲ quota") {
+			t.Errorf("width %d: alert is not drawn red: %q", c.width, line2)
+		}
+		assertFrameColumn(t, f, c.width)
+	}
+}
+
+// A terminal phase has no step: the word draws alone, with no gauge and no AC.
+func TestSideStatusRowCrewTerminalPhase(t *testing.T) {
+	f := newSideFixture(t)
+	f.crewWorker()
+	f.setW("0", "@crew_phase", "pr_open")
+	f.run("set-option", "-w", "-u", "-t", "side:0", "@crew_phase_step")
+	for w, want := range map[int]string{40: "X 3m pr_open", 28: "X 3m pr_open", 18: "X 3m"} {
+		f.setWidth(w)
+		got := plain(f.entry(t, 0)[1])
+		if got != want {
+			t.Errorf("width %d line 2 = %q, want %q", w, got, want)
+		}
+		if strings.ContainsAny(got, "●◉○") {
+			t.Errorf("width %d: terminal phase draws a gauge: %q", w, got)
+		}
+		assertFrameColumn(t, f, w)
+	}
+}
+
+// The dispatcher's window draws its summary on line 2 in place of a gauge, word
+// or AC.
+func TestSideStatusRowCrewSummary(t *testing.T) {
+	f := newSideFixture(t)
+	const summary = "3 agents · 1 blocked · claude 97%"
+	f.setW("0", "@crew_summary", summary)
+	f.setW("0", "@crew_phase_step", "5/6")
+	f.setW("0", "@crew_phase", "review")
+	f.setW("0", "@crew_ac", "7/7")
+	for _, w := range []int{60, 40} {
+		f.setWidth(w)
+		if got := plain(f.entry(t, 0)[1]); got != summary {
+			t.Errorf("width %d line 2 = %q, want %q", w, got, summary)
+		}
+		assertFrameColumn(t, f, w)
+	}
+	for _, w := range []int{28, 18} {
+		f.setWidth(w)
+		got := plain(f.entry(t, 0)[1])
+		if !strings.HasPrefix(summary, strings.TrimSuffix(got, "…")) || !strings.HasSuffix(got, "…") {
+			t.Errorf("width %d line 2 = %q, want a clipped prefix of the summary", w, got)
+		}
+		assertFrameColumn(t, f, w)
+	}
+}
+
+// A window with none of the crew options draws exactly what the row did before
+// they existed (testdata/sidebar-row-pre-crew.txt is that row, frozen).
+func TestSideStatusRowNoCrewOptionsIsUnchanged(t *testing.T) {
+	f := newSideFixture(t)
+	old, err := os.ReadFile(filepath.Join("testdata", "sidebar-row-pre-crew.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := strings.ReplaceAll(string(old), "#{client_prefix}", "#{@og_prefix_probe}")
+	conf := filepath.Join(t.TempDir(), "old.conf")
+	if err := os.WriteFile(conf, []byte(`set -g @og_row_old "`+quoteConfigString(row)+"\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.run("source-file", conf)
+	f.setW("0", "@window_icon_display", "X")
+	f.setW("0", "@window_claude_ago", "3m")
+	f.setW("2", "@window_icon_display", "Y")
+	f.zoom("1")
+	for _, w := range []int{40, 28, 18} {
+		f.setWidth(w)
+		for _, prefixed := range []bool{true, false} {
+			f.prefix(prefixed)
+			got := f.run("display-message", "-p", "-t", "side:", "#{E:@og_row}")
+			want := f.run("display-message", "-p", "-t", "side:", "#{E:@og_row_old}")
+			if got != want {
+				t.Errorf("width %d prefix %v: row changed without crew options\n got: %q\nwant: %q", w, prefixed, got, want)
+			}
+		}
+	}
+}
