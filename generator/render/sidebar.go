@@ -214,8 +214,9 @@ func sideRow(current bool) string {
 	// drops: only while the whole line, repo tag included, is narrower than L
 	// (line 1 ends in a style directive, so an exact-L line would gain the clip's
 	// ellipsis). A two-row line 1 also carries the suffix, so it is charged through
-	// used; a three-row one is charged its own segments, and also needs used to fit
-	// the inner width, so it never outlives the repo tag, whose drop test is used.
+	// used; a three-row one is charged its own segments, and while a repo tag is
+	// shown also needs used to fit the inner width, so it never outlives the tag,
+	// whose drop test is used. Without a tag there is nothing to outlive.
 	mtDrawn := "#[fg=#{@og_c_dim}]" + crewModelTier + " " + base
 	mtOf := func(lineW, also string) string {
 		return "#{?" + crewModelTierAny + ",#{?#{&&:#{e|<:" + fmtSum(lineW, "#{w:"+p.mtPlain+"}") + "," + budgetFull + "}," + also + "}," + mtDrawn + ",},}"
@@ -224,7 +225,7 @@ func sideRow(current bool) string {
 	// id-only line 1 does not end in a stray separator.
 	chipGap := "#{?#{&&:" + id + "," + p.chipPlain + "}, ,}"
 	mt2 := mtOf(used, "1")
-	mt3 := mtOf("#{w:"+p.codenamePlain+p.repoPlain+p.hostPlain+id+chipGap+p.chipPlain+"}", "#{e|<=:"+used+","+inner+"}")
+	mt3 := mtOf("#{w:"+p.codenamePlain+p.repoPlain+p.hostPlain+id+chipGap+p.chipPlain+"}", "#{||:#{==:"+p.repoPlain+",},#{e|<=:"+used+","+inner+"}}")
 	line1 := base + p.codename + mt2 + repoOf(p.repo) + p.host + idStyle + id + tail + suffix
 	line1x := base + p.codename + mt3 + repoOf3(p.repo) + p.host + idStyle + id + tail + chipGap + p.chip
 	line2x := base + statusDrawn
