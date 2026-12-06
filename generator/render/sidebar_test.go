@@ -1701,31 +1701,38 @@ func TestSideStatusRowIndexOnTopBorder(t *testing.T) {
 	}
 }
 
-// Bytes of format text tmux may expand for the row on the crew fixture. tmux
-// abandons an expansion past 100 ms, so the work is bounded, in bytes because
-// time is not deterministic. 1.6 MB took about 7.8 ms here, enough to truncate
-// the row on a slow CI runner; the row is 0.36 MB now.
-const sideRowExpansionBudget = 450_000
+// Bytes and calls of format expansion tmux may do for the row on the crew
+// fixture. tmux abandons an expansion past 100 ms (FORMAT_TIME_LIMIT) and the
+// rest of the row expands to nothing; time is not deterministic, so bytes and
+// the number of expansions (about 0.5-1 us each) stand in for it. main at
+// 68b1955c was 418 KB, 1301 expansions and ~2.3 ms per expansion of the row
+// (Linux, raw tmux); this is 159 KB, 821 and ~1.07 ms. Pieces behind #{E:}
+// stop each ancestor re-scanning its whole text; never #{w:} a content row.
+const (
+	sideRowExpansionBudget = 200_000
+	sideRowExpansionCalls  = 1_050
+)
 
 // tmux -v logs every format it expands ("#  expanding format: <template>") on
 // stdout ahead of the result, so summing the templates counts the work done.
 func TestSideStatusRowExpansionBudget(t *testing.T) {
 	f := newSideFixture(t)
 	f.crewWorker()
-	got := 0
+	got, calls := 0, 0
 	for line := range strings.SplitSeq(f.run("display-message", "-v", "-p", "-t", "side:", f.row), "\n") {
 		if !strings.HasPrefix(line, "#") {
 			continue
 		}
 		if _, tmpl, ok := strings.Cut(line, "expanding format: "); ok {
 			got += len(tmpl)
+			calls++
 		}
 	}
 	if got == 0 {
 		t.Fatal("no `expanding format:` lines in display-message -v output")
 	}
-	if got >= sideRowExpansionBudget {
-		t.Errorf("row expands %d bytes of format, want under %d: tmux abandons a format expansion that takes over 100 ms (FORMAT_TIME_LIMIT), which truncates the side-status row on a slow machine; this sums the bytes tmux expands as a deterministic stand-in for time; never measure a content row's width by expanding it a second time (#{w:...})", got, sideRowExpansionBudget)
+	if got >= sideRowExpansionBudget || calls >= sideRowExpansionCalls {
+		t.Errorf("row expands %d bytes of format in %d expansions, want under %d and %d: tmux abandons a format expansion that takes over 100 ms (FORMAT_TIME_LIMIT), which truncates the side-status row on a slow machine; bytes and expansion calls stand in for time; keep long text in an @og_side_row_* piece named by #{E:} so ancestors do not re-scan it, and never measure a content row's width by expanding it a second time (#{w:...})", got, calls, sideRowExpansionBudget, sideRowExpansionCalls)
 	}
 }
 
