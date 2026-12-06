@@ -390,3 +390,28 @@ func TestAttachSupervisorNil(t *testing.T) {
 		t.Errorf("stop with nothing tracked took %v", elapsed)
 	}
 }
+
+func TestAttachGoneSetOnlyForPlainLiveOpen(t *testing.T) {
+	shrinkAttachTimings(t, nil)
+	for _, tc := range []struct {
+		name string
+		spec attachSpec
+		msg  string
+		want bool
+	}{
+		{"no window", attachSpec{}, "og-remote-open: session 'mono' has no window on lab — it is gone or was never there", true},
+		{"placed", attachSpec{into: "d"}, "og-remote-open: no session named exactly 'mono' on lab", true},
+		{"restore", attachSpec{restore: true}, "og-remote-open: session 'mono' has no window on lab — it is gone or was never there", false},
+		{"new dir", attachSpec{newDir: "/x"}, "og-remote-open: session 'mono' has no window on lab — it is gone or was never there", false},
+		{"other failure", attachSpec{}, "og-remote-open: could not reach lab (no answer in 15s)", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.spec.bin = fakeLauncher(t, "printf '%s\\n' \""+tc.msg+"\" >&2; exit 1")
+			tc.spec.host, tc.spec.sess = "lab", "mono"
+			_, res := drain(t, newAttachRun(tc.spec))
+			if res.outcome != attachFailed || res.gone != tc.want {
+				t.Errorf("result = %+v, want attachFailed gone=%v", res, tc.want)
+			}
+		})
+	}
+}

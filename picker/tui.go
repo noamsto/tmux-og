@@ -2175,6 +2175,17 @@ func (m tuiModel) finishAttach(res attachResult) (tea.Model, tea.Cmd) {
 		budgetSecs := strconv.Itoa(int(res.budget / time.Second))
 		m.statusMsg = label + ": timed out " + attachPhaseLabel(res.phase) + " after " + budgetSecs + "s — enter to retry"
 	default: // attachFailed
+		if res.gone && att.sess != "" {
+			gone := []listItem{{remoteHost: att.host, remoteSess: att.sess, target: "remote:" + att.host + ":" + att.sess}}
+			for _, it := range m.remoteItems {
+				if it.remoteHost == att.host && it.remoteSess == att.sess {
+					gone = append(gone, it)
+				}
+			}
+			m = m.forgetRemoteRows(gone)
+			m.statusMsg = label + ": session is gone on the host — removed from the list"
+			break
+		}
 		m.statusMsg = label + ": " + res.msg + " — enter to retry"
 	}
 	return m, nil

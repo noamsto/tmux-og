@@ -274,7 +274,7 @@ func TestFirstPaintCachedRemoteSearchableByHost(t *testing.T) {
 // the query may move.
 func TestRemoteMsgOverCachedRowsKeepsCursorAndQuery(t *testing.T) {
 	useRemoteCache(t)
-	seedRemoteCache(t, "lab", time.Now().Add(-time.Hour), "mono", "other")
+	seedRemoteCache(t, "lab", time.Now().Add(-30*time.Minute), "mono", "other")
 	opts := map[string]string{"@remote_bridge_hosts": "lab"}
 	m := newPickerModel(false, false, false, opts, "dark", []listItem{{target: "tmux-og", searchText: "tmux-og"}}, "")
 	m.query = "lab"
@@ -474,5 +474,31 @@ func TestHostScopeShowsCachedRowsUncollapsed(t *testing.T) {
 	})
 	if m.visible[idx].remoteCollapsed {
 		t.Errorf("host row collapsed in host scope")
+	}
+}
+
+func TestCachedRemoteSessionRowsDropExpired(t *testing.T) {
+	now := time.Now()
+	mk := func(age time.Duration) remoteSessionCache {
+		return remoteSessionCache{Host: "lab", SavedAt: now.Add(-age).UnixMilli(), Sessions: []string{"mono"}}
+	}
+	if rows := cachedRemoteSessionRows(mk(probekit.RemoteCacheDropAfter+time.Minute), nil, true, false, now, "", ""); len(rows) != 0 {
+		t.Errorf("expired cache rendered %d rows, want none", len(rows))
+	}
+	if rows := cachedRemoteSessionRows(mk(30*time.Minute), nil, true, false, now, "", ""); len(rows) != 1 {
+		t.Errorf("stale but unexpired cache rendered %d rows, want 1", len(rows))
+	}
+}
+
+func TestCachedRemoteWindowRowsDropExpired(t *testing.T) {
+	now := time.Now()
+	mk := func(age time.Duration) remoteWindowCache {
+		return remoteWindowCache{Host: "lab", SavedAt: now.Add(-age).UnixMilli(), Windows: []remoteWindow{{Session: "mono", ID: "@1", Name: "a"}}}
+	}
+	if rows := cachedRemoteWindowRows(mk(probekit.RemoteCacheDropAfter+time.Minute), nil, true, false, now, "", ""); len(rows) != 0 {
+		t.Errorf("expired cache rendered %d rows, want none", len(rows))
+	}
+	if rows := cachedRemoteWindowRows(mk(30*time.Minute), nil, true, false, now, "", ""); len(rows) != 1 {
+		t.Errorf("stale but unexpired cache rendered %d rows, want 1", len(rows))
 	}
 }

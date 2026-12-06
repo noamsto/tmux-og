@@ -967,6 +967,9 @@ func remoteSessionRowItem(host, sess, note, cHost, cDim string, dim bool) listIt
 // host down, never for the pre-probe first-paint call, where reachability is
 // still unknown and the row may resolve live a moment later.
 func cachedRemoteSessionRows(c remoteSessionCache, bridges map[string]bool, stale, unreachable bool, now time.Time, cHost, cDim string) []listItem {
+	if probekit.SavedAtExpired(c.SavedAt, now) {
+		return nil
+	}
 	note := ""
 	if stale {
 		note = "(cached " + formatSnapshotAge(c.SavedAt, now) + ")"

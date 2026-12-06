@@ -28,18 +28,17 @@ func (rm *remote) ssh(args ...string) cmdSpec {
 	return cmdSpec{Name: "ssh", Args: args}
 }
 
-// probe feeds script to a remote bash. Placed probes are bounded by ssh
-// options and, when timeout(1) exists, by timeout itself. Stderr is inherited.
-func (rm *remote) probe(script string, placed bool, probeTimeout int) (string, int, error) {
+// probe feeds script to a remote bash, bounded by ssh options and, when
+// timeout(1) exists, by timeout itself. Stderr is inherited.
+func (rm *remote) probe(script string, probeTimeout int) (string, int, error) {
 	stdin := script + "\n"
-	c := cmdSpec{Name: "ssh", Args: []string{"-T", rm.host, "bash", "-s"}, Stdin: &stdin, Capture: true}
-	if placed {
-		p := strconv.Itoa(probeTimeout)
-		c.Args = []string{"-T", "-o", "ConnectTimeout=" + p, "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=3", rm.host, "bash", "-s"}
-		if _, err := rm.lookPath("timeout"); err == nil {
-			c.Args = append([]string{p, "ssh"}, c.Args...)
-			c.Name = "timeout"
-		}
+	p := strconv.Itoa(probeTimeout)
+	c := cmdSpec{Name: "ssh", Args: []string{"-T", "-o", "ConnectTimeout=" + p, "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=3", rm.host, "bash", "-s"}, Stdin: &stdin, Capture: true}
+	if _, err := rm.lookPath("timeout"); err == nil {
+		// --foreground keeps ssh in our process group so an interactive
+		// prompt on /dev/tty is not stopped by SIGTTIN.
+		c.Args = append([]string{"--foreground", p, "ssh"}, c.Args...)
+		c.Name = "timeout"
 	}
 	return rm.r.Run(c)
 }
