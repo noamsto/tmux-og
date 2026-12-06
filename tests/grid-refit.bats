@@ -170,11 +170,10 @@ start_wrapped_server() {
 # inherits the server's PATH, not the test's. The wait is bounded (60s) so a
 # parked job exits even if nothing releases it.
 #
-# Why: the first tmux call is the job's pending-marker clear. Until it runs,
-# every event of a burst fails the hook gate (pending == signature) and forks
-# nothing; once it has run, an event landing before the job's stamp forks a
-# harmless follow-up run. Parking the job makes "one run per burst" exact
-# instead of a race between the storm sender and the job's startup (#1451).
+# The first tmux call clears the pending marker. Until it runs, every event of
+# a burst is gated off; after it, an event landing before the job's stamp forks
+# a harmless follow-up run. Parking the job makes "one run per burst" exact
+# instead of a race between the storm's sender and the job's startup.
 install_hold_wrapper() {
 	local real_tmux wrapdir
 	real_tmux="$(command -v tmux)"
