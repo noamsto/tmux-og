@@ -17,6 +17,8 @@ const (
 	hoFork   = "enter\t" + `{"repo":"o/n","kind":"pr","target":"pr:7","pr":7,"args":["switch","pr:7"],"key":"enter"}`
 	hoIssue  = "enter\t" + `{"repo":"o/n","kind":"issue","target":"feat/9-x","args":["switch","-c","feat/9-x"],"key":"enter"}`
 	hoRepo   = "enter\t" + `{"repo":"o/n","kind":"repo","target":"^","args":["switch","^"],"key":"enter"}`
+	hoFocus  = "enter\t" + `{"repo":"o/n","kind":"pr","target":"feat/x","pr":7,"args":["focus","o/n","feat/x"],"key":"enter"}`
+	hoFocusR = "enter\t" + `{"repo":"o/n","kind":"repo","target":"^","args":["focus","o/n"],"key":"enter"}`
 	hoOdd    = "enter\t" + `{"repo":"o/n","kind":"pr","target":"feat/a+b@c.d-1","pr":7,"args":["switch","feat/a+b@c.d-1"],"key":"enter"}`
 	hoOddRef = "feat/a+b@c.d-1"
 )
@@ -25,6 +27,11 @@ const (
 // a rejection names the target rule rather than the args shape.
 func hoBranch(t string) string {
 	return "W\t" + `{"repo":"o/n","kind":"pr","target":"` + t + `","pr":7,"args":["switch","` + t + `"],"key":"W"}`
+}
+
+// pr7 is an enter line for a pr-7 entry whose target is t and args are args.
+func pr7(repo, t, args string) string {
+	return "enter\t" + `{"repo":"` + repo + `","kind":"pr","target":"` + t + `","pr":7,"args":` + args + `,"key":"enter"}`
 }
 
 func TestParseHandoffAccepts(t *testing.T) {
@@ -37,6 +44,9 @@ func TestParseHandoffAccepts(t *testing.T) {
 		{"same-repo pr", []string{hoPR}, []handoffEntry{{repo: "o/n", mode: "switch", target: "feat/x", pr: 7}}},
 		{"fork pr", []string{hoFork}, []handoffEntry{{repo: "o/n", mode: "switch", target: "pr:7", pr: 7}}},
 		{"repo default branch", []string{hoRepo}, []handoffEntry{{repo: "o/n", mode: "switch", target: "^"}}},
+		{"focus pr", []string{hoFocus}, []handoffEntry{{repo: "o/n", mode: "focus", target: "feat/x", pr: 7}}},
+		{"focus fork pr", []string{pr7("o/n", "pr:7", `["focus","o/n","pr:7"]`)}, []handoffEntry{{repo: "o/n", mode: "focus", target: "pr:7", pr: 7}}},
+		{"focus repo", []string{hoFocusR}, []handoffEntry{{repo: "o/n", mode: "focus", target: "^"}}},
 		{"issue creates", []string{hoIssue}, []handoffEntry{{repo: "o/n", mode: "create", target: "feat/9-x"}}},
 		{"unusual in-charset branch", []string{hoOdd}, []handoffEntry{{repo: "o/n", mode: "switch", target: hoOddRef, pr: 7}}},
 		{"255-byte branch", []string{hoBranch(long)}, []handoffEntry{{repo: "o/n", mode: "switch", target: long, pr: 7}}},
@@ -104,6 +114,26 @@ func TestParseHandoffRejects(t *testing.T) {
 		{"^ on a pr", []string{pr("o/n", "pr", "^", `,"pr":7`, `["switch","^"]`, "enter")}, "bad target"},
 		{"^ on an issue", []string{pr("o/n", "issue", "^", ``, `["switch","^"]`, "enter")}, "bad target"},
 		{"^ create on an issue", []string{pr("o/n", "issue", "^", ``, `["switch","-c","^"]`, "enter")}, "bad target"},
+		{"focus other repo", []string{pr7("o/n", "feat/x", `["focus","o/m","feat/x"]`)}, "unexpected args"},
+		{"focus repo differs by case", []string{pr7("o/n", "feat/x", `["focus","O/N","feat/x"]`)}, "unexpected args"},
+		{"focus pr extra arg", []string{pr7("o/n", "feat/x", `["focus","o/n","feat/x","x"]`)}, "unexpected args"},
+		{"focus pr missing target", []string{pr7("o/n", "feat/x", `["focus","o/n"]`)}, "unexpected args"},
+		{"focus pr target is not last", []string{pr7("o/n", "feat/x", `["focus","o/n","feat/y"]`)}, "do not end in target"},
+		{"focus repo with ^ ref", []string{pr("o/n", "repo", "^", ``, `["focus","o/n","^"]`, "enter")}, "unexpected args"},
+		{"focus repo with main ref", []string{pr("o/n", "repo", "main", ``, `["focus","o/n","main"]`, "enter")}, "unexpected args"},
+		{"focus repo target not ^", []string{pr("o/n", "repo", "main", ``, `["focus","o/n"]`, "enter")}, "bad target"},
+		{"focus repo other repo", []string{pr("o/n", "repo", "^", ``, `["focus","o/m"]`, "enter")}, "unexpected args"},
+		{"focus on an issue", []string{pr("o/n", "issue", "feat/x", ``, `["focus","o/n","feat/x"]`, "enter")}, "unexpected args"},
+		{"focus on an issue with ^", []string{pr("o/n", "issue", "^", ``, `["focus","o/n"]`, "enter")}, "unexpected args"},
+		{"focus target quote", []string{pr7("o/n", "a'b", `["focus","o/n","a'b"]`)}, "bad target"},
+		{"focus target backslash", []string{pr7("o/n", `a\\b`, `["focus","o/n","a\\b"]`)}, "bad target"},
+		{"focus target hash", []string{pr7("o/n", "a#b", `["focus","o/n","a#b"]`)}, "bad target"},
+		{"focus target dollar", []string{pr7("o/n", "a$b", `["focus","o/n","a$b"]`)}, "bad target"},
+		{"focus target space", []string{pr7("o/n", "a b", `["focus","o/n","a b"]`)}, "bad target"},
+		{"focus target leading dash", []string{pr7("o/n", "-a", `["focus","o/n","-a"]`)}, "bad target"},
+		{"focus repo field quote", []string{pr7("o/n'x", "feat/x", `["focus","o/n'x","feat/x"]`)}, "bad repo"},
+		{"focus repo field leading dash", []string{pr7("-o/n", "feat/x", `["focus","-o/n","feat/x"]`)}, "bad repo"},
+		{"focus repo entry repo field with space", []string{pr("o/n x", "repo", "^", ``, `["focus","o/n x"]`, "enter")}, "bad repo"},
 		{"command substitution", []string{hoBranch("$(touch pwned)")}, "entry 1"},
 		{"semicolon", []string{hoBranch("a;b")}, "entry 1"},
 		{"single quote", []string{hoBranch("a'b")}, "entry 1"},
@@ -245,6 +275,7 @@ type handoffRig struct {
 	bin, home, root, cwd string
 	origins, refs, wtLog string
 	sleepLog             string
+	commons, ogLog       string
 }
 
 func newHandoffRig(t *testing.T, withWt bool) *handoffRig {
@@ -259,6 +290,8 @@ func newHandoffRig(t *testing.T, withWt bool) *handoffRig {
 		refs:     filepath.Join(d, "refs"),
 		wtLog:    filepath.Join(d, "wt.log"),
 		sleepLog: filepath.Join(d, "sleep.log"),
+		commons:  filepath.Join(d, "commons"),
+		ogLog:    filepath.Join(d, "og.log"),
 	}
 	for _, p := range []string{r.bin, r.home, r.root, r.cwd} {
 		if err := os.MkdirAll(p, 0o755); err != nil {
@@ -285,6 +318,12 @@ remote)
 	done < "$STUB_ORIGINS"
 	echo "fatal: not a git repository" >&2; exit 128 ;;
 rev-parse)
+	if [ "$5" = --git-common-dir ]; then
+		while IFS="$tab" read -r d c; do
+			if [ "$d" = "$dir" ]; then printf '%s\n' "$c"; exit 0; fi
+		done < "$STUB_COMMON"
+		exit 128
+	fi
 	while IFS="$tab" read -r d r; do
 		if [ "$d" = "$dir" ] && [ "$r" = "$6" ]; then echo deadbeef; exit 0; fi
 	done < "$STUB_REFS"
@@ -303,12 +342,18 @@ exit 2
 	for name, body := range stubs {
 		writeStub(t, filepath.Join(r.bin, name), body)
 	}
-	for _, p := range []string{r.origins, r.refs} {
+	for _, p := range []string{r.origins, r.refs, r.commons} {
 		if err := os.WriteFile(p, nil, 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
 	return r
+}
+
+// addOg installs an og stub that logs its argv, one line per call.
+func (r *handoffRig) addOg(t *testing.T) {
+	t.Helper()
+	writeStub(t, filepath.Join(r.bin, "og"), "#!/bin/sh\necho \"$*\" >> \"$STUB_OG\"\n")
 }
 
 func (r *handoffRig) add(t *testing.T, file, dir, value string) {
@@ -334,6 +379,8 @@ func (r *handoffRig) run(t *testing.T, env []string, args ...string) (string, []
 		"STUB_ORIGINS=" + r.origins,
 		"STUB_REFS=" + r.refs,
 		"STUB_WT=" + r.wtLog,
+		"STUB_OG=" + r.ogLog,
+		"STUB_COMMON=" + r.commons,
 		"STUB_SLEEP=" + r.sleepLog,
 	}, env...)
 	out, err := cmd.Output()
@@ -487,6 +534,116 @@ func TestHandoffScriptRuns(t *testing.T) {
 				t.Errorf("slept = %v, want %v", slept, c.slept)
 			}
 		})
+	}
+}
+
+func TestHandoffScriptFocus(t *testing.T) {
+	const origin = "git@github.com:o/n.git"
+	cases := []struct {
+		name    string
+		withOg  bool
+		noGit   bool // no git common dir for the checkout
+		refs    [][2]string
+		entries []handoffEntry
+		wantOg  []string
+		stdout  string
+		slept   bool
+	}{
+		{
+			name: "pr with a local branch", withOg: true,
+			refs:    [][2]string{{".", "refs/heads/feat/x"}},
+			entries: []handoffEntry{{repo: "o/n", mode: "focus", target: "feat/x", pr: 7}},
+			wantOg:  []string{"focus /src/o/n feat/x"},
+		},
+		{
+			name: "pr with an unfetched branch", withOg: true,
+			entries: []handoffEntry{{repo: "o/n", mode: "focus", target: "feat/x", pr: 7}},
+			wantOg:  []string{"focus /src/o/n pr:7"},
+		},
+		{
+			name: "fork pr", withOg: true,
+			entries: []handoffEntry{{repo: "o/n", mode: "focus", target: "pr:7", pr: 7}},
+			wantOg:  []string{"focus /src/o/n pr:7"},
+		},
+		{
+			name: "repo carries no ref", withOg: true,
+			entries: []handoffEntry{{repo: "o/n", mode: "focus", target: "^"}},
+			wantOg:  []string{"focus /src/o/n"},
+		},
+		{
+			name:    "og missing",
+			entries: []handoffEntry{{repo: "o/n", mode: "focus", target: "^"}},
+			stdout:  "tmux-og: og is not on PATH on this host\n",
+			slept:   true,
+		},
+		{
+			name: "no common dir", withOg: true, noGit: true,
+			entries: []handoffEntry{{repo: "o/n", mode: "focus", target: "^"}},
+			stdout:  "tmux-og: no main checkout for o/n at .\n",
+			slept:   true,
+		},
+		{
+			name: "mixed batch runs in order", withOg: true,
+			refs: [][2]string{{".", "refs/heads/a"}},
+			entries: []handoffEntry{
+				{repo: "o/n", mode: "switch", target: "a", pr: 1},
+				{repo: "o/n", mode: "focus", target: "a", pr: 1},
+				{repo: "o/n", mode: "focus", target: "^"},
+			},
+			wantOg: []string{"focus /src/o/n a", "focus /src/o/n"},
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			r := newHandoffRig(t, true)
+			if c.withOg {
+				r.addOg(t)
+			}
+			r.add(t, r.origins, ".", origin)
+			if !c.noGit {
+				r.add(t, r.commons, ".", "/src/o/n/.git")
+			}
+			for _, ref := range c.refs {
+				r.add(t, r.refs, ref[0], ref[1])
+			}
+			out, calls, slept := r.run(t, []string{"PRDASH_REPOS_ROOT=" + r.root}, handoffArgs(c.entries...)...)
+			var wantWt [][]string
+			for _, e := range c.entries {
+				if e.mode == "switch" {
+					wantWt = append(wantWt, []string{"-C", ".", "switch", e.target})
+				}
+			}
+			if !reflect.DeepEqual(calls, wantWt) {
+				t.Errorf("wt calls = %q, want %q", calls, wantWt)
+			}
+			var gotOg []string
+			if b, err := os.ReadFile(r.ogLog); err == nil {
+				gotOg = strings.Split(strings.TrimSuffix(string(b), "\n"), "\n")
+			}
+			if !reflect.DeepEqual(gotOg, c.wantOg) {
+				t.Errorf("og calls = %q, want %q", gotOg, c.wantOg)
+			}
+			if out != c.stdout || slept != c.slept {
+				t.Errorf("stdout = %q slept = %v, want %q %v", out, slept, c.stdout, c.slept)
+			}
+		})
+	}
+}
+
+func TestHandoffScriptFocusFromALinkedWorktree(t *testing.T) {
+	r := newHandoffRig(t, true)
+	r.addOg(t)
+	// The float's cwd is a linked worktree; its common dir is the main checkout's .git.
+	r.add(t, r.origins, ".", "git@github.com:o/n.git")
+	r.add(t, r.commons, ".", "/main/o/n/.git")
+	_, _, _ = r.run(t, []string{"PRDASH_REPOS_ROOT=" + r.root},
+		handoffArgs(handoffEntry{repo: "o/n", mode: "focus", target: "^"})...)
+	b, err := os.ReadFile(r.ogLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(b) != "focus /main/o/n\n" {
+		t.Errorf("og got %q, want the main checkout", b)
 	}
 }
 
