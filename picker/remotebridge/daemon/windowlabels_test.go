@@ -578,6 +578,9 @@ func TestLabelShipperCrewStampOptions(t *testing.T) {
 		crewModelShort: "opus-4.7", crewTier: "high",
 	}
 	s.apply(cfg, reg, []labelRow{row})
+	if len(calls) != 1 {
+		t.Fatalf("first pass = %d tmux calls, want one: %v", len(calls), calls)
+	}
 	first := strings.Join(calls[0], " ")
 	for opt, v := range map[string]string{
 		"@bridge_crew_phase": "plan", "@bridge_crew_phase_step": "2/5",
@@ -593,7 +596,10 @@ func TestLabelShipperCrewStampOptions(t *testing.T) {
 	row.crewAlert = ""
 	s.apply(cfg, reg, []labelRow{row})
 	want := []string{"set-option", "-w", "-t", "@101", "-u", "@bridge_crew_alert"}
-	if len(calls) != 2 || !reflect.DeepEqual(calls[1], want) {
-		t.Errorf("cleared alert wrote %v, want only %v", calls[1:], want)
+	if len(calls) != 2 {
+		t.Fatalf("cleared alert made %d tmux calls, want 2: %v", len(calls), calls)
+	}
+	if !reflect.DeepEqual(calls[1], want) {
+		t.Errorf("cleared alert wrote %v, want only %v", calls[1], want)
 	}
 }
