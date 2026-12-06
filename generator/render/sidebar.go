@@ -78,13 +78,21 @@ func newSideRowPieces(base string) sideRowPieces {
 	prIconPart := "#{s/[0-9]+//:#{@window_pr_num}}"
 	prNum := "#{?#{@window_pr_num}," + prIconPart + "#{?" + prIconPart + ", ,}" + prNumber + ",}"
 
+	// A worker card always names its project, even in the session's own folder;
+	// any other window keeps the hide-when-equal rule. A mirror's repo is
+	// @bridge_repo whether or not it is placed into a local session.
+	worker := nameGate
+	workerRepo := "#{?#{@bridge_win},#{?#{@bridge_repo},#{b:@bridge_repo},},#{@crew_repo}}"
+	repoName := "#{?" + worker + "," + workerRepo + "," + crewRepoName + "}"
+	repoShown := "#{?" + worker + "," + workerRepo + "," + crewRepoShown + "}"
+
 	return sideRowPieces{
 		base: base,
 		codename: "#{?" + nameGate + ",#{?" + color + ",#[fg=" + color + "#,bg=#{@thm_bg}],}" +
 			name + " " + base + ",}",
 		codenamePlain: "#{?" + nameGate + "," + name + " ,}",
-		repo:          crewRepoTag,
-		repoPlain:     "#{?" + crewRepoShown + "," + crewRepoName + " ,}",
+		repo:          "#{?" + repoShown + "," + crewRepoColor + repoName + " " + crewRepoTail + ",}",
+		repoPlain:     "#{?" + repoShown + "," + repoName + " ,}",
 		host: "#{?#{@bridge_placed},#[fg=" + sideHostColor + "#,bg=#{@thm_bg}]#{@icon_remote} #{@bridge_host} " +
 			base + ",}",
 		hostPlain: "#{?#{@bridge_placed},#{@icon_remote} #{@bridge_host} ,}",
