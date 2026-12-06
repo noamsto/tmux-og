@@ -115,7 +115,11 @@ func runApprovalScript(ctx context.Context, r ScriptRunner, host, script string)
 	}
 	out, stderr, err := r.RunScript(ctx, argv, script)
 	if err != nil {
-		return "", fmt.Errorf("%s: %w: %s", host, err, clean(stderr))
+		prefix := host
+		if host != LocalHost {
+			prefix = "ssh " + host
+		}
+		return "", scriptErr(ctx, prefix, remoteScriptTimeout, stderr, err)
 	}
 	return out, nil
 }

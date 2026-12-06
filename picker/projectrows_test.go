@@ -23,9 +23,23 @@ func useProjectCache(t *testing.T) {
 	t.Helper()
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	t.Setenv("HOME", "/home/noams")
+	configured = nil
+	orig := loadProjectConfig
+	loadProjectConfig = func() (project.Config, error) { return project.Config{BridgeHosts: configured}, nil }
+	t.Cleanup(func() { loadProjectConfig = orig })
 }
 
+// configured is the host list loadProjectConfig reports; seedHost appends to it.
+var configured []string
+
+// seedHost seeds a cache for a host the stubbed config lists.
 func seedHost(host, state string, savedAgo time.Duration, offline bool, drift project.Drift, branch string, windows ...project.Window) {
+	configured = append(configured, host)
+	seedCache(host, state, savedAgo, offline, drift, branch, windows...)
+}
+
+// seedCache seeds a cache without configuring its host.
+func seedCache(host, state string, savedAgo time.Duration, offline bool, drift project.Drift, branch string, windows ...project.Window) {
 	snap := project.Snapshot{
 		Host: host, Key: testProjectKey, DefaultBranch: branch, Drift: drift,
 		Worktrees: []project.Worktree{{Path: "/w", Branch: branch, Windows: windows}},
@@ -350,5 +364,37 @@ func TestProjectRowGoldenPlain(t *testing.T) {
 	hub := itemFor(buildSessionItems(nil, hubSnap(), nil, "dark", false, ""), "hub")
 	if want := "hub      lab main ↓3  local  live               -      -  ~/src"; hub.plain != want {
 		t.Errorf("plain = %q, want %q", hub.plain, want)
+	}
+}
+
+func TestProjectRowIgnoresUnconfiguredHostCache(t *testing.T) {
+	useProjectCache(t)
+	seedHost("local", project.CacheOK, 0, false, project.Drift{Known: true}, "main")
+	seedCache("ghost", project.CacheOK, 0, false, project.Drift{Known: true}, "main", project.Window{Session: "s", WindowID: "@1"})
+	hub := itemFor(buildSessionItems(nil, hubSnap(), nil, "dark", false, ""), "hub")
+	if strings.Contains(hub.plain, "ghost") {
+		t.Errorf("unconfigured host drew a chip: %q", hub.plain)
+	}
+}
+
+func TestProjectStateIgnoresUnconfiguredReachableCache(t *testing.T) {
+	useProjectCache(t)
+	seedHost("lab", project.CacheOK, 0, true, project.Drift{}, "main")
+	seedCache("ghost", project.CacheOK, 0, false, project.Drift{}, "main")
+	if got := projectState(t); got != "unreachable" {
+		t.Errorf("state = %q, want unreachable", got)
+	}
+	hub := itemFor(buildSessionItems(nil, hubSnap(), nil, "dark", false, ""), "hub")
+	if strings.Contains(hub.plain, "ghost") || !strings.Contains(hub.plain, "lab") {
+		t.Errorf("chips = %q, want only lab", hub.plain)
+	}
+}
+
+func TestProjectRowConfiguredStaleHostKeepsDimChip(t *testing.T) {
+	useProjectCache(t)
+	seedHost("lab", project.CacheOK, 48*time.Hour, false, project.Drift{Known: true}, "main")
+	hub := itemFor(buildSessionItems(nil, hubSnap(), nil, "dark", false, ""), "hub")
+	if !strings.Contains(hub.display, "\033[2m"+hostColorFunc(nil)("lab")+"lab\033[0m") {
+		t.Errorf("stale configured host lacks a dim chip: %q", hub.display)
 	}
 }

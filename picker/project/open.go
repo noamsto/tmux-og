@@ -440,9 +440,18 @@ func (o *opener) remote(ctx context.Context, host, script string) (string, error
 	defer cancel()
 	out, stderr, err := o.r.RunScript(ctx, remoteScriptArgv(host), script)
 	if err != nil {
-		return "", fmt.Errorf("ssh %s: %w: %s", host, err, clean(stderr))
+		return "", scriptErr(ctx, "ssh "+host, remoteScriptTimeout, stderr, err)
 	}
 	return out, nil
+}
+
+// scriptErr words a failed script run. A deadline kill surfaces as "signal: killed", which hides that
+// the host simply did not answer.
+func scriptErr(ctx context.Context, prefix string, timeout time.Duration, stderr string, err error) error {
+	if ctx.Err() != nil {
+		return fmt.Errorf("%s: no answer within %s: %s", prefix, timeout, clean(stderr))
+	}
+	return fmt.Errorf("%s: %w: %s", prefix, err, clean(stderr))
 }
 
 // pickup runs og-remote-open into the hub, by the name the hub has right now.

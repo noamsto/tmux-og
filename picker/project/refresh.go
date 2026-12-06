@@ -42,10 +42,23 @@ func Refresh(ctx context.Context, stdout, stderr io.Writer, c Config, r Runner, 
 		offline, _ = MatchPeers(peers, remotes, func(a string) string { return SSHHostname(ctx, r, a) })
 	}
 	stamp := now()
+	code := 0
 	for _, h := range offline {
-		if prev, ok := ReadCache(h); ok {
+		prev, had := ReadCache(h)
+		if had {
 			prev.Offline = true
 			WriteCache(h, prev)
+		}
+		if opt.Tick {
+			continue
+		}
+		code = 1
+		_, _ = fmt.Fprintf(stderr, "og project: %s: offline (Tailscale), not probed\n", clean(h))
+		if !had {
+			continue
+		}
+		if got, ok := ReadCache(h); !ok || !got.Offline {
+			_, _ = fmt.Fprintf(stderr, "og project: %s: cache not written\n", clean(h))
 		}
 	}
 	hosts = slices.DeleteFunc(hosts, func(h string) bool { return slices.Contains(offline, h) })
@@ -75,7 +88,6 @@ func Refresh(ctx context.Context, stdout, stderr io.Writer, c Config, r Runner, 
 			rows[s.Host] = append(rows[s.Host], s)
 		}
 	}
-	code := 0
 	for _, p := range probes {
 		var hc HostCache
 		if p.Err != nil {
