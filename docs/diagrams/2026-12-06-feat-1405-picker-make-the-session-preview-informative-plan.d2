@@ -1,0 +1,45 @@
+direction: down
+
+tui: "picker/tui.go\nloadPreviewCmd(previewW, previewH)" {
+  shape: rectangle
+}
+
+local: "picker/session_card.go\nloadSessionCard() + renderSessionCard()" {
+  shape: rectangle
+  style.stroke: "#a6e3a1"
+}
+
+card_out: "3-Band Session Card (fitted to previewH)\n1. Compact header (host, attached, git, agents)\n2. Labelled window table (# Window Running Branch Act)\n3. Live active-pane capture (tail, ANSI-safe)" {
+  shape: rectangle
+  style.fill: "#313244"
+  style.stroke: "#a6e3a1"
+}
+
+remote: "picker/preview_entries.go\nrenderRemotePreview()" {
+  shape: rectangle
+  style.stroke: "#a6e3a1"
+}
+
+remote_out: "Styled remote/unreachable card\nStatus badge, cached sessions list,\nexplicit no-capture fallback" {
+  shape: rectangle
+  style.fill: "#313244"
+  style.stroke: "#a6e3a1"
+}
+
+zoxide: "picker/preview_entries.go\nloadNewSessionPreview() (previewGate)" {
+  shape: rectangle
+  style.stroke: "#a6e3a1"
+}
+
+zoxide_out: "Directory preview (fitted to previewH)\nGit branch + dirty, recent commits,\nREADME head or dir listing fallback" {
+  shape: rectangle
+  style.fill: "#313244"
+  style.stroke: "#a6e3a1"
+}
+
+tui -> local: "local / mirror session"
+local -> card_out
+tui -> remote: "remote / unreachable / remoteDir"
+remote -> remote_out
+tui -> zoxide: "zoxide new session"
+zoxide -> zoxide_out
