@@ -308,9 +308,92 @@ func sideStatusFormat(*config.Config) (string, []sideRowPart) {
 	row := sideStatusPad + sideStatusHeader + "#{W:" + sideRow(false, &parts) + "," + sideRow(true, &parts) + "}"
 	pieces := make([]sideRowPart, len(parts.parts))
 	for i, p := range parts.parts {
-		pieces[i] = sideRowPart{p.name, directCondition(p.text)}
+		pieces[i] = sideRowPart{p.name, directCondition(hoistMirror(p.text))}
 	}
 	return directCondition(row), pieces
+}
+
+// mirrorSelect opens the conditional that picks a mirror window's @bridge_*
+// twin over the local option.
+const mirrorSelect = "#{?#{@bridge_win},"
+
+// hoistMirror asks "is this a mirror?" once per piece instead of at every
+// option it reads: the piece becomes #{?#{@bridge_win},M,L}, M with each mirror
+// select replaced by its mirror arm and L by its local arm. A text without a
+// select is returned as is.
+func hoistMirror(text string) string {
+	if !strings.Contains(text, mirrorSelect) {
+		return text
+	}
+	return mirrorSelect + escapeTopCommas(pickArm(text, 0)) + "," + escapeTopCommas(pickArm(text, 1)) + "}"
+}
+
+// pickArm replaces every mirror select in text by its arm (0 mirror, 1 local).
+func pickArm(text string, arm int) string {
+	var out strings.Builder
+	for i := 0; i < len(text); {
+		if !strings.HasPrefix(text[i:], mirrorSelect) {
+			out.WriteByte(text[i])
+			i++
+			continue
+		}
+		end := nodeEnd(text, i)
+		args := topLevelSplit(text[i+len(mirrorSelect) : end])
+		if len(args) != 2 || len(topLevelSplit(args[arm])) != 1 {
+			panic("mirror select " + text[i:end+1] + " does not have two comma-free arms")
+		}
+		out.WriteString(pickArm(args[arm], arm))
+		i = end + 1
+	}
+	return out.String()
+}
+
+// nodeEnd is the index of the '}' closing the '#{' at text[start].
+func nodeEnd(text string, start int) int {
+	depth := 0
+	for i := start; i < len(text); i++ {
+		switch {
+		case text[i] == '#' && i+1 < len(text) && text[i+1] == '{':
+			depth++
+			i++
+		case text[i] == '#' && i+1 < len(text) && strings.IndexByte("#,}", text[i+1]) >= 0:
+			i++
+		case text[i] == '}':
+			depth--
+			if depth == 0 {
+				return i
+			}
+		}
+	}
+	panic("unbalanced format node in " + text[start:])
+}
+
+// topLevelSplit cuts text at the commas outside any #{...} and not escaped.
+func topLevelSplit(text string) []string {
+	var parts []string
+	depth, from := 0, 0
+	for i := 0; i < len(text); i++ {
+		switch {
+		case text[i] == '#' && i+1 < len(text) && text[i+1] == '{':
+			depth++
+			i++
+		case text[i] == '#' && i+1 < len(text) && strings.IndexByte("#,}", text[i+1]) >= 0:
+			i++
+		case text[i] == '}':
+			depth--
+		case text[i] == ',' && depth == 0:
+			parts = append(parts, text[from:i])
+			from = i + 1
+		}
+	}
+	return append(parts, text[from:])
+}
+
+// escapeTopCommas escapes the commas outside any #{...}, so text can be an
+// argument of a conditional.
+func escapeTopCommas(text string) string {
+	parts := topLevelSplit(text)
+	return strings.Join(parts, "#,")
 }
 
 // directConditionRe matches a #{?} whose condition is a plain user option.
