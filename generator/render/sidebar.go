@@ -219,16 +219,13 @@ func sideRow(current bool, parts *rowParts) string {
 	meta := p.codenamePlain + p.mtPlain + p.repoPlain + p.hostPlain + id + ageProbe + p.chipPlain
 	otherMeta := p.codenamePlain + p.hostPlain + id + "#{@window_icon_display}" + ageProbe + p.chipPlain
 	used := "#{e|+:#{w:" + p.codenamePlain + p.repoPlain + p.hostPlain + id + "},#{w:" + suffixPlain + "}}"
-	repoOf := func(tag string) string {
-		return "#{?#{&&:#{e|>:" + used + "," + inner + "},#{!=:" + otherMeta + ",}},," + tag + "}"
-	}
+	// used is read once per line: overInner picks the arm, and an arm that shows the
+	// model·tier segment needs used again only when the line fits the inner width.
+	overInner := "#{e|>:" + used + "," + inner + "}"
 	// The three-row line 1 carries neither icon nor age, so its repo-drop test
 	// counts line 1's own segments: a repo-only card keeps its tag instead of
 	// drawing a bare identity line.
 	otherMeta3 := p.codenamePlain + p.hostPlain + id + p.chipPlain
-	repoOf3 := func(tag string) string {
-		return "#{?#{&&:#{e|>:" + used + "," + inner + "},#{!=:" + otherMeta3 + ",}},," + tag + "}"
-	}
 	// The index rides the top rule, never a content row, so no budget, pad or
 	// probe charges it.
 	idxSeg := " #{window_index} "
@@ -261,15 +258,24 @@ func sideRow(current bool, parts *rowParts) string {
 	// whose drop test is used. Without a tag there is nothing to outlive.
 	mtDrawn := "#[fg=#{@og_c_dim}]" + crewModelTier + " " + base
 	mtOf := func(lineW, also string) string {
-		return "#{?" + crewModelTierAny + ",#{?#{&&:#{e|<:" + fmtSum(lineW, "#{w:"+p.mtPlain+"}") + "," + budgetFull + "}," + also + "}," + mtDrawn + ",},}"
+		fits := "#{e|<:" + fmtSum(lineW, "#{w:"+p.mtPlain+"}") + "," + budgetFull + "}"
+		if also != "" {
+			fits = "#{&&:" + fits + "," + also + "}"
+		}
+		return "#{?" + crewModelTierAny + ",#{?" + fits + "," + mtDrawn + ",},}"
 	}
 	// A space between the issue id and the chip only when both are drawn, so an
 	// id-only line 1 does not end in a stray separator.
 	chipGap := "#{?#{&&:" + id + "," + p.chipPlain + "}, ,}"
-	mt2 := mtOf(used, "1")
-	mt3 := mtOf("#{w:"+p.codenamePlain+p.repoPlain+p.hostPlain+id+chipGap+p.chipPlain+"}", "#{||:#{==:"+p.repoPlain+",},#{e|<=:"+used+","+inner+"}}")
-	line1 := base + p.codename + mt2 + repoOf(p.repo) + p.host + idStyle + id + tail + suffix
-	line1x := base + p.codename + mt3 + repoOf3(p.repo) + p.host + idStyle + id + tail + chipGap + p.chip
+	// Over the inner width the tag drops while another segment remains, and the
+	// model·tier segment survives only on a three-row line without a tag.
+	w3 := "#{w:" + p.codenamePlain + p.repoPlain + p.hostPlain + id + chipGap + p.chipPlain + "}"
+	tag := parts.ref("repo", p.repo)
+	seg2 := "#{?" + overInner + ",#{?#{!=:" + otherMeta + ",},," + tag + "}," + mtOf(used, "") + tag + "}"
+	seg3 := "#{?" + overInner + "," + mtOf(w3, "#{==:"+p.repoPlain+",}") + "#{?#{!=:" + otherMeta3 + ",},," + tag + "}," +
+		mtOf(w3, "") + tag + "}"
+	line1 := base + p.codename + seg2 + p.host + idStyle + id + tail + suffix
+	line1x := base + p.codename + seg3 + p.host + idStyle + id + tail + chipGap + p.chip
 	line2x := base + statusDrawn
 	line2 := base + title2
 	// Every content row is clipped to the inner width, then padded to it. The pad
