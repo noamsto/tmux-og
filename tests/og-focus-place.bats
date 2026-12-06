@@ -22,16 +22,26 @@ setup() {
 	PANE=$("${T[@]}" display-message -p -t caller '#{pane_id}')
 	export TMUX="$SOCK,0,0"
 	# script exits on stdin EOF, so keep stdin open for the life of the test
-	sleep 30 | TMUX="" TERM=xterm script -qc "tmux -L og-focus-place attach -t caller" /dev/null >/dev/null 2>&1 &
+	(
+		exec 3>&-
+		sleep 30 | TMUX="" TERM=xterm script -qc "tmux -L og-focus-place attach -t caller" /dev/null
+	) >/dev/null 2>&1 &
 	CLIENT_PID=$!
 	for _ in $(seq 50); do
 		[[ -n $("${T[@]}" list-clients -F '#{client_control_mode}' 2>/dev/null) ]] && break
 		sleep 0.1
 	done
+	[[ -n $("${T[@]}" list-clients -F x) ]] || {
+		echo "client never attached" >&2
+		return 1
+	}
 }
 
 teardown() {
-	kill "$CLIENT_PID" 2>/dev/null || true
+	for pid in ${CLIENT_PID:-} ${CTL_PID:-}; do
+		pkill -P "$pid" 2>/dev/null || true
+		kill "$pid" 2>/dev/null || true
+	done
 	"${T[@]}" kill-server 2>/dev/null || true
 }
 
@@ -102,7 +112,11 @@ sessions() { "${T[@]}" list-sessions -F '#{session_name}|#{session_path}'; }
 	"${T[@]}" detach-client -s caller
 	"${T[@]}" new-session -d -s ctl -c "$TMPD/other"
 	PANE=$("${T[@]}" display-message -p -t ctl '#{pane_id}')
-	(sleep 5 | "${T[@]}" -C attach -t ctl >/dev/null) &
+	(
+		exec 3>&-
+		sleep 5 | "${T[@]}" -C attach -t ctl
+	) >/dev/null 2>&1 &
+	CTL_PID=$!
 	for _ in $(seq 50); do
 		[[ $("${T[@]}" list-clients -t ctl -F '#{client_control_mode}') == 1 ]] && break
 		sleep 0.1

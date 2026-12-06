@@ -3472,18 +3472,6 @@
                 touch $out
               '';
 
-            # og-focus-bin place against a private tmux server: which session a new
-            # worktree window lands in.
-            og-focus-place-tests =
-              pkgs.runCommand "og-focus-place-tests" {
-                nativeBuildInputs = [pkgs.bats pkgs.coreutils pkgs.gnugrep pkgs.bash pkgs.tmux pkgs.util-linux];
-                OG_FOCUS_BIN = "${pickerChecked}/bin/og-focus-bin";
-              } ''
-                cp -r ${testsSrc ["og-focus-place.bats"]} tests
-                bats tests/og-focus-place.bats
-                touch $out
-              '';
-
             og-project-tests =
               pkgs.runCommand "og-project-tests" {
                 nativeBuildInputs = [pkgs.bats pkgs.coreutils pkgs.gnugrep pkgs.bash pkgs.git];
@@ -4081,7 +4069,19 @@
               hmModule = inputs.self.homeManagerModules.default;
             };
           }
-          // remoteM2Checks;
+          // remoteM2Checks
+          # The bats setup attaches a client through util-linux `script`, absent on darwin.
+          // lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+            og-focus-place-tests =
+              pkgs.runCommand "og-focus-place-tests" {
+                nativeBuildInputs = [pkgs.bats pkgs.coreutils pkgs.gnugrep pkgs.bash pkgs.tmux pkgs.util-linux];
+                OG_FOCUS_BIN = "${pickerChecked}/bin/og-focus-bin";
+              } ''
+                cp -r ${testsSrc ["og-focus-place.bats"]} tests
+                bats tests/og-focus-place.bats
+                touch $out
+              '';
+          };
 
         packages = {
           default = tmuxConfig.tmux-wrapped;

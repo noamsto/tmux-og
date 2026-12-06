@@ -96,8 +96,10 @@ opening the window there (a failed `switch-client` is ignored: the window exists
 a session just created for `W == R`, e.g. `wt switch main`, gets no second window),
 `here` when the caller's pane is already in a session rooted at `R` (checked
 before any session is created; likewise `here` when `list-clients -t` the
-caller's session shows no non-control client, i.e. only a remote-bridge mirror
-client, so the window opens where the mirror shows it; the hook then runs its takeover/new-window logic
+caller's session shows no non-control client, i.e. none attached (a detached
+session keeps its window) or only a remote-bridge mirror client, so the window
+opens where the mirror shows it; `switch-client` targets the newest non-control
+client by `-c`; the hook then runs its takeover/new-window logic
 in place), and fails with no stdout otherwise
 (the hook falls back to the in-session logic). A lost `new-session` race re-lists
 once and reuses the winner. `#` is doubled in the session name and every `-c`

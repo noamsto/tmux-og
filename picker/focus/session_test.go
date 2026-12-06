@@ -97,7 +97,7 @@ func TestPlace(t *testing.T) {
 		f := newFake(map[string]reply{
 			listPrefix:             {out: sess},
 			"tmux display-message": {out: "$7|/elsewhere\n"},
-			"tmux list-clients":    {out: "0\n"},
+			"tmux list-clients":    {out: "/dev/pts/1|0|100\n"},
 			"tmux new-window":      {out: "@12\n"},
 			"tmux switch-client":   {},
 		})
@@ -108,7 +108,7 @@ func TestPlace(t *testing.T) {
 		argvs := f.argvs()
 		wantTail := []string{
 			"tmux new-window -P -F #{window_id} -t $1: -c /wt",
-			"tmux switch-client -t @12",
+			"tmux switch-client -c /dev/pts/1 -t @12",
 		}
 		if !slices.Equal(argvs[len(argvs)-2:], wantTail) {
 			t.Fatalf("calls = %q", argvs)
@@ -125,7 +125,7 @@ func TestPlace(t *testing.T) {
 		f := newFake(map[string]reply{
 			listPrefix:             {out: "$1|/else||x\n"},
 			"tmux display-message": {out: "$7|/elsewhere\n"},
-			"tmux list-clients":    {out: "0\n"},
+			"tmux list-clients":    {out: "/dev/pts/1|0|100\n"},
 			"tmux new-session":     {out: "$9\n"},
 			"tmux switch-client":   {},
 		})
@@ -133,7 +133,7 @@ func TestPlace(t *testing.T) {
 		if err != nil || got != "placed" {
 			t.Fatalf("got %q, %v", got, err)
 		}
-		if hasPrefix(f.argvs(), "tmux new-window") || f.argvs()[len(f.calls)-1] != "tmux switch-client -t $9" {
+		if hasPrefix(f.argvs(), "tmux new-window") || f.argvs()[len(f.calls)-1] != "tmux switch-client -c /dev/pts/1 -t $9" {
 			t.Fatalf("calls = %q", f.argvs())
 		}
 	})
@@ -141,7 +141,7 @@ func TestPlace(t *testing.T) {
 		f := newFake(map[string]reply{
 			listPrefix:             {out: sess},
 			"tmux display-message": {out: "$7|/elsewhere\n"},
-			"tmux list-clients":    {out: "0\n"},
+			"tmux list-clients":    {out: "/dev/pts/1|0|100\n"},
 			"tmux new-window":      {out: "@12\n"},
 			"tmux switch-client":   {},
 		})
@@ -152,11 +152,11 @@ func TestPlace(t *testing.T) {
 			t.Fatalf("calls = %q", f.argvs())
 		}
 	})
-	for name, out := range map[string]string{"only control clients": "1\n1\n", "no clients": ""} {
+	for name, out := range map[string]string{"only control clients": "c1|1|5\nc2|1|9\n", "no clients": ""} {
 		t.Run(name, func(t *testing.T) {
 			f := newFake(map[string]reply{
-				"tmux display-message":                              {out: "$7|/elsewhere\n"},
-				"tmux list-clients -t $7 -F #{client_control_mode}": {out: out},
+				"tmux display-message": {out: "$7|/elsewhere\n"},
+				"tmux list-clients -t $7 -F #{client_name}|#{client_control_mode}|#{client_activity}": {out: out},
 			})
 			got, err := Place(t.Context(), f.deps(true), repo, "/wt", "%5")
 			if err != nil || got != "here" || len(f.calls) != 2 {
@@ -168,12 +168,27 @@ func TestPlace(t *testing.T) {
 		f := newFake(map[string]reply{
 			listPrefix:             {out: sess},
 			"tmux display-message": {out: "$7|/elsewhere\n"},
-			"tmux list-clients":    {out: "1\n0\n"},
+			"tmux list-clients":    {out: "c1|1|5\n/dev/pts/1|0|100\n"},
 			"tmux new-window":      {out: "@12\n"},
 			"tmux switch-client":   {},
 		})
 		if got, err := Place(t.Context(), f.deps(true), repo, "/wt", "%5"); err != nil || got != "placed" {
 			t.Fatalf("got %q, %v", got, err)
+		}
+	})
+	t.Run("newest non-control client is used", func(t *testing.T) {
+		f := newFake(map[string]reply{
+			listPrefix:             {out: sess},
+			"tmux display-message": {out: "$7|/elsewhere\n"},
+			"tmux list-clients":    {out: "/dev/pts/1|0|100\nctl|1|900\n/dev/pts/2|0|200\n"},
+			"tmux new-window":      {out: "@12\n"},
+			"tmux switch-client":   {},
+		})
+		if _, err := Place(t.Context(), f.deps(true), repo, "/wt", "%5"); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Contains(f.argvs(), "tmux switch-client -c /dev/pts/2 -t @12") {
+			t.Fatalf("calls = %q", f.argvs())
 		}
 	})
 	t.Run("list-clients error", func(t *testing.T) {

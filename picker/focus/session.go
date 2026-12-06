@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strconv"
 	"strings"
 )
 
@@ -55,7 +56,9 @@ func findSession(ctx context.Context, d Deps, want string) (string, map[string]b
 }
 
 // Place puts worktree's window in repo's project session. It returns "here" when the caller already
-// lives in a repo-rooted session, else opens a window there, focuses it and returns "placed".
+// lives in a repo-rooted session, else opens a window there, focuses it and returns "placed". "here"
+// also covers no non-control client attached (none, or only a remote-bridge control client): a
+// caller in a detached session keeps its window in its own session.
 func Place(ctx context.Context, d Deps, repo, worktree, pane string) (string, error) {
 	if !d.InTmux {
 		return "", errNoClient
@@ -68,7 +71,8 @@ func Place(ctx context.Context, d Deps, repo, worktree, pane string) (string, er
 	if realPath(callerPath) == realPath(repo) {
 		return "here", nil
 	}
-	if err := requireLocalClient(ctx, d, callerSess); err != nil {
+	client, err := requireLocalClient(ctx, d, callerSess)
+	if err != nil {
 		if errors.Is(err, errNoLocalClient) {
 			return "here", nil
 		}
@@ -83,7 +87,7 @@ func Place(ctx context.Context, d Deps, repo, worktree, pane string) (string, er
 	}
 	if created && realPath(worktree) == realPath(repo) {
 		// The new session's first window already shows the checkout.
-		_ = tmuxOK(ctx, d, "switch-client", "-t", sess)
+		_ = tmuxOK(ctx, d, "switch-client", "-c", client, "-t", sess)
 		return "placed", nil
 	}
 	out, stderr, err = d.Run(ctx, "", nil, "tmux", "new-window", "-P", "-F", "#{window_id}", "-t", sess+":", "-c", fmtEscape(worktree))
@@ -92,25 +96,37 @@ func Place(ctx context.Context, d Deps, repo, worktree, pane string) (string, er
 	}
 	// The window exists now, so a failed switch (no client to move) must not make the
 	// caller fall back and open a second one.
-	_ = tmuxOK(ctx, d, "switch-client", "-t", strings.TrimSpace(out))
+	_ = tmuxOK(ctx, d, "switch-client", "-c", client, "-t", strings.TrimSpace(out))
 	return "placed", nil
 }
 
 var errNoLocalClient = errors.New("no local client")
 
-// requireLocalClient fails with errNoLocalClient when no non-control client is attached to sess:
-// a remote-bridge control client renders the window the hook opens, so moving it would strand it.
-func requireLocalClient(ctx context.Context, d Deps, sess string) error {
-	out, stderr, err := d.Run(ctx, "", nil, "tmux", "list-clients", "-t", sess, "-F", "#{client_control_mode}")
+// requireLocalClient returns the name of the most recently active non-control client attached to
+// sess, or errNoLocalClient when there is none: a remote-bridge control client renders the window
+// the hook opens, so moving it would strand it.
+func requireLocalClient(ctx context.Context, d Deps, sess string) (string, error) {
+	out, stderr, err := d.Run(ctx, "", nil, "tmux", "list-clients", "-t", sess, "-F", "#{client_name}|#{client_control_mode}|#{client_activity}")
 	if err != nil {
-		return fmt.Errorf("og focus: tmux list-clients %s: %w: %s", sess, err, strings.TrimSpace(stderr))
+		return "", fmt.Errorf("og focus: tmux list-clients %s: %w: %s", sess, err, strings.TrimSpace(stderr))
 	}
+	var best string
+	var bestAct int64 = -1
 	for line := range strings.SplitSeq(out, "\n") {
-		if strings.TrimSpace(line) == "0" {
-			return nil
+		name, rest, _ := strings.Cut(strings.TrimSpace(line), "|")
+		ctl, act, _ := strings.Cut(rest, "|")
+		if ctl != "0" {
+			continue
+		}
+		n, _ := strconv.ParseInt(act, 10, 64)
+		if n > bestAct {
+			best, bestAct = name, n
 		}
 	}
-	return errNoLocalClient
+	if bestAct < 0 {
+		return "", errNoLocalClient
+	}
+	return best, nil
 }
 
 // fmtEscape protects a value tmux format-expands (new-session -s/-c, new-window -c).
