@@ -116,3 +116,12 @@ Error path: `declaredKey` unchanged — it never echoes the raw value.
   `project-credential-assertions` runs (table unchanged except appends).
 - `cd picker && go test -race ./project/...` → Step 2.
 - `nix build .#default` / `nix flake check` / `nix build .#lint` → Step 5.
+
+## Amendment after code review
+
+Review found `https://ab/cd/ef@github.com` (a token with two or more `/`, no
+repo path after the host) still fit the allowlist, the host landing in the ref
+slot. Two more refusal conditions in the path-`@` branch of both twins close it:
+the authority must contain a `.` (a host has one, a base64 token does not), and
+the ref must not look like a hostname (`\.[A-Za-z][A-Za-z0-9-]*$`). Rows 53–58
+pin it.

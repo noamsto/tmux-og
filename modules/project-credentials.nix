@@ -6,7 +6,8 @@
 
   # Mirrors credentialBearing: an `@` is allowed only after a bare username or an
   # ssh/git scheme and bare username, and a `@` in a URL path is accepted only as a bare
-  # ref suffix on an owner/repo path after an authority.
+  # ref suffix on an owner/repo path after a dotted authority, and the ref must not look
+  # like a hostname.
   parts = lib.splitString "@" value;
   hasAt = builtins.length parts > 1;
   before = builtins.head parts;
@@ -27,12 +28,12 @@
     then true
     else if lib.hasInfix "/" rest
     then
-      authority
-      == ""
+      !(lib.hasInfix "." authority)
       || lib.hasInfix ":" rest
       || builtins.length pathSegs < 2
       || builtins.elem "" pathSegs
       || !(plainUserinfo after)
+      || builtins.match ".*\\.[A-Za-z][A-Za-z0-9-]*" after != null
     else !(schemeMayCarryUser && plainUserinfo rest) || builtins.length parts > 2;
 in
   lib.hasInfix "?" value
