@@ -677,6 +677,25 @@ func TestHandoffScriptWithoutWt(t *testing.T) {
 	}
 }
 
+func TestHandoffScriptFocusWithoutWt(t *testing.T) {
+	r := newHandoffRig(t, false)
+	r.addOg(t)
+	r.add(t, r.origins, ".", "git@github.com:o/n.git")
+	r.add(t, r.commons, ".", "/main/o/n/.git")
+	out, calls, slept := r.run(t, []string{"PRDASH_REPOS_ROOT=" + r.root},
+		handoffArgs(handoffEntry{repo: "o/n", mode: "focus", target: "^"})...)
+	if calls != nil || out != "" || slept {
+		t.Errorf("calls = %q, out = %q, slept = %v; want a silent og-only run", calls, out, slept)
+	}
+	b, err := os.ReadFile(r.ogLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(b) != "focus /main/o/n\n" {
+		t.Errorf("og got %q, want the main checkout", b)
+	}
+}
+
 // tmuxUnquote undoes tmuxQuote on one argument: tmux reads a single-quoted
 // run literally and a backslash-escaped quote between two runs as one quote.
 func tmuxUnquote(t *testing.T, s string) string {
