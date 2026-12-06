@@ -74,8 +74,9 @@ func newSideFixture(t *testing.T) *sideFixture {
 	run("select-window", "-t", "side:0")
 	// #{client_prefix} is client state a detached display-message cannot set, so
 	// @og_prefix_probe stands in for it: the row is sourced with every occurrence
-	// replaced. The default stands in for a held prefix, so the index-tuned
-	// expectations hold; a test that wants it released calls prefix(false).
+	// replaced. The row renders the same in both prefix states today, so the
+	// substitution only covers a future #{client_prefix} use; prefix(false) tests
+	// that the output is unchanged.
 	run("set-option", "-g", "@og_prefix_probe", "1")
 	// The row outgrows the client's command size limit (a display-message
 	// argument), so it reaches the server as a config file, as it does in the conf.
@@ -444,12 +445,11 @@ func TestSideStatusRowPlainWindowIsOneRow(t *testing.T) {
 	}
 }
 
-// The window index is client state: it is drawn only while the prefix is held.
-// It now lives on the card's top border, so the content rows are byte-identical
-// in both states and the repo-drop boundary no longer depends on the prefix.
+// The window index rides the card's top border in both prefix states, so the
+// content rows and the top rule are identical with the prefix held or released.
 // #{client_prefix} is always empty in the detached display-message these
 // fixtures use, so @og_prefix_probe stands in.
-func TestSideStatusRowIndexOnlyWithPrefix(t *testing.T) {
+func TestSideStatusRowIndexAlwaysDrawn(t *testing.T) {
 	f := newSideFixture(t)
 	// Window 0 keeps a repo tag and an issue id (the base fixture stamps
 	// @crew_repo dispatcher): two content rows.
@@ -459,9 +459,9 @@ func TestSideStatusRowIndexOnlyWithPrefix(t *testing.T) {
 	f.plainWindow("2")
 	f.setW("2", "@window_icon_display", "ICOx")
 
-	// The probe must be the production conditional, not a copy that can drift.
-	if !strings.Contains(sideStatusRow(sideCfg()), "#{client_prefix}") {
-		t.Errorf("sideStatusRow no longer draws #{client_prefix}")
+	// The index is not gated on the prefix, so the row never references it.
+	if strings.Contains(sideStatusRow(sideCfg()), "#{?#{client_prefix}, #{window_index}") {
+		t.Errorf("sideStatusRow gates the index on #{client_prefix} again")
 	}
 
 	// snapshot records, per window, its content rows and its top rule (plain).
@@ -498,20 +498,20 @@ func TestSideStatusRowIndexOnlyWithPrefix(t *testing.T) {
 				t.Errorf("window %d row %d: content changed with the prefix: %q vs %q", idx, i, o.content[i], got.content[i])
 			}
 		}
-		if o.top == got.top {
-			t.Errorf("window %d: top rule did not change with the prefix: %q", idx, o.top)
+		if o.top != got.top {
+			t.Errorf("window %d: top rule changed with the prefix: %q vs %q", idx, o.top, got.top)
 		}
 	}
-	// Prefix off: the plain rule, no digit anywhere in it.
+	// The index sits on the top border, right-aligned, with the prefix released
+	// and held alike.
 	for idx, o := range off {
-		if strings.ContainsAny(o.top, "0123456789") {
-			t.Errorf("window %d: top rule carries the index with the prefix off: %q", idx, o.top)
+		if want := " " + strconv.Itoa(idx) + " "; !strings.Contains(o.top, want) {
+			t.Errorf("window %d: top rule lacks %q with the prefix off: %q", idx, want, o.top)
 		}
 	}
-	// Prefix on: the index sits on the top border, right-aligned.
 	for idx, o := range on {
 		if want := " " + strconv.Itoa(idx) + " "; !strings.Contains(o.top, want) {
-			t.Errorf("window %d: top rule lacks %q: %q", idx, want, o.top)
+			t.Errorf("window %d: top rule lacks %q with the prefix on: %q", idx, want, o.top)
 		}
 	}
 }
@@ -1573,10 +1573,9 @@ func TestSideStatusRowNoRowOverflowsBorder(t *testing.T) {
 	}
 }
 
-// The index moved to the card's top border: the top rule is width-1 cells with
-// its right corner in the content rows' column in both prefix states, carries
-// " N " while the prefix is held (right-aligned against that corner) and no
-// digit otherwise, and the content rows never change.
+// The index sits on the card's top border in both prefix states: the top rule is
+// width-1 cells with its right corner in the content rows' column, carries " N "
+// right-aligned against that corner in both, and the content rows never change.
 func TestSideStatusRowIndexOnTopBorder(t *testing.T) {
 	f := newSideFixture(t)
 	type window struct {
@@ -1629,8 +1628,8 @@ func TestSideStatusRowIndexOnTopBorder(t *testing.T) {
 					t.Errorf("width %d window %d: top rule ends in %q, want the right corner %q", width, idx, got, corner)
 				}
 			}
-			if strings.ContainsAny(string(o.top), "0123456789") {
-				t.Errorf("width %d window %d: top rule carries a digit with the prefix off: %q", width, idx, string(o.top))
+			if want := " " + strconv.Itoa(idx) + " "; !strings.Contains(string(o.top), want) {
+				t.Errorf("width %d window %d: top rule lacks %q with the prefix off: %q", width, idx, want, string(o.top))
 			}
 			if want := " " + strconv.Itoa(idx) + " "; !strings.Contains(string(got.top), want) {
 				t.Errorf("width %d window %d: top rule lacks %q: %q", width, idx, want, string(got.top))

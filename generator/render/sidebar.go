@@ -125,9 +125,8 @@ func newSideRowPieces(base string) sideRowPieces {
 // so a probe without the styles would undercount by one cell. #{w:} ignores
 // #[…] styles, so that measure is the row's real width.
 //
-// The window's index is client state, so it rides the top rule instead of a
-// content row: "╭──────── 3 ─╮" while the prefix is held (#{client_prefix}), the
-// plain rule otherwise. The rule is shortened by the index's cell width so its
+// The window's index rides the top rule instead of a content row:
+// "╭──────── 3 ─╮". The rule is shortened by the index's cell width so its
 // corner stays in the content rows' column, and no content budget, pad or probe
 // charges it.
 //
@@ -194,9 +193,9 @@ func sideRow(current bool) string {
 	repoOf3 := func(tag string) string {
 		return "#{?#{&&:#{e|>:" + used + "," + inner + "},#{!=:" + otherMeta3 + ",}},," + tag + "}"
 	}
-	// The index rides the top rule, never a content row: no budget, pad or probe
-	// charges it any more.
-	idxSeg := "#{?#{client_prefix}, #{window_index} ,}"
+	// The index rides the top rule, never a content row, so no budget, pad or
+	// probe charges it.
+	idxSeg := " #{window_index} "
 	idxW := "#{w:" + idxSeg + "}"
 	iconProbe := "#{@window_icon_display}#{?#{@window_icon_display}, ,}"
 	iconDrawn := iconProbe + base
