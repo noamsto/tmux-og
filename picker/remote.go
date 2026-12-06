@@ -11,7 +11,6 @@ import (
 	"os/user"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -434,20 +433,6 @@ func probeStateOf(err error) remoteProbeState {
 		return remoteProbeTailscaleCheck
 	}
 	return remoteProbeUnreachable
-}
-
-// remoteProbeGroup buckets host probe states for the Remote section's display
-// order: OK and NoServer are usable now, auth/tailscale/host-key need an
-// interactive step, and Unreachable is last.
-func remoteProbeGroup(state remoteProbeState) int {
-	switch state {
-	case remoteProbeOK, remoteProbeNoServer:
-		return 0
-	case remoteProbeNeedsAuth, remoteProbeTailscaleCheck, remoteProbeHostKeyChanged:
-		return 1
-	default:
-		return 2
-	}
 }
 
 // remoteSessionsForHost probes one host for live tmux session names. On
@@ -1129,12 +1114,8 @@ func collectRemoteItems(tmuxOpts map[string]string, bridges map[string]bool, pro
 		}(i, h)
 	}
 	wg.Wait()
-	// Stable sort by probe group so usable hosts come first and unreachable
-	// hosts last, keeping config order within each group. Dropped hosts carry
-	// the zero OK state and are skipped when emitting, so their position is inert.
-	sort.SliceStable(results, func(i, j int) bool {
-		return remoteProbeGroup(results[i].state) < remoteProbeGroup(results[j].state)
-	})
+	// Config order, never grouped by probe state: first paint draws config
+	// order, so a regroup would move rows under the cursor.
 
 	items := make([]listItem, 0, len(hosts)+1)
 	hasHosts := false

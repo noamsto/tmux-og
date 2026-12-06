@@ -174,9 +174,9 @@ func TestCollectRemoteItems(t *testing.T) {
 	}
 }
 
-// Probed hosts are grouped: OK/NoServer first, then auth/tailscale/host-key,
-// then unreachable, each group keeping config order (#1399).
-func TestCollectRemoteItemsOrdersByProbeGroup(t *testing.T) {
+// Probed hosts keep config order whatever their probe state: grouping by
+// state would move rows after first paint (#1457).
+func TestCollectRemoteItemsKeepsConfigOrder(t *testing.T) {
 	useRemoteCache(t)
 	now := time.Now()
 	seedRemoteCache(t, "down1", now.Add(-time.Minute), "s1")
@@ -209,7 +209,7 @@ func TestCollectRemoteItemsOrdersByProbeGroup(t *testing.T) {
 			cached[it.remoteHost] = it.remoteCachedCount
 		}
 	}
-	want := []string{"live1", "live2", "serverless1", "auth1", "hostkey1", "ts1", "down1", "down2"}
+	want := []string{"down1", "live1", "auth1", "hostkey1", "ts1", "live2", "serverless1", "down2"}
 	if strings.Join(hosts, ",") != strings.Join(want, ",") {
 		t.Fatalf("host order = %v, want %v", hosts, want)
 	}
@@ -518,9 +518,9 @@ func TestBridgePIDFromFile(t *testing.T) {
 }
 
 // The row COUNT must stay stable across the probe — that is what stops the
-// whole section from reflowing under the user (#312). Host ORDER follows
-// remoteProbeGroup (usable hosts first, unreachable last) while first paint
-// stays config order, and a host's own child rows stay contiguous under it.
+// whole section from reflowing under the user (#312). Host ORDER is config
+// order in both pending and resolved lists (#1457), and a host's own child
+// rows stay contiguous under it.
 // restoreCursor (tui.go) keeps the selection on its target, or — for a cached
 // child collapsed behind its now-unreachable host — on that host's row.
 func TestRemoteItemsRowCountStableAcrossProbe(t *testing.T) {
@@ -538,19 +538,10 @@ func TestRemoteItemsRowCountStableAcrossProbe(t *testing.T) {
 	if len(pending) != len(resolved) {
 		t.Fatalf("row count changed: pending=%d resolved=%d", len(pending), len(resolved))
 	}
-	// Compare identities as a multiset: order legitimately differs (the
-	// resolved list sorts by probe group), but the same rows must be present.
 	key := func(it listItem) string { return it.remoteHost + "\x00" + it.remoteSess }
-	counts := make(map[string]int, len(pending))
-	for _, it := range pending {
-		counts[key(it)]++
-	}
-	for _, it := range resolved {
-		counts[key(it)]--
-	}
-	for k, n := range counts {
-		if n != 0 {
-			t.Errorf("row identity %q count changed: pending-resolved=%d", k, n)
+	for i := range pending {
+		if key(pending[i]) != key(resolved[i]) {
+			t.Errorf("row %d identity changed: pending=%q resolved=%q", i, key(pending[i]), key(resolved[i]))
 		}
 	}
 }

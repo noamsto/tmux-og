@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -918,6 +919,64 @@ func TestRemoteMsgPreservesCursor(t *testing.T) {
 	got := nm.visible[nm.cursor]
 	if got.remoteHost != "dead" || got.remoteSess != "" {
 		t.Fatalf("cursor moved off the dead host row: %+v", got)
+	}
+}
+
+// A host that flips from cached-reachable to unreachable after first paint
+// keeps its place: host order is unchanged, the cursor stays on the same
+// session, and only the badge changes (#1457).
+func TestRemoteMsgUnreachableHostKeepsPlace(t *testing.T) {
+	useRemoteCache(t)
+	now := time.Now()
+	seedRemoteCache(t, "dead", now.Add(-time.Minute), "s1")
+	seedRemoteCache(t, "lab", now.Add(-time.Minute), "mono")
+	opts := map[string]string{"@remote_bridge_hosts": "dead lab"}
+	m := tuiModel{
+		sessionItems: []listItem{{target: "tmux-og", searchText: "tmux-og"}},
+		remoteItems:  pendingRemoteItems(opts, nil),
+	}
+	m = m.recombine().withFilter()
+
+	hostOrder := func(m tuiModel) []string {
+		var hosts []string
+		for _, it := range m.visible {
+			if it.remoteHost != "" && it.remoteSess == "" {
+				hosts = append(hosts, it.remoteHost)
+			}
+		}
+		return hosts
+	}
+	before := hostOrder(m)
+	for i, it := range m.visible {
+		if it.target == "remote:dead:s1" {
+			m.cursor = i
+		}
+	}
+	if m.visible[m.cursor].target != "remote:dead:s1" {
+		t.Fatalf("setup: cursor not on dead's cached row: %+v", m.visible)
+	}
+
+	probe := func(host string) (remoteProbeResult, error) {
+		if host == "dead" {
+			return remoteProbeResult{}, errors.New("unreachable")
+		}
+		return probeWithSessions("mono"), nil
+	}
+	next, _ := m.Update(remoteMsg{items: collectRemoteItems(opts, nil, probe, noRestore)})
+	nm, ok := next.(tuiModel)
+	if !ok {
+		t.Fatalf("Update did not return a tuiModel")
+	}
+	if got := hostOrder(nm); !reflect.DeepEqual(got, before) {
+		t.Fatalf("host order changed after probe: before=%v after=%v", before, got)
+	}
+	if got := nm.visible[nm.cursor].target; got != "remote:dead:s1" {
+		t.Fatalf("cursor moved to %q, want remote:dead:s1", got)
+	}
+	for _, it := range nm.visible {
+		if it.remoteHost == "dead" && it.remoteSess == "" && !strings.Contains(it.plain, "unreachable") {
+			t.Errorf("dead host row badge = %q, want unreachable", it.plain)
+		}
 	}
 }
 
@@ -2885,13 +2944,14 @@ func TestRemoteCollapseArrowKeys(t *testing.T) {
 	}
 }
 
-// A cached child selected on first paint must not be lost when the probe
-// answers and collapses it behind its unreachable host row (#1399): the
-// cursor rides the host row rather than falling back to the top of the list.
-func TestRemoteMsgKeepsCursorOnCollapsedChildHostRow(t *testing.T) {
+// A cached child selected on first paint stays selected, with its host kept
+// expanded, when the probe answers unreachable (#1457); a host whose rows are
+// not under the cursor still collapses (#1399).
+func TestRemoteMsgKeepsCursorOnCachedChildOfUnreachableHost(t *testing.T) {
 	useRemoteCache(t)
 	seedRemoteCache(t, "down", time.Now(), "a", "b", "c")
-	opts := map[string]string{"@remote_bridge_hosts": "down live"}
+	seedRemoteCache(t, "down2", time.Now(), "x")
+	opts := map[string]string{"@remote_bridge_hosts": "down down2 live"}
 	m := newPickerModel(false, false, false, opts, "dark", nil, "")
 	m = m.restoreCursor("remote:down:a")
 	if m.currentTarget() != "remote:down:a" {
@@ -2907,15 +2967,12 @@ func TestRemoteMsgKeepsCursorOnCollapsedChildHostRow(t *testing.T) {
 	next, _ := m.Update(remoteMsg{items: collectRemoteItems(opts, nil, probe, noRestore)})
 	nm := next.(tuiModel)
 
-	if got := nm.currentTarget(); got != "remote:down" {
-		t.Fatalf("cursor target = %q, want remote:down (the collapsed child's host row)", got)
-	}
-	if nm.cursor < 0 || nm.cursor >= len(nm.visible) || !nm.visible[nm.cursor].remoteCollapsed {
-		t.Errorf("cursor row is not the collapsed host row: %+v", nm.visible)
+	if got := nm.currentTarget(); got != "remote:down:a" {
+		t.Fatalf("cursor target = %q, want remote:down:a", got)
 	}
 	for _, it := range nm.visible {
-		if it.remoteHost == "down" && it.remoteSess != "" {
-			t.Errorf("cached child %q visible after the probe collapsed it", it.remoteSess)
+		if it.remoteHost == "down2" && it.remoteSess != "" {
+			t.Errorf("cached child %q of the host not under the cursor stayed visible", it.remoteSess)
 		}
 	}
 }

@@ -120,7 +120,7 @@ type tuiModel struct {
 	mirrors      []bridgeMirror // local sessions mirroring a remote host+session, refreshed on the data-refresh tick
 	// remoteZoxide caches each host's zoxide dirs for the popup's lifetime.
 	remoteZoxide map[string]remoteZoxideEntry
-	// remoteExpanded records unreachable hosts the user expanded: nil means every host is collapsed, keyed by host, survives a probe result.
+	// remoteExpanded records hosts kept expanded, by the user or because the cursor sat on one of their cached rows when a probe result arrived: nil means every host is collapsed, keyed by host, survives a probe result.
 	remoteExpanded map[string]bool
 	visible        []listItem // after query + mode filter
 	cursor         int
@@ -708,6 +708,16 @@ func (m tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case remoteMsg:
 		keep := m.currentTarget()
+		// Collapsing the cursor's host would pull the cursor off its session.
+		for _, it := range m.remoteItems {
+			if it.target == keep && it.remoteSess != "" {
+				if m.remoteExpanded == nil {
+					m.remoteExpanded = map[string]bool{}
+				}
+				m.remoteExpanded[it.remoteHost] = true
+				break
+			}
+		}
 		// The probe listed (and wrote the cache) before the kill landed; drop
 		// the dead rows and undo the cache write so they cannot revive (#736).
 		m.remoteItems = m.filterForgottenRemoteRows(msg.items)
