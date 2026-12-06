@@ -76,8 +76,8 @@ func TestManifestPasteModesImplemented(t *testing.T) {
 			t.Errorf("manifest %s: image_paste = %q, not implemented by the daemon", m.ID, m.ImagePaste)
 		}
 		for _, c := range m.MatchCommands {
-			if agent, mode := pasteGate(c); !agent || mode != m.ImagePaste {
-				t.Errorf("pasteGate(%q) = %v, %q; want true, %q", c, agent, mode, m.ImagePaste)
+			if agent, mode := pasteGate(c); agent != m.ID || mode != m.ImagePaste {
+				t.Errorf("pasteGate(%q) = %q, %q; want %q, %q", c, agent, mode, m.ID, m.ImagePaste)
 			}
 		}
 	}
@@ -88,8 +88,18 @@ func TestManifestPasteModesImplemented(t *testing.T) {
 
 func TestPasteGateNonAgent(t *testing.T) {
 	for _, proc := range []string{"fish", "bash", "nvim", ""} {
-		if agent, mode := pasteGate(proc); agent || mode != "" {
-			t.Errorf("pasteGate(%q) = %v, %q; want non-agent", proc, agent, mode)
+		if agent, mode := pasteGate(proc); agent != "" || mode != "" {
+			t.Errorf("pasteGate(%q) = %q, %q; want non-agent", proc, agent, mode)
 		}
+	}
+}
+
+// A wrapped codex reports the manifest id, not the raw wrapped name.
+func TestHandleNotifyNamesManifestAgent(t *testing.T) {
+	f := newPasteFixture()
+	f.h.procFor = func(string) (string, error) { return ".codex-wrapped", nil }
+	f.h.handle("%1", []byte("\x16"))
+	if msg, want := f.awaitNotify(t), pasteForwardedMsg+"codex has no image paste"; msg != want {
+		t.Errorf("notify = %q, want %q", msg, want)
 	}
 }

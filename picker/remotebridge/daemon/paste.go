@@ -68,7 +68,7 @@ var pasteManifests = sync.OnceValue(func() []manifest.Manifest {
 })
 
 // pasteGate resolves the remote pane's @bridge_proc against the agent
-// manifests. agent reports a detected agent (a non-agent gets its byte
+// manifests. agent is the detected agent's manifest id, empty for a non-agent (its byte gets
 // forwarded, preserving readline quoted-insert); mode is its image_paste
 // delivery, empty when the agent cannot take an image or names a mode the
 // daemon does not implement.
@@ -84,15 +84,15 @@ var pasteManifests = sync.OnceValue(func() []manifest.Manifest {
 // a pane it doesn't actually run claude in would need code execution in the
 // foreground of the specific pane the user is already mirroring to exfiltrate
 // anything — a stronger foothold than the exfil buys.
-func pasteGate(proc string) (agent bool, mode string) {
+func pasteGate(proc string) (agent, mode string) {
 	m, ok := manifest.ForCommand(pasteManifests(), proc)
 	if !ok {
-		return false, ""
+		return "", ""
 	}
 	if !pasteModes[m.ImagePaste] {
-		return true, ""
+		return m.ID, ""
 	}
-	return true, m.ImagePaste
+	return m.ID, m.ImagePaste
 }
 
 // pasteInsert is what goes into the prompt for an image stored at path. The
@@ -191,8 +191,10 @@ type pasteHandler struct {
 	phase pastePhase
 	// path is the in-flight paste's remote path, from its ready result.
 	path string
-	// mode is the in-flight paste's delivery mode, from the gate.
-	mode string
+	// mode is the in-flight paste's delivery mode, from the gate; insertLen is
+	// the byte length of what settle typed, so a failure erases exactly that.
+	mode      string
+	insertLen int
 	// inserted: the path and its space went into the prompt whole.
 	inserted bool
 	// passed: a frame passed through to the pane after the path went in, so
@@ -320,7 +322,7 @@ func (h *pasteHandler) handle(remotePane string, payload []byte) []byte {
 		return payload
 	}
 	agent, mode := pasteGate(proc)
-	if !agent {
+	if agent == "" {
 		return payload
 	}
 	probe, ok, err := h.probeClipboard()
@@ -331,7 +333,7 @@ func (h *pasteHandler) handle(remotePane string, payload []byte) []byte {
 	case !ok:
 		return payload
 	case mode == "":
-		go h.notify(pasteForwardedMsg + proc + " has no image paste")
+		go h.notify(pasteForwardedMsg + agent + " has no image paste")
 		return payload
 	}
 	if drops > 1 {
@@ -391,12 +393,12 @@ func (h *pasteHandler) settle(remotePane string, r pasteResult, deliver func([]b
 	if r.ready {
 		h.phase = pasteUploading
 		h.path = r.path
-		// The trailing space keeps whatever the user types next from merging
-		// into the path token, which would silently stop the agent
-		// recognising it. The path fits one send-keys chunk, so it goes in
-		// whole or not at all; a refusal is shown by the final, and the
-		// upload it would have named is pointless.
-		h.inserted = h.sendChunks(remotePane, append([]byte(r.path), ' '))
+		// The insert fits one send-keys chunk, so it goes in whole or not at
+		// all; a refusal is shown by the final, and the upload it would have
+		// named is pointless.
+		ins := pasteInsert(h.mode, r.path)
+		h.insertLen = len(ins)
+		h.inserted = h.sendChunks(remotePane, ins)
 		if !h.inserted {
 			h.insertRefused = true
 			r.cancel()
@@ -407,7 +409,7 @@ func (h *pasteHandler) settle(remotePane string, r pasteResult, deliver func([]b
 	h.phase = pasteIdle
 	left := h.inserted && h.passed
 	if !r.ok && h.inserted && !h.passed {
-		left = !h.sendChunks(remotePane, bytes.Repeat([]byte{0x7f}, len(h.path)+1))
+		left = !h.sendChunks(remotePane, bytes.Repeat([]byte{0x7f}, h.insertLen))
 	}
 	out := r.out
 	switch {
