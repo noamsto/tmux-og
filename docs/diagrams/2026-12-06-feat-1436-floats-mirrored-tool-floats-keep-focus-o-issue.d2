@@ -1,0 +1,14 @@
+direction: down
+remote: "remote tmux" {
+  float: "tool float pane\n@og_tool_float=1 (mkFloat / tool verb: not stamped)"
+}
+daemon: "bridge daemon" {
+  poll: "agentstatus.go\nagentStatusFormat (no tool-float field)"
+  render: "local renderer pane\n(floating, no marker)"
+}
+bind: "Ctrl-h/j/k/l bind\npane_floating_flag && @og_tool_float"
+nav: "tmux-smart-nav\nfocus leaves the tool"
+remote.float -> daemon.poll: "marker never read"
+daemon.poll -> daemon.render: "stamps @bridge_* only"
+daemon.render -> bind: "@og_tool_float empty"
+bind -> nav: "gate fails"
