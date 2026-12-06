@@ -1,0 +1,12 @@
+direction: down
+opts: "tmux window options (+ @window_icon_display, @crew_*, @bridge_repo)" { style.stroke-dash: 3 }
+rw: "options.go readWindowState"
+host: "main.go readBridgeHost (display-message, mirror only)" { style.stroke: green }
+res: "bridge.go resolve (mirror: @bridge_* only)" { style.stroke: green }
+card: "model.go card(): budget rows, clip body only" { style.stroke: green }
+blocks: "identity, agent, issue, PR (empties omitted)" { style.stroke: green }
+footer: "footer: only keys that act" { style.stroke: green }
+opts -> rw -> res -> card
+host -> card
+card -> blocks
+card -> footer

@@ -1,0 +1,12 @@
+direction: down
+opts: "tmux window options" { style.stroke-dash: 3 }
+rw: "options.go readWindowState"
+res: "bridge.go resolve (local or @bridge_*)"
+card: "model.go card()"
+blocks: "issueBlock + prBlock only" { style.stroke: red }
+footer: "footer: [r] no branch / [o] [p] always" { style.stroke: red }
+lost: "branch, worktree, crew, agent, repo, host read but not shown" { style.stroke: red }
+opts -> rw -> res -> card
+card -> blocks
+card -> footer
+res -> lost
