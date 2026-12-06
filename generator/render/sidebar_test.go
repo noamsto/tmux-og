@@ -1649,3 +1649,31 @@ func TestSideStatusRowIndexOnTopBorder(t *testing.T) {
 		}
 	}
 }
+
+// Bytes of format text tmux may expand for the row on the crew fixture. tmux
+// abandons an expansion past 100 ms, so the work is bounded, in bytes because
+// time is not deterministic. The row that broke darwin CI (#1446) expanded 1.6
+// MB, about 7.8 ms here; this one is 0.36 MB. Raise it only with a reason.
+const sideRowExpansionBudget = 450_000
+
+// tmux -v logs every format it expands ("#  expanding format: <template>") on
+// stdout ahead of the result, so summing the templates counts the work done.
+func TestSideStatusRowExpansionBudget(t *testing.T) {
+	f := newSideFixture(t)
+	f.crewWorker()
+	got := 0
+	for line := range strings.SplitSeq(f.run("display-message", "-v", "-p", "-t", "side:", f.row), "\n") {
+		if !strings.HasPrefix(line, "#") {
+			continue
+		}
+		if _, tmpl, ok := strings.Cut(line, "expanding format: "); ok {
+			got += len(tmpl)
+		}
+	}
+	if got == 0 {
+		t.Fatal("no `expanding format:` lines in display-message -v output")
+	}
+	if got >= sideRowExpansionBudget {
+		t.Errorf("row expands %d bytes of format, want under %d: tmux abandons a format expansion that takes over 100 ms (FORMAT_TIME_LIMIT), which truncates the side-status row on a slow machine; this sums the bytes tmux expands as a deterministic stand-in for time; never measure a content row's width by expanding it a second time (#{w:...})", got, sideRowExpansionBudget)
+	}
+}
