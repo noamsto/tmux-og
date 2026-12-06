@@ -163,8 +163,7 @@ func declaredKey(name, what, raw string) (string, error) {
 
 var plainUserinfo = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 
-// hostLike matches a ref whose last dot-separated label starts with a letter (`github.com`),
-// with an optional trailing dot (`github.com.`, a fully qualified host).
+// hostLike matches a hostname-shaped ref (`github.com`, `github.com.`); a version (`v1.2.3`) does not.
 var hostLike = regexp.MustCompile(`\.[A-Za-z][A-Za-z0-9-]*\.?$`)
 
 // credentialBearing reports whether a declared remote may embed a secret. It is the Go twin of
