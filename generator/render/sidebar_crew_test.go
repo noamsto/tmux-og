@@ -235,3 +235,22 @@ func TestSideStatusRowCrewModelTierDropsBeforeRepo(t *testing.T) {
 		}
 	}
 }
+
+// With no repo tag there is nothing for model·tier to outlive, so a three-row
+// card charges line 1 its own segments only: wide icons, drawn on line 2, must
+// not drop it.
+func TestSideStatusRowCrewModelTierKeptWithoutRepoTag(t *testing.T) {
+	f := newSideFixture(t)
+	f.crewWorker()
+	f.setW("0", "@crew_repo", "tmux-og")
+	f.setW("0", "@window_icon_display", strings.Repeat("X", 24))
+	f.setWidth(40)
+	rows := f.entry(t, 0)
+	if len(rows) != 3 {
+		t.Fatalf("%d rows, want 3: %q", len(rows), rows)
+	}
+	if got := strings.TrimSpace(plain(rows[0])); got != "ember neon·std #1999" {
+		t.Errorf("line 1 = %q, want model·tier kept", got)
+	}
+	assertFrameColumn(t, f, 40)
+}
