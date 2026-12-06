@@ -1,0 +1,17 @@
+direction: down
+
+draw: "tmux draws side-status-format\nsame 100 ms budget"
+w: "#{W:} over every window"
+card: "per window card (sideRow)"
+content: "content(c) in sidebar.go" {
+  one: "#{=/I:#{=/L/…:c}#{R: ,I}}\nc expands once, spaces cut to I cells" {style.stroke: green}
+}
+crew: "newCrewStatus (sidebar_crew.go)\nflat sums, alert / no-alert branches\n~half the text" {style.stroke: green}
+guard: "TestSideStatusRowExpansionBudget\nbytes expanded via display-message -v\n1.6 MB -> 0.36 MB, budget 0.45 MB" {style.stroke: green}
+ok: "~2 ms per expansion (was ~7.8)\nrow expands fully on darwin"
+
+draw -> w -> card -> content
+card -> crew
+content.one -> ok
+crew -> ok
+guard -> ok
