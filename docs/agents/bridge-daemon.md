@@ -62,6 +62,15 @@ Not done: rebuilding the mirror windows for the new session in place. A daemon
 mirrors exactly one remote session (see the invariant below); the excursion is
 pinned back and reseeded, never followed.
 
+### Hand-off placement now follows the project session (#1442)
+
+The worktrunk `post-switch` hook's no-match branch no longer opens the window in
+the session `wt` ran from: `og-focus-bin place` puts it in the project session
+(the one rooted at the repo's main checkout) and `switch-client`s there. A prdash
+hand-off for a PR of another repo on a remote host therefore changes the remote
+session, which the bridge sees as a session hand-off, not a follow within the
+mirrored one (see the excursion rules above).
+
 ### Window follow ordering and hand-off notices (#1261)
 
 A remote `new-window` without `-d` (the worktrunk post-switch hook's no-match

@@ -3528,7 +3528,7 @@
                 # invokes `go build` — a non-FOD sandbox has no network.
                 # util-linux provides `script`, which the real-tty case uses to
                 # give the bridge a pty (so refresh-client + real cursor fire).
-                nativeBuildInputs = [pkgs.bats pkgs.coreutils pkgs.gnused pkgs.gnugrep pkgs.tmux pkgs.util-linux];
+                nativeBuildInputs = [pkgs.bats pkgs.coreutils pkgs.gnused pkgs.gnugrep pkgs.tmux pkgs.util-linux pkgs.procps];
                 BRIDGE = "${pickerChecked}/bin/og-remote-bridge";
               } ''
                 cp -r ${testsSrc ["remote-bridge-integration.bats"]} tests
@@ -4069,7 +4069,19 @@
               hmModule = inputs.self.homeManagerModules.default;
             };
           }
-          // remoteM2Checks;
+          // remoteM2Checks
+          # The bats setup attaches a client through util-linux `script`, absent on darwin.
+          // lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+            og-focus-place-tests =
+              pkgs.runCommand "og-focus-place-tests" {
+                nativeBuildInputs = [pkgs.bats pkgs.coreutils pkgs.gnugrep pkgs.bash pkgs.tmux pkgs.util-linux pkgs.procps];
+                OG_FOCUS_BIN = "${pickerChecked}/bin/og-focus-bin";
+              } ''
+                cp -r ${testsSrc ["og-focus-place.bats"]} tests
+                bats tests/og-focus-place.bats
+                touch $out
+              '';
+          };
 
         packages = {
           default = tmuxConfig.tmux-wrapped;

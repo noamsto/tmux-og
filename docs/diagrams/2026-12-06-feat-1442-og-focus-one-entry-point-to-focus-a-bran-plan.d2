@@ -1,0 +1,22 @@
+direction: down
+callers: "prdash / picker / houston"
+callers -> focus: "og focus <repo> <ref>" {style.stroke: green}
+focus: "og-focus-bin (picker/focus) NEW" {
+  resolve: "ResolveRepo (local project cache)"
+  ladder: "Focus ladder"
+  resolve -> ladder
+}
+focus.ladder -> crew: "1. crew where <branch> -> focus live worker pane"
+crew: crew where
+focus.ladder -> wtsw: "2. wt -C <checkout> switch --no-cd <ref>"
+wtsw: wt switch
+focus.ladder -> sess: "3. no ref: project session"
+sess: "ProjectSession (find/create on main checkout)" {style.stroke: green}
+wtsw -> hook: post-switch
+hook: "[post-switch] tmux (changed)"
+hook -> match: tmux-worktree-match
+hook -> place: "no match: og-focus-bin place" {style.stroke: green}
+place: "Place: new window in project session\n(here / placed)"
+place -> sess
+place -> fallback: "here / error"
+fallback: "old in-session takeover / new-window"
