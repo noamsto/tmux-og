@@ -1,0 +1,24 @@
+direction: down
+
+moved: "mirror @W in another session\n(hand move; P5 hide later)" { class: accent }
+
+daemon: "placed daemon (--into \$N)" {
+  direction: down
+  sweep: "windowSweeper.sweep (1 s)"
+  rows: "mirrorPaneRows / localWindowSet\nlist-panes -a, own sock only\nno hub row = ok=false" { class: good }
+  keep: "@W live: kept, still mirrored" { class: good }
+  own: "ownWindows: list-windows -a\nfiltered by sock, de-duped" { class: good }
+  nudge: "hubWindows: list-windows -t hub\n(unregisterPlacedNudge only)"
+  stamp: "mirrorIdentity +\n@bridge_scope=stamp" { class: good }
+  vanish: "hub gone at teardown\n(pin notOwned + has-session gone):\nkill registry ∩ own sock ∩ server pid" { class: good }
+}
+
+panes: "localPaneMap: list-panes -a\n(agent status keyed onto @W)" { class: good }
+
+moved -> daemon.sweep
+daemon.sweep -> daemon.rows
+daemon.rows -> daemon.keep: "@W present"
+daemon.own -> gone: "teardown / stray sweep\nreach every session"
+daemon.vanish -> gone
+gone: "no window outlives its daemon" { class: good }
+moved -> panes: "status shipped"

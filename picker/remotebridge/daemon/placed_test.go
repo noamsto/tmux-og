@@ -43,14 +43,14 @@ func TestOwnWindows(t *testing.T) {
 		SockPath:    "/tmp/og-into-1.sock",
 		LocalTmuxOut: func(args ...string) (string, error) {
 			argv = args
-			return "@1||\n@2|1|/tmp/og-into-1.sock\n@3|1|/tmp/og-into-2.sock\n@4||/tmp/og-into-1.sock\n", nil
+			return "@1||\n@2|1|/tmp/og-into-1.sock\n@3|1|/tmp/og-into-2.sock\n@2|1|/tmp/og-into-1.sock\n@4||/tmp/og-into-1.sock\n", nil
 		},
 	}
 	got, ok := ownWindows(cfg)
 	if !ok || !reflect.DeepEqual(got, []string{"@2", "@4"}) {
 		t.Errorf("ownWindows = (%v, %v), want ([@2 @4], true)", got, ok)
 	}
-	if want := []string{"list-windows", "-t", "$4", "-F", hostWindowsFormat}; !reflect.DeepEqual(argv, want) {
+	if want := []string{"list-windows", "-a", "-F", hostWindowsFormat}; !reflect.DeepEqual(argv, want) {
 		t.Errorf("ownWindows asked %v, want %v", argv, want)
 	}
 
@@ -60,6 +60,26 @@ func TestOwnWindows(t *testing.T) {
 	}
 	if got, ok := ownWindows(Config{LocalTarget: "$4"}); ok || got != nil {
 		t.Errorf("ownWindows with no LocalTmuxOut = (%v, %v), want (nil, false)", got, ok)
+	}
+}
+
+// A dedicated mirror session holds only its own windows: the listing stays
+// scoped to it.
+func TestOwnWindowsDedicatedStaysSessionScoped(t *testing.T) {
+	var argv []string
+	cfg := Config{
+		LocalSess: "host-sess",
+		LocalTmuxOut: func(args ...string) (string, error) {
+			argv = args
+			return "@2|1|/s\n", nil
+		},
+	}
+	ownWindows(cfg)
+	if want := []string{"list-windows", "-t", "host-sess", "-F", hostWindowsFormat}; !reflect.DeepEqual(argv, want) {
+		t.Errorf("dedicated ownWindows asked %v, want %v", argv, want)
+	}
+	if got := mirrorIdentity(Config{}); got != nil {
+		t.Errorf("dedicated mirrorIdentity = %v, want nil", got)
 	}
 }
 
@@ -82,8 +102,8 @@ func TestPlacedTargetsTheHostSessionByID(t *testing.T) {
 	notifyLocal(cfg, "hi")
 	_, _ = createMirrorWindow(cfg)
 	want := [][]string{
-		{"list-windows", "-t", "$4"},
-		{"list-panes", "-s", "-t", "$4"},
+		{"list-windows", "-a"},
+		{"list-panes", "-a"},
 		{"list-clients", "-t", "$4"},
 		{"new-window", "-d", "-P", "-F", "#{window_id}", "-a", "-t", "$4:{end}"},
 	}

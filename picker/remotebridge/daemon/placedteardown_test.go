@@ -106,7 +106,8 @@ func TestRebuildPlaceholder(t *testing.T) {
 		";", "set-option", "-w", "-t", end, "@bridge_sock", placedTestSock,
 		";", "set-option", "-w", "-t", end, "@bridge_host", "h",
 		";", "set-option", "-w", "-t", end, "@bridge_session", "api",
-		";", "set-option", "-w", "-t", end, placedOption, "1"}
+		";", "set-option", "-w", "-t", end, placedOption, "1",
+		";", "set-option", "-w", "-t", end, "@bridge_scope", "stamp"}
 	tests := []struct {
 		name, version string
 		head          []string
@@ -277,5 +278,87 @@ func TestPlacedRunMirrorTeardownKillsOnlyOwnWindows(t *testing.T) {
 	}
 	if got, want := killedWindows(calls), []string{"@7"}; !slices.Equal(got, want) {
 		t.Errorf("placed teardown killed %v, want only our own %v", got, want)
+	}
+}
+
+// After the hub is gone the pin cannot answer, so only windows that are in
+// the registry, stamped with this daemon's sock, and listed by the same server
+// pid are killed, each once; a replaced server, a lost pin pid, a failed
+// listing or a dedicated mirror kill nothing.
+func TestKillVanishedHubWindows(t *testing.T) {
+	const format = "#{pid}|#{window_id}|#{@bridge_sock}"
+	tests := []struct {
+		name       string
+		placed     bool
+		serverPID  string
+		rows       string
+		err        error
+		wantKilled []string
+		wantList   bool
+	}{
+		{
+			name: "own registry windows only, each once", placed: true, serverPID: "100", wantList: true,
+			rows:       "100|@2|/s\n100|@3|/s\n100|@3|/s\n100|@4|/s\n100|@5|/other\n",
+			wantKilled: []string{"@2", "@3"},
+		},
+		{"a replaced server kills nothing", true, "100", "200|@2|/s\n200|@3|/s\n", nil, nil, true},
+		{"a lost pin lists nothing", true, "", "100|@2|/s\n", nil, nil, false},
+		{"a failed listing kills nothing", true, "100", "100|@2|/s\n", errors.New("no server"), nil, true},
+		{"a dedicated mirror makes no call", false, "100", "100|@2|/s\n", nil, nil, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var log callLog
+			cfg := Config{
+				LocalSess:   "work",
+				LocalTarget: "$4",
+				Placed:      tc.placed,
+				SockPath:    "/s",
+				local:       localPin{serverPID: tc.serverPID, id: "$4"},
+				LocalTmuxOut: func(args ...string) (string, error) {
+					log.add(args)
+					return tc.rows, tc.err
+				},
+				LocalTmux: func(args ...string) error {
+					log.add(args)
+					return nil
+				},
+			}
+			reg := newRegistry()
+			reg.add("%r1", "@2")
+			reg.add("%r2", "@3")
+
+			killVanishedHubWindows(cfg, reg)
+
+			calls := log.snapshot()
+			var kills [][]string
+			for _, c := range calls {
+				if c[0] == "kill-window" {
+					kills = append(kills, c)
+				}
+			}
+			if len(kills) != len(tc.wantKilled) {
+				t.Fatalf("calls = %v, want kills of %v", calls, tc.wantKilled)
+			}
+			for i, w := range tc.wantKilled {
+				if want := []string{"kill-window", "-t", w}; !reflect.DeepEqual(kills[i], want) {
+					t.Errorf("kill %d = %v, want %v", i, kills[i], want)
+				}
+			}
+			listed := tc.wantList
+			wantCalls := len(tc.wantKilled)
+			if listed {
+				wantCalls++
+				if len(calls) == 0 {
+					t.Fatal("no listing was asked")
+				}
+				if want := []string{"list-windows", "-a", "-F", format}; !reflect.DeepEqual(calls[0], want) {
+					t.Errorf("listing = %v, want %v", calls[0], want)
+				}
+			}
+			if len(calls) != wantCalls {
+				t.Errorf("calls = %v, want %d", calls, wantCalls)
+			}
+		})
 	}
 }

@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"errors"
 	"net"
 	"reflect"
 	"strings"
@@ -252,5 +253,65 @@ func TestDropMirroredPanesClearsAppliedZoom(t *testing.T) {
 	dropMirroredPanes(cfg, w)
 	if w.appliedZoom {
 		t.Error("appliedZoom still true after dropMirroredPanes, want false")
+	}
+}
+
+// A placed daemon's windows can sit in any session of the server, so the
+// listing is server-wide and filtered on the sock stamp. Without a row for the
+// hub session the listing cannot be trusted to be complete.
+func TestLocalWindowSetPlacedIsStampScoped(t *testing.T) {
+	const format = "#{session_id}|#{window_id}|#{@bridge_sock}"
+	listing := func(out string, err error, argv *[]string) Config {
+		return Config{
+			LocalSess:   "host-sess",
+			LocalTarget: "$4",
+			Placed:      true,
+			SockPath:    "/s|x",
+			LocalTmuxOut: func(args ...string) (string, error) {
+				*argv = args
+				return out, err
+			},
+		}
+	}
+
+	var argv []string
+	cfg := listing("$4|@1|\n$4|@2|/s|x\n$7|@3|/s|x\n$7|@5|/other\n", nil, &argv)
+	got, ok := localWindowSet(cfg)
+	if want := map[string]bool{"@2": true, "@3": true}; !ok || !reflect.DeepEqual(got, want) {
+		t.Errorf("localWindowSet = (%v, %v), want (%v, true)", got, ok, want)
+	}
+	if want := []string{"list-windows", "-a", "-F", format}; !reflect.DeepEqual(argv, want) {
+		t.Errorf("asked %v, want %v", argv, want)
+	}
+
+	cfg = listing("$7|@3|/s|x\n$7|@9|\n", nil, &argv)
+	if _, ok := localWindowSet(cfg); ok {
+		t.Error("a listing without a hub-session row was taken as complete")
+	}
+	if localWindowGone(cfg, "@3") {
+		t.Error("localWindowGone = true on a listing without a hub-session row")
+	}
+
+	cfg = listing("$4|@2|/s|x\n", errors.New("no server"), &argv)
+	if _, ok := localWindowSet(cfg); ok {
+		t.Error("a failed listing was reported ok")
+	}
+}
+
+func TestLocalWindowSetDedicatedUnchanged(t *testing.T) {
+	var argv []string
+	cfg := Config{
+		LocalSess: "host-sess",
+		LocalTmuxOut: func(args ...string) (string, error) {
+			argv = args
+			return "@1\n@2\n", nil
+		},
+	}
+	got, ok := localWindowSet(cfg)
+	if want := map[string]bool{"@1": true, "@2": true}; !ok || !reflect.DeepEqual(got, want) {
+		t.Errorf("localWindowSet = (%v, %v), want (%v, true)", got, ok, want)
+	}
+	if want := []string{"list-windows", "-t", "host-sess", "-F", "#{window_id}"}; !reflect.DeepEqual(argv, want) {
+		t.Errorf("asked %v, want %v", argv, want)
 	}
 }

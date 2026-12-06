@@ -431,7 +431,7 @@ func main() {
 			_ = runLocalTmux(reflowRunShellArgs(*reflowBin, name)...)
 		}
 	}
-	panes := func() map[string]string { return localPaneMap(localTmuxArgv, target, *sock) }
+	panes := func() map[string]string { return localPaneMap(localTmuxArgv, target, *sock, *into != "") }
 	// A remote switch-client that moved this client is pinned back; handOff then
 	// opens the session it named as a mirror of its own, so `sesh connect` from a
 	// bridged shell lands somewhere instead of no-opping. The launcher switches
@@ -643,9 +643,19 @@ func localArea(localTmuxArgv []string, target, ownSock string) (int, int) {
 // pane id. The daemon stamps @bridge_pane when it spawns each renderer, so tmux
 // itself holds the mapping the agent-status shipper needs to re-key the remote's
 // state onto local pane ids.
-func localPaneMap(localTmuxArgv []string, target, ownSock string) map[string]string {
-	out, err := exec.Command(localTmuxArgv[0], append(append([]string{}, localTmuxArgv[1:]...), //nolint:gosec // argv is fixed or config-derived and exec'd directly, no shell
-		"list-panes", "-s", "-t", target, "-F", "#{@bridge_pane}|#{pane_id}|#{@bridge_sock}")...).Output()
+//
+// A placed daemon's windows may sit in any session, so it lists the whole
+// server. A successful -a pane listing is complete whether or not the hub
+// exists, so unlike the window-liveness listings it needs no hub-presence
+// check.
+func localPaneMap(localTmuxArgv []string, target, ownSock string, placed bool) map[string]string {
+	scope := []string{"-s", "-t", target}
+	if placed {
+		scope = []string{"-a"}
+	}
+	args := append(append(append([]string{}, localTmuxArgv[1:]...), "list-panes"), scope...)
+	out, err := exec.Command(localTmuxArgv[0], append(args, //nolint:gosec // argv is fixed or config-derived and exec'd directly, no shell
+		"-F", "#{@bridge_pane}|#{pane_id}|#{@bridge_sock}")...).Output()
 	if err != nil {
 		return nil
 	}
@@ -756,13 +766,14 @@ func readClients(localTmuxArgv []string, localSess string) []clientDims {
 
 // sessionWinSize is the detached fallback: the local session's active-window
 // content dims. A placed host session's current window may be a local one or
-// another daemon's mirror, so a non-empty ownSock reads the first window
-// stamped with it instead. Returns 0,0 if the session doesn't exist yet or the
-// query fails.
+// another daemon's mirror, and its own windows may all sit outside the hub, so
+// a non-empty ownSock reads the first window stamped with it, server-wide,
+// instead. Returns 0,0 if the session doesn't exist yet (placed: if no own
+// window exists anywhere) or the query fails.
 func sessionWinSize(localTmuxArgv []string, target, ownSock string) (int, int) {
 	if ownSock != "" {
 		out, err := exec.Command(localTmuxArgv[0], append(append([]string{}, localTmuxArgv[1:]...), //nolint:gosec // argv is fixed or config-derived and exec'd directly, no shell
-			"list-windows", "-t", target, "-F", "#{window_width} #{window_height}|#{@bridge_sock}")...).Output()
+			"list-windows", "-a", "-F", "#{window_width} #{window_height}|#{@bridge_sock}")...).Output()
 		if err != nil {
 			return 0, 0
 		}

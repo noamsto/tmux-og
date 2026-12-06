@@ -6,15 +6,17 @@ import (
 )
 
 // The dispatcher's crew stamps (window options, each unset when unknown). They
-// are read as plain @crew_* options: a mirror's @bridge_* twins are out of scope.
+// are read from the @bridge_crew_* twins on a mirror window (@bridge_win, placed or
+// dedicated) and from the plain @crew_* options otherwise; a mirror never falls
+// through to local residue.
 const (
-	crewPhaseOpt   = "#{@crew_phase}"
-	crewStepOpt    = "#{@crew_phase_step}"
-	crewACOpt      = "#{@crew_ac}"
-	crewAlertOpt   = "#{@crew_alert}"
-	crewSummaryOpt = "#{@crew_summary}"
-	crewModelOpt   = "#{@crew_model_short}"
-	crewTierOpt    = "#{@crew_tier}"
+	crewPhaseOpt   = "#{?#{@bridge_win},#{@bridge_crew_phase},#{@crew_phase}}"
+	crewStepOpt    = "#{?#{@bridge_win},#{@bridge_crew_phase_step},#{@crew_phase_step}}"
+	crewACOpt      = "#{?#{@bridge_win},#{@bridge_crew_ac},#{@crew_ac}}"
+	crewAlertOpt   = "#{?#{@bridge_win},#{@bridge_crew_alert},#{@crew_alert}}"
+	crewSummaryOpt = "#{?#{@bridge_win},#{@bridge_crew_summary},#{@crew_summary}}"
+	crewModelOpt   = "#{?#{@bridge_win},#{@bridge_crew_model_short},#{@crew_model_short}}"
+	crewTierOpt    = "#{?#{@bridge_win},#{@bridge_crew_tier},#{@crew_tier}}"
 
 	// crewGaugeCells is the six pipeline stages: spec, plan, execute, gate,
 	// review, ship.

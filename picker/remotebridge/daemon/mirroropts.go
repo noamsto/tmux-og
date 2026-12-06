@@ -113,7 +113,7 @@ func nudgePathFor(cfg Config) string {
 // set — a stale option costs a stat, a missing one silently drops every other
 // daemon's resize nudges to the slow fallback.
 func unregisterPlacedNudge(cfg Config) {
-	wins, ok := hostWindows(cfg)
+	wins, ok := hubWindows(cfg)
 	if !ok {
 		return
 	}

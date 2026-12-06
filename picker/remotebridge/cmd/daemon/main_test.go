@@ -1018,7 +1018,7 @@ list-clients) exit 0 ;;
 display-message) echo "138 40" ;;
 list-windows)
 	case "$*" in
-	*'-t $4 -F #{window_width} #{window_height}|#{@bridge_sock}'*) printf '200 50|/other\n120 30|\n100 40|/s|1\n90 20|/s|1\n' ;;
+	*'-a -F #{window_width} #{window_height}|#{@bridge_sock}'*) printf '200 50|/other\n120 30|\n100 40|/s|1\n90 20|/s|1\n' ;;
 	esac
 	;;
 esac
@@ -1059,13 +1059,39 @@ func TestOwnPaneMap(t *testing.T) {
 	}
 }
 
+// A placed daemon's own windows may all have left the hub, so the detached
+// fallback lists every window of the server.
+func TestSessionWinSizePlacedListsEveryWindow(t *testing.T) {
+	tmux := fakeTmuxScript(t, `
+case "$*" in
+'list-windows -a -F #{window_width} #{window_height}|#{@bridge_sock}') printf '10 11|/other\n120 40|/s\n' ;;
+esac
+`)
+	if w, h := sessionWinSize([]string{tmux}, "$4", "/s"); w != 120 || h != 40 {
+		t.Errorf("sessionWinSize = %dx%d, want 120x40", w, h)
+	}
+}
+
 func TestLocalPaneMapAsksForTheSock(t *testing.T) {
 	tmux := fakeTmuxScript(t, `
 case "$*" in
 'list-panes -s -t $4 -F #{@bridge_pane}|#{pane_id}|#{@bridge_sock}') printf '%%3|%%40|/other\n%%3|%%41|/s\n' ;;
 esac
 `)
-	if got, want := localPaneMap([]string{tmux}, "$4", "/s"), map[string]string{"%3": "%41"}; !maps.Equal(got, want) {
+	if got, want := localPaneMap([]string{tmux}, "$4", "/s", false), map[string]string{"%3": "%41"}; !maps.Equal(got, want) {
+		t.Errorf("localPaneMap = %v, want %v", got, want)
+	}
+}
+
+// A placed daemon's windows can sit in any session, so it lists every pane of
+// the server and keeps only its own rows.
+func TestLocalPaneMapPlacedListsEverySession(t *testing.T) {
+	tmux := fakeTmuxScript(t, `
+case "$*" in
+'list-panes -a -F #{@bridge_pane}|#{pane_id}|#{@bridge_sock}') printf '%%3|%%40|/other\n%%3|%%41|/s\n' ;;
+esac
+`)
+	if got, want := localPaneMap([]string{tmux}, "$4", "/s", true), map[string]string{"%3": "%41"}; !maps.Equal(got, want) {
 		t.Errorf("localPaneMap = %v, want %v", got, want)
 	}
 }

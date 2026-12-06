@@ -1458,6 +1458,13 @@ placed_panes() {
 		awk -F'|' -v s="$1" '$2 == s && $3 ~ /^%/ { print $1 }'
 }
 
+# own_wins_all <sock> prints, sorted and de-duplicated, the ids of every window
+# in any session of $DST whose window-scoped @bridge_sock is <sock>: a daemon's
+# windows wherever they sit, including ones moved out of `host`.
+own_wins_all() {
+	$DST list-windows -a -F '#{window_id}|#{@bridge_sock}' 2>/dev/null | awk -F'|' -v s="$1" '$2 == s { print $1 }' | sort -u
+}
+
 # wait_placed_count <sock> <n> polls until that daemon has <n> placed windows.
 wait_placed_count() {
 	local n=0
@@ -8671,6 +8678,116 @@ local_win_intact() {
 
 	[ -z "$(placed_wins "$sock")" ]
 	local_win_intact
+}
+
+# A placed mirror moved out of the hub is still the daemon's: it is not rebuilt,
+# it stays painted, and teardown kills it wherever it sits. P5 host views hide
+# windows this way.
+@test "into: a window moved to another session is still mirrored, not rebuilt" {
+	$SRC new-session -d -s rem -x 100 -y 30
+	$SRC new-window -t 'rem:{end}' -a
+	$SRC select-window -t rem:1
+	into_host_up
+	bridge_up_into mv1 rem
+	moved="$(placed_wins "$sock" | head -1)"
+	rpane="$($DST display-message -p -t "$moved" '#{@bridge_pane}')"
+
+	$DST new-session -d -s away -x 100 -y 30 'sleep 600'
+	$DST move-window -d -s "$moved" -t away:
+
+	# At least 4.8s away: the sweep of a daemon that only looks in the hub
+	# rebuilds the window within 1-4s.
+	for i in 1 2 3 4; do
+		$SRC send-keys -t "$rpane" "printf 'MOVED_$$_$i\\n'" Enter
+		sleep 1.2
+	done
+
+	[ "$($DST display-message -p -t "$moved" '#{window_id}|#{session_name}')" = "$moved|away" ]
+	[ "$(own_wins_all "$sock" | wc -l | tr -d ' ')" -eq 2 ]
+	[ "$(placed_wins "$sock" | wc -l | tr -d ' ')" -eq 1 ]
+
+	out=""
+	for _ in $(seq 1 30); do
+		out="$($DST capture-pane -p -t "$($DST list-panes -t "$moved" -F '#{pane_id}' | head -1)" 2>/dev/null)"
+		grep -q "MOVED_$$_4" <<<"$out" && break
+		sleep 0.1
+	done
+	grep -q "MOVED_$$_4" <<<"$out"
+
+	kill -TERM "$daemon_pid"
+	wait_daemon_exit mv1 "$BATS_TEST_TMPDIR/mv1.log"
+	[ -z "$(own_wins_all "$sock")" ]
+	local_win_intact
+}
+
+# A mirror outside the hub must not outlive its daemon when the hub is
+# killed.
+@test "into: hub killed while a host is hidden" {
+	$SRC new-session -d -s rem -x 100 -y 30
+	$SRC new-window -t 'rem:{end}' -a
+	$SRC select-window -t rem:1
+	into_host_up
+	bridge_up_into hk1 rem
+	moved="$(placed_wins "$sock" | head -1)"
+
+	# Keeps the server and the -a listing alive without the hub.
+	$DST new-session -d -s keep -x 100 -y 30 'sleep 600'
+	$DST new-session -d -s og-hold-t -x 100 -y 30 'sleep 600'
+	anchor="$($DST display-message -p -t og-hold-t: '#{window_id}')"
+	$DST move-window -d -s "$moved" -t og-hold-t:
+	$DST kill-window -t "$anchor"
+	sleep 1.5
+	[ "$($DST display-message -p -t "$moved" '#{session_name}')" = og-hold-t ]
+
+	$DST kill-session -t "$host_id"
+
+	# Two coarse ticks (5s each) is the ceiling, as in the #680 case; 40s leaves
+	# room for CI contention.
+	own=x holds=x alive=yes
+	for _ in $(seq 1 400); do
+		own="$(own_wins_all "$sock")"
+		holds="$($DST list-sessions -F '#{session_name}' 2>/dev/null | grep -c '^og-hold-' || true)"
+		alive=yes
+		kill -0 "$daemon_pid" 2>/dev/null || alive=no
+		[ -z "$own" ] && [ "$holds" -eq 0 ] && [ "$alive" = no ] && break
+		sleep 0.1
+	done
+	if [ -n "$own" ] || [ "$holds" -ne 0 ] || [ "$alive" != no ]; then
+		printf 'hub-killed: own=%s holds=%s daemon_alive=%s\n--- daemon log ---\n' "$own" "$holds" "$alive" >&3
+		tail -40 "$BATS_TEST_TMPDIR/hk1.log" >&3 2>&1 || true
+	fi
+	[ -z "$(own_wins_all "$sock")" ]
+	[ "$($DST list-sessions -F '#{session_name}' 2>/dev/null | grep -c '^og-hold-' || true)" -eq 0 ]
+	run kill -0 "$daemon_pid"
+	[ "$status" -ne 0 ]
+	$DST has-session -t =keep
+}
+
+# The hub-gone probe's strikes take up to two 5 s ticks; a detach in that gap
+# must not leave the hidden window behind.
+@test "into: a daemon stopped right after its hub is killed leaves no hidden window" {
+	$SRC new-session -d -s rem -x 100 -y 30
+	$SRC new-window -t 'rem:{end}' -a
+	$SRC select-window -t rem:1
+	into_host_up
+	bridge_up_into hs1 rem
+	moved="$(placed_wins "$sock" | head -1)"
+
+	$DST new-session -d -s keep -x 100 -y 30 'sleep 600'
+	$DST new-session -d -s og-hold-t -x 100 -y 30 'sleep 600'
+	anchor="$($DST display-message -p -t og-hold-t: '#{window_id}')"
+	$DST move-window -d -s "$moved" -t og-hold-t:
+	$DST kill-window -t "$anchor"
+	sleep 1.5
+	[ "$($DST display-message -p -t "$moved" '#{session_name}')" = og-hold-t ]
+
+	$DST kill-session -t "$host_id"
+	kill -TERM "$daemon_pid"
+	wait_daemon_exit hs1 "$BATS_TEST_TMPDIR/hs1.log"
+
+	[ -z "$(own_wins_all "$sock")" ]
+	[ "$($DST list-sessions -F '#{session_name}' 2>/dev/null | grep -c '^og-hold-' || true)" -eq 0 ]
+	$DST has-session -t =keep
 }
 
 # --into --select: a filtered daemon mirrors only the remote windows its
