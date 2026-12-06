@@ -281,7 +281,8 @@ func parseWindowLabels(body string) []labelRow {
 //
 // NOT format-safe by itself: stripWindowName removes '#[...]' markup but leaves
 // '#{...}' and '#(...)' intact. Only a value passed through neutralizeFormat
-// first (crewAlert, crewSummary) is safe to interpolate into a rendered format. Every consumer of
+// first (crewAlert, crewSummary) is safe to interpolate into a rendered format.
+// Every consumer of
 // the values this cleaner produces reads them as plain text — the enrich card
 // via `show-options -w` stdout, then Go string rendering — so a remote-supplied
 // title carrying '#(cmd)' can only garble a display today. Interpolate one into
