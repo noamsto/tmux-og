@@ -416,9 +416,22 @@ carries the measured evidence.
   (can read the local clipboard) and holding the ssh `ControlMaster` (can
   ship the bytes).
 - **Gated and conservative, not a security boundary.** Interception fires
-  only when the remote pane's `@bridge_proc` is in the agent set (`claude`
-  and `pi` are verified; codex has no clipboard read at all) AND the local
-  clipboard actually holds an image. Everything else forwards the byte
+  only when the remote pane's `@bridge_proc` resolves (`manifest.ForCommand`,
+  so `.x-wrapped` and `agent-host-*` names too) to an agent manifest whose
+  `image_paste` field names a delivery mode the daemon implements AND the local
+  clipboard actually holds an image. The set is data: a new agent is one
+  `image_paste = "path"` line in `picker/agentdetect/manifest/manifests/*.toml`
+  (`pasteModes` in `paste.go` is the implemented set;
+  `TestManifestPasteModesImplemented` pins the two together). The only mode is
+  `path` (the remote path plus a trailing space typed into the prompt); a mode
+  is added only when an agent is measured to need one. Measured live (#1406,
+  scratch tmux pane, real PNG, clipboard unavailable, path typed then a prompt
+  asking the colour): **claude**, **pi** (earlier, #361), **agy** 1.5.25 and
+  **cursor-agent/grok** 2.0.9 all read a typed path with a tool and answered
+  correctly, so all four are `path`. **codex** was not installed on the
+  measuring host: unmeasured, no `image_paste`, so it stays pass-through and a
+  ctrl+v with an image on the clipboard notifies `<agent> has no image paste`
+  (a text clipboard stays silent). Everything else forwards the byte
   unchanged. A `0x16` inside a bracketed paste is content, not the gesture,
   and is kept. The process-name gate is a usability heuristic like every
   other `@bridge_*` field: it's daemon-sanitized but remote-derived, and a

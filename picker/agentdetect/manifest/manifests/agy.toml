@@ -1,5 +1,6 @@
 id = "agy"
 match_commands = ["agy"]
+image_paste = "path"
 
 [[rules]]
 # Footer reads "esc to cancel" for the whole turn and switches back to

@@ -12,9 +12,11 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/noamsto/tmux-og/controlmode"
+	"github.com/noamsto/tmux-og/picker/agentdetect/manifest"
 )
 
 // Clipboard image paste (#361). A local ctrl+v reaches an agent as the single
@@ -47,15 +49,34 @@ const (
 	clipTimeout = 2 * time.Second
 )
 
-// pasteAgentProcs is the gate set: remote foreground commands whose ctrl+v
-// means "attach the clipboard image". claude and pi are verified (codex has no
-// clipboard read at all; cursor-agent is unmeasured). A pane running anything
-// else gets the byte forwarded, preserving readline quoted-insert.
+// pasteModes are the delivery modes the daemon implements; an agent manifest's
+// image_paste must name one of them (TestManifestPasteModesImplemented).
+//
+//   - "path": the remote path plus a trailing space typed into the prompt. The
+//     agent resolves it itself: Claude Code into an attachment at submit, pi,
+//     agy and cursor-agent by reading the file with their read tool (all
+//     measured live; docs/agents/bridge-graphics-paste.md).
+const pasteModePath = "path"
+
+var pasteModes = map[string]bool{pasteModePath: true}
+
+// pasteManifests loads the agent manifests once; a load failure leaves the
+// set empty, so ctrl+v forwards untouched everywhere.
+var pasteManifests = sync.OnceValue(func() []manifest.Manifest {
+	ms, _ := manifest.Load()
+	return ms
+})
+
+// pasteGate resolves the remote pane's @bridge_proc against the agent
+// manifests. agent is the detected agent's manifest id, empty for a non-agent (its byte gets
+// forwarded, preserving readline quoted-insert); mode is its image_paste
+// delivery, empty when the agent cannot take an image or names a mode the
+// daemon does not implement.
 //
 // A wrapper script that keeps bash foreground and runs the agent as a child
 // reports bash here; the daemon's shipper resolves such a pane's @bridge_proc
-// to the agent it finds in the remote process tree (#956), so this set is
-// matched against the resolved agent, not the raw foreground command.
+// to the agent it finds in the remote process tree (#956), so this matches the
+// resolved agent, not the raw foreground command.
 //
 // This is a usability heuristic, not a security boundary: @bridge_proc is
 // daemon-sanitized but remote-derived, like every other @bridge_* field, and
@@ -63,7 +84,23 @@ const (
 // a pane it doesn't actually run claude in would need code execution in the
 // foreground of the specific pane the user is already mirroring to exfiltrate
 // anything — a stronger foothold than the exfil buys.
-var pasteAgentProcs = map[string]bool{"claude": true, "pi": true}
+func pasteGate(proc string) (agent, mode string) {
+	m, ok := manifest.ForCommand(pasteManifests(), proc)
+	if !ok {
+		return "", ""
+	}
+	if !pasteModes[m.ImagePaste] {
+		return m.ID, ""
+	}
+	return m.ID, m.ImagePaste
+}
+
+// pasteInsert is what goes into the prompt for an image stored at path. The
+// trailing space keeps whatever the user types next from merging into the path
+// token, which would silently stop the agent recognising it.
+func pasteInsert(mode, path string) []byte {
+	return append([]byte(path), ' ')
+}
 
 // pastePathRe validates the remote path newPastePath picks before it is sent
 // into the pane or handed to the upload, whose remote store script checks it
@@ -154,6 +191,10 @@ type pasteHandler struct {
 	phase pastePhase
 	// path is the in-flight paste's remote path, from its ready result.
 	path string
+	// mode is the in-flight paste's delivery mode, from the gate; insertLen is
+	// the byte length of what settle typed, so a failure erases exactly that.
+	mode      string
+	insertLen int
 	// inserted: the path and its space went into the prompt whole.
 	inserted bool
 	// passed: a frame passed through to the pane after the path went in, so
@@ -280,7 +321,8 @@ func (h *pasteHandler) handle(remotePane string, payload []byte) []byte {
 		go h.notify(pasteForwardedMsg + err.Error())
 		return payload
 	}
-	if !pasteAgentProcs[proc] {
+	agent, mode := pasteGate(proc)
+	if agent == "" {
 		return payload
 	}
 	probe, ok, err := h.probeClipboard()
@@ -290,12 +332,15 @@ func (h *pasteHandler) handle(remotePane string, payload []byte) []byte {
 		return payload
 	case !ok:
 		return payload
+	case mode == "":
+		go h.notify(pasteForwardedMsg + agent + " has no image paste")
+		return payload
 	}
 	if drops > 1 {
 		h.notify(fmt.Sprintf("tmux-og: ignored %d extra clipboard-paste keystroke(s) in one burst", drops-1))
 	}
 	h.phase = pasteReading
-	h.path, h.inserted, h.passed, h.insertRefused = "", false, false, false
+	h.path, h.mode, h.inserted, h.passed, h.insertRefused = "", mode, false, false, false
 	h.holdAll = h.inPaste || h.matched != 0
 	go h.paste(probe)
 	free, rest := h.splitFree(kept[h.firstDrop:])
@@ -348,12 +393,12 @@ func (h *pasteHandler) settle(remotePane string, r pasteResult, deliver func([]b
 	if r.ready {
 		h.phase = pasteUploading
 		h.path = r.path
-		// The trailing space keeps whatever the user types next from merging
-		// into the path token, which would silently stop the agent
-		// recognising it. The path fits one send-keys chunk, so it goes in
-		// whole or not at all; a refusal is shown by the final, and the
-		// upload it would have named is pointless.
-		h.inserted = h.sendChunks(remotePane, append([]byte(r.path), ' '))
+		// The insert fits one send-keys chunk, so it goes in whole or not at
+		// all; a refusal is shown by the final, and the upload it would have
+		// named is pointless.
+		ins := pasteInsert(h.mode, r.path)
+		h.insertLen = len(ins)
+		h.inserted = h.sendChunks(remotePane, ins)
 		if !h.inserted {
 			h.insertRefused = true
 			r.cancel()
@@ -364,7 +409,7 @@ func (h *pasteHandler) settle(remotePane string, r pasteResult, deliver func([]b
 	h.phase = pasteIdle
 	left := h.inserted && h.passed
 	if !r.ok && h.inserted && !h.passed {
-		left = !h.sendChunks(remotePane, bytes.Repeat([]byte{0x7f}, len(h.path)+1))
+		left = !h.sendChunks(remotePane, bytes.Repeat([]byte{0x7f}, h.insertLen))
 	}
 	out := r.out
 	switch {
@@ -428,7 +473,7 @@ func (h *pasteHandler) splitFree(payload []byte) (free, held []byte) {
 func (h *pasteHandler) paste(probe clipboardProbe) {
 	// Claude Code's path-inlining regex excludes bmp, and no converter is
 	// guaranteed on either host — report rather than ship a dead path. (pi's
-	// read tool would take a bmp; the gate set shares one policy.)
+	// read tool would take a bmp; every agent shares one policy.)
 	if !pasteExtRe.MatchString(probe.ext) {
 		out := h.output()
 		out.say("tmux-og: clipboard image format not pasteable (." + probe.ext + "; copy as png)")

@@ -1,5 +1,6 @@
 id = "pi"
 match_commands = ["pi"]
+image_paste = "path"
 
 [[rules]]
 # pi embeds its streaming indicator into the default editor's bottom border:
