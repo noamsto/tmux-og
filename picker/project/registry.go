@@ -163,12 +163,17 @@ func declaredKey(name, what, raw string) (string, error) {
 
 var plainUserinfo = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 
+// hostLike matches a hostname-shaped ref (`github.com`, `github.com.`); a version (`v1.2.3`) does not.
+var hostLike = regexp.MustCompile(`\.[A-Za-z][A-Za-z0-9-]*\.?$`)
+
 // credentialBearing reports whether a declared remote may embed a secret. It is the Go twin of
 // modules/project-credentials.nix; testdata/credential-cases.json pins both. A query or fragment
 // is refused outright. An `@` is allowed only after a bare username (scp form `git@host:o/r`) or an
 // ssh/git scheme and bare username (`ssh://git@host/o/r`); any other text before it, including a
 // mistyped scheme (`https:/u:TOK@h/o/r`), is refused, since it could be a credential. An `@` in a URL
-// path after a non-empty authority (`https://host/o/r@v1`) is not userinfo.
+// path is accepted only as a bare ref suffix on an owner/repo path after a dotted authority, and the
+// ref must not look like a hostname (`https://host.example/o/r@v1`): a token with an unencoded `/`
+// (`https://TOK/x@h/o/r`, `https://ab/cd/ef@github.com`) must not pass.
 func credentialBearing(raw string) bool {
 	if strings.ContainsAny(raw, "?#") {
 		return true
@@ -184,8 +189,11 @@ func credentialBearing(raw string) bool {
 	if !hasScheme {
 		return true
 	}
-	if authority, _, inPath := strings.Cut(rest, "/"); inPath {
-		return authority == "" || strings.Contains(rest, ":")
+	if authority, path, inPath := strings.Cut(rest, "/"); inPath {
+		segs := strings.Split(path, "/")
+		return !strings.Contains(authority, ".") || strings.Contains(rest, ":") ||
+			len(segs) < 2 || slices.Contains(segs, "") || !plainUserinfo.MatchString(after) ||
+			hostLike.MatchString(after)
 	}
 	switch strings.ToLower(scheme) {
 	case "ssh", "git", "git+ssh", "ssh+git":

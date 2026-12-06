@@ -1,0 +1,13 @@
+direction: down
+decl: "declared remote\nhttps://TOKEN/x@h/o/r"
+check: "credentialBearing (registry.go)\n+ project-credentials.nix" {
+  direction: down
+  q: "? or # → refuse"
+  cut: "cut at first @\nbefore = https://TOKEN/x"
+  scheme: "cut scheme ://\nrest = TOKEN/x"
+  inpath: "rest has / → path-@ branch\nauthority=TOKEN, no ':'"
+  q -> cut -> scheme -> inpath
+}
+accept: "ACCEPTED (bug)\nlands in /nix/store + og project status" {style.stroke: red}
+decl -> check.q
+check.inpath -> accept: "authority != \"\" && no colon"
