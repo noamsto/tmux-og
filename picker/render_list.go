@@ -257,6 +257,10 @@ func (m tuiModel) renderHints() string {
 		return m.renderKillConfirm()
 	}
 
+	if m.superOffer != nil {
+		return m.renderSuperOffer()
+	}
+
 	if m.statusMsg != "" {
 		red := lipgloss.NewStyle().Foreground(m.thmColor(palette.Warn))
 		return fitVisibleWidth(red.Render("  "+m.statusMsg), m.width)
