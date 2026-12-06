@@ -50,6 +50,9 @@ func main() {
 		base = detectBaseBranch(dir)
 	}
 	m := model{cfg: c, win: w, mirror: opts.mirror, baseBranch: base}
+	if opts.mirror {
+		m.bridgeHost = readBridgeHost(c.target)
+	}
 	if _, err := tea.NewProgram(m).Run(); err != nil {
 		os.Exit(1)
 	}

@@ -792,8 +792,38 @@ ships the remote window's own label state across instead.
   `xdg-open` on a headless host would break URL opening — but it is passed
   `--bridge-sock`/`--bridge-pane`/`--bridge-ctl-bin` so `[r]` can route to the
   remote. `[r]` in a mirror sends the `enrich-refresh` verb synchronously and
-  flashes the ctl's real outcome; a mirror with no ctl handle reads
-  `[r] no bridge`.
+  flashes the ctl's real outcome; a mirror without a ctl handle (or without a branch)
+  simply has no `[r]` in its footer.
+  Beyond the issue/PR/branch values the mirror card also reads `@bridge_repo`,
+  `@bridge_crew_name` and `@bridge_crew_color` (local `@crew_*` never shows
+  through). The host is `@bridge_host`, session-scoped for a dedicated mirror and
+  so invisible to the window-only `show-options -w`: `enrichcard` reads it once
+  at launch with `display-message -p -t <target>
+  '#{?@bridge_win,#{@bridge_host},}'` (the `@bridge_win` gate keeps a local
+  window from inheriting one) and holds it in the model, so the 1s state rebuild
+  cannot drop it. The agent icon (`@window_icon_display`), task and age are the
+  one exception to "only `@bridge_*`": they stay local, because the agent files
+  and shipper stamps are written under the local pane id. Capture at 64x18:
+
+  ```text
+  ╭──────────────────────────────────────────────╮
+  │ acme/widgets  devbox                         │
+  │ feat/remote-card                             │
+  │ /srv/widgets                                 │
+  │                                              │
+  │ remote-crew  ✻  ·  remote task  ·  9m        │
+  │                                              │
+  │ G  77                                        │
+  │ Widget overflow                              │
+  │                                              │
+  │ S #7                                         │
+  │ Fix widget overflow                          │
+  │ open                                         │
+  │ checks passing                               │
+  │                                              │
+  │ [o] issue   [p] PR   [r] refresh   [q] close │
+  ╰──────────────────────────────────────────────╯
+  ```
   On the remote that verb refreshes the window from its checkout when it has
   one, and from the window's well-formed `@pr_url` by url when the checkout is
   gone (#958); the mirror card only ever sees the result, carried home as

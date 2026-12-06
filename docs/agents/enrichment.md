@@ -28,13 +28,64 @@ options' values, writers and readers are tabled in [pr-options.md](pr-options.md
   issue titles, `linear` provides Linear titles/URLs. Without a CLI, only the
   branch-regex-derived issue id is shown (no titles, no PR state).
 - **Keybindings:** `prefix + i` enters the enrich table — `i` open issue URL,
-  `p` open PR URL, `r` force-refresh the current window. In a **mirror** window
+  `p` open PR URL, `r` force-refresh the current window. The footer lists only
+  the keys that act: `[o]`/`[p]` need an issue/PR URL, `[r] refresh` needs a
+  branch (and, in a mirror, a ctl handle); a dead key is hidden, never labelled.
+  In a **mirror** window
   the card reads the bridged `@bridge_*` state and `r` routes to the remote via
   the `enrich-refresh` ctl verb, since the local poller refuses a `@bridge_win`
   target outright (see "Remote Window Labels" in `bridge-shipped-state.md`, #598).
   That verb refreshes the remote window from its checkout, or — with the
   checkout gone — from the window's well-formed `@pr_url` through the poller's
   `--url` mode (#958).
+- **Card content (#1408):** `picker/enrichcard` shows everything known about the
+  window, omitting empty fields rather than printing placeholders (no "no
+  issue"/"no PR" lines). Top to bottom: repo and host (mirror only: a local
+  window has no repo producer), `branch → base` (base only when it differs),
+  worktree path (`$HOME` as `~` locally; dropped under `widthFloor`); the agent
+  line (crew name in its crew colour, then the status-bar icon from
+  `@window_icon_display` with `#[...]` stripped, task, age); the issue (id,
+  title); the PR (badge, title, then up to two meta lines: state, draft, review
+  decision / checks passing-failing, conflicting, auto-merge). Crew
+  (`@crew_name`/`@crew_color`) counts only while `@window_has_agent` is `1`,
+  like the sidebar. The card has no issue state or labels: no option carries
+  them. When it does not fit, rows are budgeted before clipping: the worktree
+  line goes first, then the agent block, never the footer. The real float is
+  64x18 (60x16 inner). Captures from `go test -v -run TestCardCases` at 64x18:
+
+  Default-branch window with an agent (no issue, no PR):
+
+  ```text
+  ╭────────────────────────────────────────╮
+  │ main                                   │
+  │ ~/git/noamsto/tmux-og                  │
+  │                                        │
+  │ dispatcher  ✻  ·  sidebar cards  ·  3m │
+  │                                        │
+  │ [r] refresh   [q] close                │
+  ╰────────────────────────────────────────╯
+  ```
+
+  Issue and open PR with pending checks:
+
+  ```text
+  ╭───────────────────────────────────────────────────────────╮
+  │ feat/1408-enrich-card                                     │
+  │ ~/git/.worktrees/noamsto/tmux-og/feat-1408                │
+  │                                                           │
+  │ sage  ✻  ·  implement card  ·  1m                         │
+  │                                                           │
+  │ G  1408                                                   │
+  │ enrich card: show the window's branch, worktree and agent │
+  │                                                           │
+  │ 󰪠 #1413  1/3 checks                                       │
+  │ feat(enrich): redesign the card                           │
+  │ open  ·  approved                                         │
+  │ auto-merge                                                │
+  │                                                           │
+  │ [o] issue   [p] PR   [r] refresh   [q] close              │
+  ╰───────────────────────────────────────────────────────────╯
+  ```
 - **Refresh:** `prRefreshSeconds` (default 120, clamped 10-300) gates fast PR
   identity polling. `prCheckRefreshSeconds` (default 300, clamped 10-300)
   separately gates the more expensive CI-rollup query; `r` refreshes both for

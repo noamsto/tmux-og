@@ -1,6 +1,9 @@
 package main
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
 
 func TestParseWindowOptions(t *testing.T) {
 	out := `@issue_provider linear
@@ -95,7 +98,7 @@ func TestUnquote(t *testing.T) {
 
 func TestParseWindowOptionsEmptyClears(t *testing.T) {
 	// A cleared branch comes back as `@branch ''`; it must parse to "" so the
-	// card shows "no branch" and disables refresh, not a literal "''".
+	// card treats the window as branchless, not a literal "''".
 	var o winOpts
 	parseWindowOptions("@branch ''\n@pr_number none\n", &o)
 	if o.local.branch != "" {
@@ -112,5 +115,47 @@ func TestParseWindowOptionsReviewAndProgress(t *testing.T) {
 	}
 	if o.bridge.prReview != "changes_requested" || o.bridge.prAutoMerge != "1" || o.bridge.prProgress != "1/2" {
 		t.Errorf("bridge = %+v", o.bridge)
+	}
+}
+
+func TestParseWindowOptionsAgentAndCrew(t *testing.T) {
+	var o winOpts
+	parseWindowOptions("@window_icon_display \"#[fg=#fab387]✻#[default] ## 2\"\n@window_has_agent 1\n"+
+		"@crew_name dispatcher\n@crew_color colour99\n"+
+		"@bridge_repo acme/widgets\n@bridge_crew_name remote\n@bridge_crew_color #cba6f7\n", &o)
+	l := o.local
+	if l.agentIcon != "✻ # 2" || !l.hasAgent || l.crewName != "dispatcher" || l.crewColor != "colour99" {
+		t.Errorf("local = %+v", l)
+	}
+	if o.bridge.repo != "acme/widgets" || o.bridge.crewName != "remote" || o.bridge.crewColor != "#cba6f7" {
+		t.Errorf("bridge = %+v", o.bridge)
+	}
+}
+
+func TestParseWindowOptionsStaleCrewDropped(t *testing.T) {
+	for _, raw := range []string{
+		"@crew_name dispatcher\n@crew_color colour99\n@window_has_agent 0\n",
+		"@window_has_agent 0\n@crew_name dispatcher\n@crew_color colour99\n",
+		"@crew_name dispatcher\n",
+	} {
+		var o winOpts
+		parseWindowOptions(raw, &o)
+		if o.local.crewName != "" || o.local.crewColor != "" {
+			t.Errorf("%q: stale crew survived: %+v", raw, o.local)
+		}
+	}
+}
+
+func TestPlainIconOnlyDirectivesIsEmpty(t *testing.T) {
+	if got := plainIcon("#[fg=red]#[default]"); got != "" {
+		t.Errorf("plainIcon = %q, want empty", got)
+	}
+}
+
+func TestBridgeHostArgv(t *testing.T) {
+	got := bridgeHostArgv("$1:@2")
+	want := []string{"display-message", "-p", "-t", "$1:@2", "#{?@bridge_win,#{@bridge_host},}"}
+	if !slices.Equal(got, want) {
+		t.Errorf("argv = %q, want %q", got, want)
 	}
 }

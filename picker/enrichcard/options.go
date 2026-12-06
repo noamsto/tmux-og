@@ -2,6 +2,7 @@ package main
 
 import (
 	"os/exec"
+	"regexp"
 	"strings"
 )
 
@@ -13,7 +14,9 @@ type winState struct {
 	prNumber, prTitle, prState, prCheck, prURL, prMergeable string
 	prDraft, prReview, prAutoMerge, prProgress              string
 	branch, worktree, gitRoot                               string
-	task, claudeAgo, paneIcon                               string
+	task, claudeAgo, agentIcon                              string
+	crewName, crewColor, repo                               string
+	hasAgent                                                bool
 }
 
 // winOpts is the raw parse of one `show-options -w` read: the window's own
@@ -92,8 +95,14 @@ func parseWindowOptions(out string, o *winOpts) {
 			o.local.task = val
 		case "@window_claude_ago":
 			o.local.claudeAgo = val
-		case "@active_pane_icon":
-			o.local.paneIcon = val
+		case "@window_icon_display":
+			o.local.agentIcon = plainIcon(val)
+		case "@window_has_agent":
+			o.local.hasAgent = val == "1"
+		case "@crew_name":
+			o.local.crewName = val
+		case "@crew_color":
+			o.local.crewColor = val
 		case "@bridge_win":
 			o.mirror = val == "1"
 		case "@bridge_issue_provider":
@@ -124,6 +133,12 @@ func parseWindowOptions(out string, o *winOpts) {
 			o.bridge.prAutoMerge = val
 		case "@bridge_pr_check_progress":
 			o.bridge.prProgress = val
+		case "@bridge_repo":
+			o.bridge.repo = val
+		case "@bridge_crew_name":
+			o.bridge.crewName = val
+		case "@bridge_crew_color":
+			o.bridge.crewColor = val
 		case "@bridge_branch":
 			o.bridge.branch = val
 		case "@bridge_dir":
@@ -133,6 +148,35 @@ func parseWindowOptions(out string, o *winOpts) {
 			o.bridge.worktree = val
 		}
 	}
+	// A crew stamp outlives its agent; the status bar only counts it while
+	// @window_has_agent is 1, and so does the card.
+	if !o.local.hasAgent {
+		o.local.crewName, o.local.crewColor = "", ""
+	}
+}
+
+var tmuxStyleRe = regexp.MustCompile(`#\[[^\]]*\]`)
+
+// plainIcon turns a status-bar format value (@window_icon_display) into
+// text: style directives are dropped, `##` is a literal `#`.
+func plainIcon(s string) string {
+	return strings.TrimSpace(strings.ReplaceAll(tmuxStyleRe.ReplaceAllString(s, ""), "##", "#"))
+}
+
+// bridgeHostArgv reads @bridge_host through display-message, not
+// show-options -w: a dedicated mirror's @bridge_host is session-scoped, which
+// a window-only read cannot see. The @bridge_win gate keeps a local window
+// from inheriting a host through the global scope.
+func bridgeHostArgv(target string) []string {
+	return []string{"display-message", "-p", "-t", target, "#{?@bridge_win,#{@bridge_host},}"}
+}
+
+func readBridgeHost(target string) string {
+	out, err := exec.Command("tmux", bridgeHostArgv(target)...).Output() //nolint:gosec // argv is fixed or config-derived and exec'd directly, no shell
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
 }
 
 // detectBaseBranch returns the repo's default branch (e.g. "main"/"master") via

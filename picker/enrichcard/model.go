@@ -1,7 +1,9 @@
 package main
 
 import (
+	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -29,10 +31,13 @@ type cfg struct {
 }
 
 type model struct {
-	cfg           cfg
-	win           winState
-	mirror        bool // true when the window is a bridge mirror; win came from @bridge_* only
-	baseBranch    string
+	cfg        cfg
+	win        winState
+	mirror     bool // true when the window is a bridge mirror; win came from @bridge_* only
+	baseBranch string
+	// bridgeHost is the mirror's remote host, read once at launch (it is
+	// session-scoped, so the per-tick window read cannot see it).
+	bridgeHost    string
 	width, height int
 	refreshing    bool
 	// sending is the bridged-refresh re-entrancy guard, distinct from
@@ -52,7 +57,7 @@ const cardHorizFrameSize = 4
 
 const (
 	widthFloor  = 34 // below this: drop the worktree path line, truncate harder
-	heightFloor = 12 // below this: drop the branch + Claude blocks, keep identity + footer
+	heightFloor = 12 // below this: drop the worktree and agent lines up front
 )
 
 func (m model) sty(hex string) lipgloss.Style {
@@ -118,7 +123,7 @@ func (w winState) noURLReason() string {
 func (m model) issueBlock() string {
 	c, w := m.cfg, m.win
 	if w.issueID == "" {
-		return m.sty(c.overlay0).Render("no issue")
+		return ""
 	}
 	glyph := c.icGitHub
 	if w.issueProvider == "linear" {
@@ -136,7 +141,7 @@ func (m model) issueBlock() string {
 func (m model) prBlock() string {
 	c, w := m.cfg, m.win
 	if w.prNumber == "" || w.prNumber == "none" {
-		return m.sty(c.overlay0).Render("no PR")
+		return ""
 	}
 	if m.refreshing {
 		return m.sty(c.peach).Render("⧗ #" + w.prNumber + " refreshing…")
@@ -165,24 +170,76 @@ func (m model) prBlock() string {
 	}
 	badge = truncate(badge, m.titleWidth())
 	title := m.sty(c.fg).Render(truncate(w.prTitle, m.titleWidth()))
-	return lipgloss.JoinVertical(lipgloss.Left, badge, title)
+	lines := []string{badge, title}
+	for _, meta := range prMeta(w) {
+		lines = append(lines, m.sty(c.subtext0).Render(truncate(meta, m.titleWidth())))
+	}
+	return lipgloss.JoinVertical(lipgloss.Left, lines...)
 }
 
-func (m model) branchBlock() string {
+// prMeta is at most two lines of words the badge glyph and colours only
+// imply: state, draft and review on the first; checks, conflicts and
+// auto-merge on the second. Empty fields are omitted, and a pending check
+// stays with the badge (it already carries the pie and progress).
+func prMeta(w winState) []string {
+	var state, checks []string
+	if w.prState != "" {
+		state = append(state, w.prState)
+	}
+	if enrichstate.Draft(w.prState, w.prDraft) {
+		state = append(state, "draft")
+	}
+	if _, ok := enrichstate.ReviewColor(w.prState, w.prReview); ok {
+		state = append(state, strings.ReplaceAll(w.prReview, "_", " "))
+	}
+	switch w.prCheck {
+	case "success":
+		checks = append(checks, "checks passing")
+	case "failure":
+		checks = append(checks, "checks failing")
+	}
+	if w.prMergeable == "conflicting" {
+		checks = append(checks, "conflicting")
+	}
+	if enrichstate.AutoMerge(w.prState, w.prAutoMerge) {
+		checks = append(checks, "auto-merge")
+	}
+	var out []string
+	for _, parts := range [][]string{state, checks} {
+		if len(parts) > 0 {
+			out = append(out, strings.Join(parts, "  ·  "))
+		}
+	}
+	return out
+}
+
+// identityBlock is the window's repo (mirror only: a local window has no
+// producer for it), branch and, when withWorktree and there is room, the
+// worktree path. Empty fields are omitted.
+func (m model) identityBlock(withWorktree bool) string {
 	c, w := m.cfg, m.win
 	dir := w.worktree
 	if dir == "" {
 		dir = w.gitRoot
 	}
 	var lines []string
+	if m.mirror {
+		repoHost := strings.TrimSpace(w.repo + "  " + m.bridgeHost)
+		if repoHost != "" {
+			lines = append(lines, m.sty(c.blue).Render(truncate(repoHost, m.titleWidth())))
+		}
+	}
 	if w.branch != "" {
 		head := w.branch
-		if m.baseBranch != "" {
+		if m.baseBranch != "" && m.baseBranch != w.branch {
 			head += "  →  " + m.baseBranch
 		}
 		lines = append(lines, m.sty(c.subtext0).Render(truncate(head, m.titleWidth())))
 	}
-	if dir != "" && m.width >= widthFloor {
+	if withWorktree && dir != "" && m.width >= widthFloor {
+		if !m.mirror {
+			dir = tildeHome(dir)
+		}
 		lines = append(lines, m.sty(c.overlay0).Render(truncate(dir, m.titleWidth())))
 	}
 	if len(lines) == 0 {
@@ -191,22 +248,72 @@ func (m model) branchBlock() string {
 	return lipgloss.JoinVertical(lipgloss.Left, lines...)
 }
 
-func (m model) claudeBlock() string {
+func tildeHome(dir string) string {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return dir
+	}
+	if dir == home {
+		return "~"
+	}
+	if rest, ok := strings.CutPrefix(dir, home+"/"); ok {
+		return "~/" + rest
+	}
+	return dir
+}
+
+// crewColor maps a tmux colour value to a lipgloss.Color argument: `colourN`
+// or `colorN` (0-255) becomes the bare palette index, `#rrggbb` passes through, anything
+// else is unstyled.
+func crewColor(c string) (string, bool) {
+	n, ok := strings.CutPrefix(c, "colour")
+	if !ok {
+		n, ok = strings.CutPrefix(c, "color")
+	}
+	if ok {
+		v, err := strconv.Atoi(n)
+		if err != nil || v < 0 || v > 255 {
+			return "", false
+		}
+		return strconv.Itoa(v), true
+	}
+	if hex, ok := strings.CutPrefix(c, "#"); ok && len(hex) == 6 {
+		if _, err := strconv.ParseUint(hex, 16, 32); err == nil {
+			return c, true
+		}
+	}
+	return "", false
+}
+
+// agentBlock is the crew name in its crew colour followed by the agent's
+// status icon, task and age. The icon/task/age are always the local ones.
+func (m model) agentBlock() string {
 	c, w := m.cfg, m.win
-	parts := []string{}
-	if w.paneIcon != "" {
-		parts = append(parts, w.paneIcon)
+	var parts []string
+	for _, p := range []string{w.agentIcon, w.task, w.claudeAgo} {
+		if p != "" {
+			parts = append(parts, p)
+		}
 	}
-	if w.task != "" {
-		parts = append(parts, w.task)
+	rest := ""
+	if len(parts) > 0 {
+		rest = m.sty(c.subtext0).Render(strings.Join(parts, "  ·  "))
 	}
-	if w.claudeAgo != "" {
-		parts = append(parts, w.claudeAgo)
+	crew := ""
+	if w.crewName != "" {
+		st := lipgloss.NewStyle().Bold(true)
+		if col, ok := crewColor(w.crewColor); ok {
+			st = st.Foreground(lipgloss.Color(col))
+		}
+		crew = st.Render(w.crewName)
 	}
-	if len(parts) == 0 {
+	switch {
+	case crew == "" && rest == "":
 		return ""
+	case crew == "" || rest == "":
+		return truncate(crew+rest, m.titleWidth())
 	}
-	return m.sty(c.subtext0).Render(strings.Join(parts, "  ·  "))
+	return truncate(crew+"  "+rest, m.titleWidth())
 }
 
 // hasBridgeHandle reports whether the launch-time flags gave this card a ctl
@@ -216,25 +323,42 @@ func (m model) hasBridgeHandle() bool {
 	return m.cfg.bridgeSock != "" && m.cfg.bridgePane != ""
 }
 
-// footer renders the four [r] states from the design's contract (D5): a
-// missing branch or a missing bridge handle both stay inert, and only a
-// mirror with a handle takes the ctl route rather than the local poller.
-// At narrow widths it degrades gracefully — tightens separator, abbreviates
-// labels, drops items from least essential first, and skips the flash —
-// before the outer MaxWidth backstop clips mid-item.
+// canRefresh reports whether [r] does something for this window: a branch to
+// refresh, and for a mirror a ctl handle to reach the remote's poller (D5).
+func (m model) canRefresh() bool {
+	return m.win.branch != "" && (!m.mirror || m.hasBridgeHandle())
+}
+
+// footerItems lists only the keys that act on this window: [o]/[p] need a URL
+// to open, [r] a refreshable window.
+func (m model) footerItems(short bool) []string {
+	plain := m.sty(m.cfg.subtext0)
+	label := func(key, text string) string {
+		if short {
+			return plain.Render(key)
+		}
+		return plain.Render(key + " " + text)
+	}
+	var items []string
+	if m.win.issueURL != "" {
+		items = append(items, label("[o]", "issue"))
+	}
+	if m.win.prURL != "" {
+		items = append(items, label("[p]", "PR"))
+	}
+	if m.canRefresh() {
+		items = append(items, label("[r]", "refresh"))
+	}
+	return append(items, label("[q]", "close"))
+}
+
+// footer renders the keys that apply. At narrow widths it degrades
+// gracefully — tightens separator, abbreviates labels, drops items from least
+// essential first, and skips the flash — before the outer MaxWidth backstop
+// clips mid-item.
 func (m model) footer() string {
 	c := m.cfg
-	plain := m.sty(c.subtext0)
-	items := []string{plain.Render("[o] issue"), plain.Render("[p] PR")}
-	switch {
-	case m.win.branch == "":
-		items = append(items, m.sty(c.overlay0).Render("[r] no branch"))
-	case m.mirror && !m.hasBridgeHandle():
-		items = append(items, m.sty(c.overlay0).Render("[r] no bridge"))
-	default:
-		items = append(items, plain.Render("[r] refresh"))
-	}
-	items = append(items, plain.Render("[q] close"))
+	items := m.footerItems(false)
 
 	avail := m.titleWidth()
 	sep := "   "
@@ -245,9 +369,9 @@ func (m model) footer() string {
 		sep = " "
 	}
 	if lipgloss.Width(strings.Join(items, sep)) > avail {
-		items = m.footerShortLabels()
+		items = m.footerItems(true)
 	}
-	for len(items) > 2 && lipgloss.Width(strings.Join(items, sep)) > avail {
+	for len(items) > 1 && lipgloss.Width(strings.Join(items, sep)) > avail {
 		items = items[:len(items)-1]
 	}
 
@@ -266,35 +390,35 @@ func (m model) footer() string {
 	return strings.Join(items, sep)
 }
 
-// footerShortLabels returns abbreviated action labels for tight card widths.
-func (m model) footerShortLabels() []string {
-	c := m.cfg
-	plain := m.sty(c.subtext0)
-	short := []string{plain.Render("[o]"), plain.Render("[p]")}
-	switch {
-	case m.win.branch == "":
-		short = append(short, m.sty(c.overlay0).Render("[r]"))
-	case m.mirror && !m.hasBridgeHandle():
-		short = append(short, m.sty(c.overlay0).Render("[r]"))
-	default:
-		short = append(short, plain.Render("[r]"))
+// sections joins the non-empty blocks with a blank row between them.
+func sections(blocks ...string) string {
+	var rows []string
+	for _, b := range blocks {
+		if b == "" {
+			continue
+		}
+		if len(rows) > 0 {
+			rows = append(rows, "")
+		}
+		rows = append(rows, b)
 	}
-	short = append(short, plain.Render("[q]"))
-	return short
+	return lipgloss.JoinVertical(lipgloss.Left, rows...)
+}
+
+// trimBlankTail drops trailing lines with no visible content (lipgloss pads
+// rows with spaces), so a body clip
+// that lands on a section separator (or an empty body) leaves no extra blank
+// rows above the footer.
+func trimBlankTail(s string) string {
+	lines := strings.Split(s, "\n")
+	for len(lines) > 0 && strings.TrimSpace(ansi.Strip(lines[len(lines)-1])) == "" {
+		lines = lines[:len(lines)-1]
+	}
+	return strings.Join(lines, "\n")
 }
 
 // card renders the full bordered popup. Pure over model state (no tmux calls).
 func (m model) card() string {
-	rows := []string{m.issueBlock(), "", m.prBlock()}
-	if m.height >= heightFloor {
-		rows = append(rows, "", m.branchBlock())
-		if cb := m.claudeBlock(); cb != "" {
-			rows = append(rows, "", cb)
-		}
-	}
-	rows = append(rows, "", m.footer())
-	inner := lipgloss.JoinVertical(lipgloss.Left, rows...)
-
 	outer := lipgloss.NewStyle().
 		Border(lipgloss.RoundedBorder()).
 		BorderForeground(lipgloss.Color(m.cfg.overlay0)).
@@ -310,13 +434,39 @@ func (m model) card() string {
 		return ""
 	}
 
-	// Backstop: claudeBlock()'s task/claudeAgo/paneIcon fields aren't run
-	// through truncate(), so nothing else keeps such a line from silently
-	// widening the whole popup past m.width. Clamp BEFORE the border is
-	// applied — lipgloss's MaxWidth truncates the already-rendered
-	// (post-border) line, so applying it to the bordered style itself
-	// would clip the border character instead of the overwide content.
-	inner = lipgloss.NewStyle().MaxWidth(innerW).MaxHeight(innerH).Render(inner)
+	// Rows are budgeted before clipping: drop the worktree line, then the agent
+	// block, until it fits. If it still overflows, only the body (identity,
+	// agent, issue, PR) is clipped; the footer is joined after, never cut.
+	start := 0
+	if m.height < heightFloor {
+		start = 2
+	}
+	footer := m.footer()
+	var body string
+	for drop := start; drop <= 2; drop++ {
+		agent := ""
+		if drop < 2 {
+			agent = m.agentBlock()
+		}
+		body = sections(m.identityBlock(drop < 1), agent, m.issueBlock(), m.prBlock())
+		if lipgloss.Height(body)+2 <= innerH {
+			break
+		}
+	}
+
+	// Backstop: nothing but truncate() keeps a line from silently widening
+	// the whole popup past m.width. Clamp BEFORE the border is applied —
+	// lipgloss's MaxWidth truncates the already-rendered (post-border) line,
+	// so applying it to the bordered style itself would clip the border
+	// character instead of the overwide content.
+	clamp := lipgloss.NewStyle().MaxWidth(innerW)
+	var inner string
+	if innerH < 3 {
+		inner = clamp.MaxHeight(innerH).Render(footer)
+	} else {
+		body = trimBlankTail(clamp.MaxHeight(innerH - 2).Render(body))
+		inner = clamp.Render(sections(body, footer))
+	}
 
 	return outer.Render(inner)
 }
@@ -433,6 +583,13 @@ func bridgeRefreshCmd(bin, sock, pane string) tea.Cmd {
 // so assigning m.win here would not persist).
 func (m model) Init() tea.Cmd { return tickCmd() }
 
+// rebuild swaps in a fresh window read. Launch-time fields (bridgeHost,
+// baseBranch) are deliberately not part of winOpts and survive it.
+func (m model) rebuild(opts winOpts) model {
+	m.win, m.mirror = resolve(opts), opts.mirror
+	return m
+}
+
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
@@ -440,8 +597,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case tickMsg:
 		if !m.refreshing {
-			opts := readWindowState(m.cfg.target)
-			m.win, m.mirror = resolve(opts), opts.mirror
+			m = m.rebuild(readWindowState(m.cfg.target))
 		}
 		// A deadline, never a "clear after one tick" counter: tickCmd is a 1s
 		// tea.Tick whose phase relative to the keypress is arbitrary, so a
@@ -453,9 +609,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tickCmd()
 	case refreshDoneMsg:
 		m.refreshing = false
-		opts := readWindowState(m.cfg.target)
-		m.win, m.mirror = resolve(opts), opts.mirror
-		return m, nil
+		return m.rebuild(readWindowState(m.cfg.target)), nil
 	case bridgeRefreshDoneMsg:
 		m.sending = false
 		if msg.errText != "" {
@@ -506,11 +660,11 @@ func (m model) handleKey(k string) (tea.Model, tea.Cmd) {
 		}
 	case "r":
 		if m.win.branch == "" {
-			return m, nil // [r] no branch — inert on both paths, see footer
+			return m, nil // no branch: [r] is hidden from the footer, see canRefresh
 		}
 		if m.mirror {
 			if !m.hasBridgeHandle() || m.sending {
-				return m, nil // [r] no bridge, or a held press already in flight
+				return m, nil // no bridge handle (key hidden), or a held press already in flight
 			}
 			m.sending = true
 			return m, bridgeRefreshCmd(m.cfg.bridgeCtlBin, m.cfg.bridgeSock, m.cfg.bridgePane)
