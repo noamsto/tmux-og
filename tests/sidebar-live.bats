@@ -419,9 +419,8 @@ first_border_row() {
 			ones=$((ones + 1))
 		fi
 		[ "${rows[$n]:-0}" = "$want" ]
-		# No client holds the prefix here, so #{client_prefix} is false and the
-		# window index is absent: line 1 starts with its metadata (or, on a
-		# one-row card, the icon/title), never with "N: ".
+		# The index rides the top border, never a content row: line 1 starts with
+		# its metadata (or, on a one-row card, the icon/title), never with "N: ".
 		[[ ${line1[$n]} != "$n: "* ]]
 		if [ "$want" = 1 ]; then
 			# The icon is no metadata: it sits before the title.
@@ -438,11 +437,11 @@ first_border_row() {
 	[[ ${line1[10]} == "zz-crew"* ]]
 }
 
-# The window index is client state: it is drawn only while the prefix key is
-# held. This drives a real pty client and evaluates the production format in
-# that client's context, so #{client_prefix} is the server's own value, not a
+# The window index rides the top border whether or not the prefix key is held.
+# This drives a real pty client and evaluates the production format in that
+# client's context, so the prefix state is the server's own value, not a
 # stand-in.
-@test "the sidebar draws the window index only while the prefix key is held" {
+@test "the sidebar draws the window index on the top border with the prefix released and held" {
 	for _ in {1..50}; do
 		[ -n "$(t show -gv @reflow_bin 2>/dev/null)" ] && break
 		sleep 0.1
@@ -460,8 +459,8 @@ first_border_row() {
 	rec=$(first_border_row "$fmt" "$n")
 	off_cells=${rec%%$'\t'*}
 	off=${rec#*$'\t'}
-	# Prefix released: the top rule is the plain rule, no digit in it.
-	[[ $off != *[0-9]* ]]
+	# Prefix released: the index is on the top rule too.
+	[[ $off == *" $n "* ]]
 	off_content=$(first_content_row "$fmt" "$n")
 
 	# Hold the prefix: the first press is dropped, so resend as `prefixed` does.
@@ -475,14 +474,15 @@ first_border_row() {
 	rec=$(first_border_row "$fmt" "$n")
 	on_cells=${rec%%$'\t'*}
 	on=${rec#*$'\t'}
-	# Prefix held: the index moved onto the top border.
+	# Prefix held: the index is still on the top border.
 	[[ $on == *" $n "* ]]
 	on_content=$(first_content_row "$fmt" "$n")
 
-	# The index is on the top rule only: it is width-1 cells in both states, so
-	# the right corner column is identical, and the content rows are unchanged.
+	# The index is on the top rule only: the rule is identical in both states,
+	# width-1 cells, so the right corner column is identical, and the content
+	# rows are unchanged.
 	[ "$off_cells" = "$((sw - 1))" ]
 	[ "$on_cells" = "$((sw - 1))" ]
-	[ "$off_cells" = "$on_cells" ]
+	[ "$off" = "$on" ]
 	[ "$off_content" = "$on_content" ]
 }
