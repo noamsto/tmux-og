@@ -1,0 +1,15 @@
+direction: down
+
+row: "side-status-format: pad + #{W:} + short card (refs)"
+opts: "global options @og_side_row_*  (NEW)\nline1x, line2x, title, line1, one, identity, status, meta\ncontent expanded once, ancestors hold #{E:@...}" {
+  style.stroke: green
+}
+cuts: "cheaper gates (NEW)\n#{?@x,} not #{?#{@x},}; cheaper nameGate;\nshared width/probe; fewer border evals" {
+  style.stroke: green
+}
+guard: "TestSideStatusRowExpansionBudget lowered\n+ differential harness: 0 diffs vs main" {
+  style.stroke: green
+}
+row -> opts: "#{E:}"
+opts -> cuts: "fewer expand calls"
+cuts -> guard

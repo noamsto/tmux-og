@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -81,9 +82,9 @@ func newSideFixture(t *testing.T) *sideFixture {
 	// The row outgrows the client's command size limit (a display-message
 	// argument), so it reaches the server as a config file, as it does in the conf.
 	conf := filepath.Join(dir, "row.conf")
-	row := strings.ReplaceAll(sideStatusRow(sideCfg()), "#{client_prefix}", "#{@og_prefix_probe}")
-	line := `set -g @og_row "` + quoteConfigString(row) + "\"\n"
-	if err := os.WriteFile(conf, []byte(line), 0o600); err != nil {
+	row, parts := sideStatusFormat(sideCfg())
+	lines := append(sideRowSets(parts), `set -g @og_row "`+quoteConfigString(row)+`"`)
+	if err := os.WriteFile(conf, []byte(strings.ReplaceAll(strings.Join(lines, "\n"), "#{client_prefix}", "#{@og_prefix_probe}")+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	run("source-file", conf)
@@ -460,8 +461,10 @@ func TestSideStatusRowIndexAlwaysDrawn(t *testing.T) {
 	f.setW("2", "@window_icon_display", "ICOx")
 
 	// The index is not gated on the prefix, so the row never references it.
-	if strings.Contains(sideStatusRow(sideCfg()), "#{?#{client_prefix}, #{window_index}") {
-		t.Errorf("sideStatusRow gates the index on #{client_prefix} again")
+	for _, text := range sideRowTexts(sideCfg()) {
+		if strings.Contains(text, "#{?#{client_prefix}, #{window_index}") {
+			t.Errorf("the side-status row gates the index on #{client_prefix} again: %q", text)
+		}
 	}
 
 	// snapshot records, per window, its content rows and its top rule (plain).
@@ -947,7 +950,7 @@ func TestSideStatusRowBridgedKeepsChip(t *testing.T) {
 	}
 	got := plain(l[0])
 	// The host tag and crew name alone overflow the 34-cell inner width, so
-	// repoOf3 drops the repo tag and the chip stays whole (the index no longer
+	// seg3 drops the repo tag and the chip stays whole (the index no longer
 	// charges the row, so the whole line fits the clip instead of being cut).
 	const want = "orion RMT tp-g6 #7 P" + prIcon + " 2003"
 	if got != want {
@@ -1075,17 +1078,28 @@ func TestSideStatusRowTypedRenameIsTheLabel(t *testing.T) {
 	}
 }
 
+// sideRowTexts is the row followed by the text of every piece it references.
+func sideRowTexts(cfg *config.Config) []string {
+	row, parts := sideStatusFormat(cfg)
+	texts := []string{row}
+	for _, p := range parts {
+		texts = append(texts, p.text)
+	}
+	return texts
+}
+
 func TestSideStatusBlockSide(t *testing.T) {
 	cfg := sideCfg()
-	row := sideStatusRow(cfg)
-	want := strings.Join([]string{
+	row, parts := sideStatusFormat(cfg)
+	want := strings.Join(slices.Concat([]string{
 		`%if "#{side-status}"`,
 		`set -g @og_side_status left`,
 		`set -g side-status-width ` + strconv.Itoa(cfgWidth),
 		`set -g side-status-style "fg=#{@thm_mauve},bg=#{@thm_bg}"`,
+	}, sideRowSets(parts), []string{
 		`set -g side-status-format "` + row + `"`,
 		`%endif`,
-	}, "\n")
+	}), "\n")
 	if got := SideStatusBlock(cfg); got != want {
 		t.Fatalf("block =\n%s\nwant\n%s", got, want)
 	}
@@ -1127,12 +1141,42 @@ func TestSideStatusBlockGating(t *testing.T) {
 }
 
 func TestSideStatusRowIsConfigStringSafe(t *testing.T) {
-	row := sideStatusRow(sideCfg())
-	if strings.ContainsAny(row, "\"\\$\n") {
-		t.Errorf("row has a character a double-quoted config string would interpret: %q", row)
+	for _, text := range sideRowTexts(sideCfg()) {
+		if strings.ContainsAny(text, "\"\\$\n") {
+			t.Errorf("row text has a character a double-quoted config string would interpret: %q", text)
+		}
+		if strings.Contains(text, "#W") || strings.Contains(text, "window_name") {
+			t.Errorf("row text uses the window name: %q", text)
+		}
 	}
-	if strings.Contains(row, "#W") || strings.Contains(row, "window_name") {
-		t.Errorf("row uses the window name: %q", row)
+}
+
+// Every #{E:@og_side_row_X} the row or a piece names has a set line, and no set
+// line goes unreferenced: a missing one expands to nothing, a stray one is dead
+// weight in every config load.
+func TestSideStatusRowPieceReferences(t *testing.T) {
+	row, parts := sideStatusFormat(sideCfg())
+	refRe := regexp.MustCompile(`#\{E:@` + sideRowOptPrefix + `([A-Za-z0-9_]+)\}`)
+	set := map[string]bool{}
+	for _, p := range parts {
+		set[p.name] = true
+	}
+	used := map[string]bool{}
+	for _, text := range sideRowTexts(sideCfg()) {
+		for _, m := range refRe.FindAllStringSubmatch(text, -1) {
+			used[m[1]] = true
+			if !set[m[1]] {
+				t.Errorf("%s referenced without a set line", m[0])
+			}
+		}
+	}
+	for name := range set {
+		if !used[name] {
+			t.Errorf("@%s%s is set but nothing references it", sideRowOptPrefix, name)
+		}
+	}
+	if !strings.Contains(row, "#{E:@"+sideRowOptPrefix) {
+		t.Errorf("the row references no piece: %q", row)
 	}
 }
 
@@ -1163,8 +1207,15 @@ func TestSideStatusBlockSources(t *testing.T) {
 			if got := run("show-options", "-gv", "side-status-width"); got != strconv.Itoa(cfgWidth) {
 				t.Errorf("side-status-width = %q, want %d", got, cfgWidth)
 			}
-			if got := run("show-options", "-gv", "side-status-format"); got != sideStatusRow(cfg) {
-				t.Errorf("side-status-format =\n%s\nwant\n%s", got, sideStatusRow(cfg))
+			row, parts := sideStatusFormat(cfg)
+			if got := run("show-options", "-gv", "side-status-format"); got != row {
+				t.Errorf("side-status-format =\n%s\nwant\n%s", got, row)
+			}
+			for _, p := range parts {
+				opt := "@" + sideRowOptPrefix + p.name
+				if got := run("show-options", "-gv", opt); got != p.text {
+					t.Errorf("%s =\n%s\nwant\n%s", opt, got, p.text)
+				}
 			}
 			if got := run("show-options", "-gv", "side-status-style"); got != "fg=#{@thm_mauve},bg=#{@thm_bg}" {
 				t.Errorf("side-status-style = %q", got)
@@ -1244,7 +1295,7 @@ func TestSideStatusRowRepoBesideIconDrops(t *testing.T) {
 		t.Fatalf("repo beside icon draws %d rows, want 3: %q", len(rows), rows)
 	}
 	// The repo is line 1's only segment now that the icon moved to line 2, so
-	// repoOf3 keeps it and the clip trims it to the card width.
+	// seg3 keeps it and the clip trims it to the card width.
 	if got := plain(rows[0]); !strings.HasPrefix(got, "dispatcher-") || !strings.HasSuffix(got, "…") {
 		t.Errorf("line 1 = %q, want the clipped repo tag kept", got)
 	}
@@ -1344,7 +1395,7 @@ func TestSideStatusRowPRChipSpaceIsCharged(t *testing.T) {
 // one.
 func TestSideStatusRowThreeRows(t *testing.T) {
 	f := newSideFixture(t)
-	// Wide enough that repoOf3 is not forced to drop the repo tag.
+	// Wide enough that seg3 is not forced to drop the repo tag.
 	f.run("set-option", "-g", "side-status-width", "60")
 	f.setW("1", "@window_icon_display", "ICO")
 	f.setW("1", "@window_claude_ago", "9m")
@@ -1650,31 +1701,38 @@ func TestSideStatusRowIndexOnTopBorder(t *testing.T) {
 	}
 }
 
-// Bytes of format text tmux may expand for the row on the crew fixture. tmux
-// abandons an expansion past 100 ms, so the work is bounded, in bytes because
-// time is not deterministic. 1.6 MB took about 7.8 ms here, enough to truncate
-// the row on a slow CI runner; the row is 0.36 MB now.
-const sideRowExpansionBudget = 450_000
+// Bytes and calls of format expansion tmux may do for the row on the crew
+// fixture. tmux abandons an expansion past 100 ms (FORMAT_TIME_LIMIT) and the
+// rest of the row expands to nothing; time is not deterministic, so bytes and
+// the number of expansions (about 0.5-1 us each) stand in for it. main at
+// 68b1955c was 418 KB, 1301 expansions and ~2.3 ms per expansion of the row
+// (Linux, raw tmux); this is 159 KB, 821 and ~1.07 ms. Pieces behind #{E:}
+// stop each ancestor re-scanning its whole text; never #{w:} a content row.
+const (
+	sideRowExpansionBudget = 200_000
+	sideRowExpansionCalls  = 1_050
+)
 
 // tmux -v logs every format it expands ("#  expanding format: <template>") on
 // stdout ahead of the result, so summing the templates counts the work done.
 func TestSideStatusRowExpansionBudget(t *testing.T) {
 	f := newSideFixture(t)
 	f.crewWorker()
-	got := 0
+	got, calls := 0, 0
 	for line := range strings.SplitSeq(f.run("display-message", "-v", "-p", "-t", "side:", f.row), "\n") {
 		if !strings.HasPrefix(line, "#") {
 			continue
 		}
 		if _, tmpl, ok := strings.Cut(line, "expanding format: "); ok {
 			got += len(tmpl)
+			calls++
 		}
 	}
 	if got == 0 {
 		t.Fatal("no `expanding format:` lines in display-message -v output")
 	}
-	if got >= sideRowExpansionBudget {
-		t.Errorf("row expands %d bytes of format, want under %d: tmux abandons a format expansion that takes over 100 ms (FORMAT_TIME_LIMIT), which truncates the side-status row on a slow machine; this sums the bytes tmux expands as a deterministic stand-in for time; never measure a content row's width by expanding it a second time (#{w:...})", got, sideRowExpansionBudget)
+	if got >= sideRowExpansionBudget || calls >= sideRowExpansionCalls {
+		t.Errorf("row expands %d bytes of format in %d expansions, want under %d and %d: tmux abandons a format expansion that takes over 100 ms (FORMAT_TIME_LIMIT), which truncates the side-status row on a slow machine; bytes and expansion calls stand in for time; keep long text in an @og_side_row_* piece named by #{E:} so ancestors do not re-scan it, and never measure a content row's width by expanding it a second time (#{w:...})", got, calls, sideRowExpansionBudget, sideRowExpansionCalls)
 	}
 }
 
