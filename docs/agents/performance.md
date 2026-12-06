@@ -197,7 +197,12 @@ back-to-back on the server thread, so no gate is evaluated in between.
   between a hook's fork and that run's first tmux call.
 - So every event the marker suppresses predates everything that run reads.
   The run acts on a state at least as new as the event.
-- Events after the clear are gated by the stamp exactly as above.
+- Events after the clear are gated by the stamp exactly as above. Between
+  the clear and the stamp (a later tmux call) there is no gate, so an event
+  landing in that gap forks one more run, which takes the fast path or loses
+  the lock. A burst the server reads in one write never lands there; one
+  spread over the gap (a sender descheduled between writes) can fork twice
+  (#1451).
 - Early exits (zoomed, not a grid, no lead, lock loser) all come after the
   clear. A zoomed run leaves nothing behind, so the unzoom's own
   `window-layout-changed` forks normally.
@@ -935,7 +940,9 @@ change; this one shows it costs the keystroke path nothing.
   Real resizes, the stale-stamp float sequence and the #760 layout-change
   cases must still refit.
 - The #810 tests in the same file pin the pending marker: a burst on an
-  unverified grid or a stale float forks exactly one job; a lock loser, a
+  unverified grid or a stale float forks exactly one job (a `tmux` wrapper
+  parks the first job at its first tmux call until the storm has ended, so
+  the count does not depend on sender timing, #1451); a lock loser, a
   zoomed run never block a later refit, and a left-behind marker never blocks
   a different state (it still blocks its own exact state, above).
 - A #827 test forces the apply branch's own peer-read race deterministically:
