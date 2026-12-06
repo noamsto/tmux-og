@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"os/exec"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -65,8 +66,11 @@ func readDispatchConfig() superConfig {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), dispatchConfigTimeout)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, bin).Output() //nolint:gosec // G204: PATH-resolved fixed binary, no arguments
+	cmd := exec.CommandContext(ctx, bin) //nolint:gosec // G204: PATH-resolved fixed binary, no arguments
+	cmd.WaitDelay = killWaitDelay
+	out, err := cmd.Output()
 	if err != nil {
+		logEvent("picker", "event", "dispatch_config_failed", "err", err.Error())
 		return superConfig{}
 	}
 	var doc struct {
@@ -75,7 +79,11 @@ func readDispatchConfig() superConfig {
 			SessionName string `json:"sessionName"`
 		} `json:"superAgent"`
 	}
-	if json.Unmarshal(out, &doc) != nil || doc.SuperAgent == nil {
+	if err := json.Unmarshal(out, &doc); err != nil {
+		logEvent("picker", "event", "dispatch_config_failed", "err", err.Error())
+		return superConfig{}
+	}
+	if doc.SuperAgent == nil {
 		return superConfig{}
 	}
 	return superConfig{host: doc.SuperAgent.HomeHost, session: doc.SuperAgent.SessionName}
@@ -92,8 +100,12 @@ func superOptsComplete(opts map[string]string) bool {
 	return opts[superHostOpt] != "" && opts[superSessionOpt] != ""
 }
 
-// resolveSuper merges the tmux options over cfg, per field. No session name,
-// no row.
+// superHostRe mirrors remoteopen's hostRe: a host reaches ssh as an argument,
+// so a leading "-" or a space must never pass.
+var superHostRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._@-]*$`)
+
+// resolveSuper merges the tmux options over cfg, per field. No session name or
+// an unusable host, no row.
 func resolveSuper(opts map[string]string, cfg superConfig) (superTarget, bool) {
 	t := superTarget{host: cfg.host, sess: cfg.session}
 	if v := opts[superHostOpt]; v != "" {
@@ -103,6 +115,9 @@ func resolveSuper(opts map[string]string, cfg superConfig) (superTarget, bool) {
 		t.sess = v
 	}
 	if t.sess == "" {
+		return superTarget{}, false
+	}
+	if t.host != "" && t.host != "local" && !superHostRe.MatchString(t.host) {
 		return superTarget{}, false
 	}
 	return t, true
@@ -175,8 +190,8 @@ func superRowItem(opts map[string]string, t superTarget, state superLive) listIt
 		isSuper:    true,
 		target:     "super:" + t.host + ":" + t.sess,
 		searchText: "super " + t.host + " " + t.sess,
-		plain:      "★ super  " + label + "  " + state.word(),
-		display:    mauve + "★ super" + reset + "  " + label + "  " + dim + state.word() + reset,
+		plain:      "★ super  " + state.word() + "  " + label,
+		display:    mauve + "★ super" + reset + "  " + dim + state.word() + reset + "  " + label,
 	}
 }
 
@@ -231,7 +246,7 @@ func (m tuiModel) activateSuper() (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		logEvent("picker", "event", "switch_super", "target", t.sess)
-		if err := switchClient(t.sess); err != nil {
+		if err := switchClient("=" + t.sess); err != nil {
 			m.statusMsg = err.Error()
 			return m, nil
 		}

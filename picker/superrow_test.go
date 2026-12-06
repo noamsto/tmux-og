@@ -81,7 +81,7 @@ func TestSuperRowFirstAfterColumnHeader(t *testing.T) {
 	if !m.visible[0].isColumnHeader || !m.visible[1].isSuper {
 		t.Fatalf("visible[0:2] = %+v, want column header then super", m.visible[:2])
 	}
-	if got := m.visible[1].plain; got != "★ super  lab/sup  …" {
+	if got := m.visible[1].plain; got != "★ super  …  lab/sup" {
 		t.Errorf("plain = %q", got)
 	}
 	// A fresh open lands on the first session, not on an ssh.
@@ -279,7 +279,7 @@ func TestSuperOpenLocalSwitches(t *testing.T) {
 
 	m := moveToSuper(t, superModel(t, superOpts("local", "sup"), superSessions("a", "sup")))
 	next, cmd := m.activateCurrent()
-	if !slices.Equal(switched, []string{"sup"}) || cmd == nil || next.(tuiModel).attach != nil {
+	if !slices.Equal(switched, []string{"=sup"}) || cmd == nil || next.(tuiModel).attach != nil {
 		t.Fatalf("switched = %v, cmd = %v", switched, cmd)
 	}
 	if _, quit := cmd().(tea.QuitMsg); !quit {
@@ -556,5 +556,54 @@ func TestSuperPreviewNeverCapturesSuperTarget(t *testing.T) {
 		if !ok || msg.target != m.currentTarget() || !strings.Contains(msg.content, "sup") {
 			t.Errorf("%s: preview = %+v", name, msg)
 		}
+	}
+}
+
+func TestSuperRowStateSurvivesNarrowList(t *testing.T) {
+	for _, w := range []int{30, 80} {
+		m := superModel(t, superOpts("a-very-long-host.example.net", "long-super-session-name"), superSessions("a"))
+		m.width, m.height = w, 12
+		var row string
+		for l := range strings.SplitSeq(m.renderList(), "\n") {
+			if visibleWidth(l) > w {
+				t.Errorf("w=%d: line %q is %d cols", w, stripANSI(l), visibleWidth(l))
+			}
+			if strings.Contains(l, "super") {
+				row = stripANSI(l)
+			}
+		}
+		if !strings.Contains(row, "…") {
+			t.Errorf("w=%d: state word cut from %q", w, row)
+		}
+	}
+}
+
+func TestResolveSuperHostValidation(t *testing.T) {
+	for _, h := range []string{"-oProxyCommand=x", "a b", "-lab", "lab;x", "a\nb"} {
+		if _, ok := resolveSuper(superOpts(h, "s"), superConfig{}); ok {
+			t.Errorf("host %q accepted", h)
+		}
+	}
+	for _, h := range []string{"", "local", "lab", "lab.example.net", "me@lab-1"} {
+		if _, ok := resolveSuper(superOpts(h, "s"), superConfig{host: "lab"}); !ok {
+			t.Errorf("host %q rejected", h)
+		}
+	}
+}
+
+func TestSuperRowYieldsToEqualScoringSession(t *testing.T) {
+	m := superModel(t, superOpts("lab", "sup"), superSessions("supabase"))
+	for _, r := range "sup" {
+		next, _ := m.Update(keyText(string(r)))
+		m = next.(tuiModel)
+	}
+	for _, it := range m.visible {
+		if it.isHeader || it.isColumnHeader {
+			continue
+		}
+		if it.isSuper {
+			t.Fatalf("super row ranked before supabase: %+v", m.visible)
+		}
+		break
 	}
 }

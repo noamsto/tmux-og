@@ -2814,7 +2814,11 @@ func (m tuiModel) withFilter() tuiModel {
 		if ri == rankRemote {
 			return false
 		}
-		return matches[i].score > matches[j].score
+		if matches[i].score != matches[j].score {
+			return matches[i].score > matches[j].score
+		}
+		// On a score tie the pinned row yields to a real session.
+		return !matches[i].item.isSuper && matches[j].item.isSuper
 	})
 
 	if !m.windowMode {
