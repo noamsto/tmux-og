@@ -9,7 +9,7 @@ func TestResolveMirrorFullBridgeState(t *testing.T) {
 		mirror: true,
 		local: winState{
 			issueProvider: "linear", issueID: "LOCAL-1", branch: "local-residue-branch",
-			worktree: "/local/residue/repo", task: "local task", claudeAgo: "2m", paneIcon: "",
+			worktree: "/local/residue/repo", task: "local task", claudeAgo: "2m", agentIcon: "✻",
 		},
 		bridge: winState{
 			issueProvider: "github", issueID: "42", issueTitle: "Bridge issue",
@@ -27,9 +27,28 @@ func TestResolveMirrorFullBridgeState(t *testing.T) {
 	if w.prNumber != "7" || w.prTitle != "Bridge PR" || w.branch != "feat/remote-branch" || w.worktree != "/home/remote/repo" {
 		t.Errorf("pr/branch/dir fields = %+v, want bridge values", w)
 	}
-	// Always-local fields carry over even in mirror mode.
-	if w.task != "local task" || w.claudeAgo != "2m" {
-		t.Errorf("task/claudeAgo = %q/%q, want local values", w.task, w.claudeAgo)
+	// Always-local fields carry over even in mirror mode: agent files are
+	// written under the local pane id.
+	if w.task != "local task" || w.claudeAgo != "2m" || w.agentIcon != "✻" {
+		t.Errorf("task/claudeAgo/agentIcon = %q/%q/%q, want local values", w.task, w.claudeAgo, w.agentIcon)
+	}
+}
+
+// TestResolveMirrorCrewRepoFromBridgeOnly: crew and repo come from the bridge
+// values; local crew/repo residue never shows through.
+func TestResolveMirrorCrewRepoFromBridgeOnly(t *testing.T) {
+	o := winOpts{
+		mirror: true,
+		local:  winState{crewName: "local-crew", crewColor: "colour1", hasAgent: true, repo: "wrong/repo"},
+		bridge: winState{crewName: "remote-crew", crewColor: "colour99", repo: "acme/widgets"},
+	}
+	w := resolve(o)
+	if w.crewName != "remote-crew" || w.crewColor != "colour99" || w.repo != "acme/widgets" {
+		t.Errorf("crew/repo = %q/%q/%q, want bridge values", w.crewName, w.crewColor, w.repo)
+	}
+	bare := resolve(winOpts{mirror: true, local: o.local})
+	if bare.crewName != "" || bare.crewColor != "" || bare.repo != "" {
+		t.Errorf("bare mirror leaked local crew/repo: %+v", bare)
 	}
 }
 

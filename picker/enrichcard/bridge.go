@@ -15,11 +15,9 @@ func resolve(o winOpts) winState {
 		return o.local
 	}
 	w := o.bridge
-	// Always local, in both modes: @window_task and @window_claude_ago come from
-	// the claude-status files agentShipper already writes under the LOCAL pane
-	// id. paneIcon rides along for symmetry, but @active_pane_icon is stamped
-	// session-scoped by tmux-update-icons while this read is `-w` only, so it is
-	// empty on every window, mirror or not — pre-existing, not addressed here.
-	w.task, w.claudeAgo, w.paneIcon = o.local.task, o.local.claudeAgo, o.local.paneIcon
+	// Always local, in both modes: the agent's task, age and status icon come
+	// from the claude-status files and the @window_* stamps agentShipper
+	// writes under the LOCAL pane id. Crew and repo are bridge-shipped.
+	w.task, w.claudeAgo, w.agentIcon = o.local.task, o.local.claudeAgo, o.local.agentIcon
 	return w
 }

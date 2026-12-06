@@ -59,8 +59,8 @@ func TestCardFullIssueAndPR(t *testing.T) {
 func TestCardNoIssueNoPR(t *testing.T) {
 	m := model{cfg: testCfg(), width: 60, height: 18, win: winState{branch: "main"}}
 	out := render(m)
-	if !strings.Contains(out, "no issue") || !strings.Contains(out, "no PR") {
-		t.Errorf("expected no-issue/no-PR fallbacks\n%s", out)
+	if strings.Contains(out, "no issue") || strings.Contains(out, "no PR") || !strings.Contains(out, "main") {
+		t.Errorf("expected the branch and no placeholders\n%s", out)
 	}
 }
 
@@ -85,8 +85,8 @@ func TestCardDraftGlyph(t *testing.T) {
 func TestCardEmptyBranchDisablesRefresh(t *testing.T) {
 	m := model{cfg: testCfg(), width: 60, height: 18, win: winState{prNumber: "103", prState: "open"}}
 	out := render(m)
-	if !strings.Contains(out, "no branch") || strings.Contains(out, "[r] refresh") {
-		t.Errorf("empty branch should disable refresh\n%s", out)
+	if strings.Contains(out, "no branch") || strings.Contains(out, "[r]") {
+		t.Errorf("empty branch should hide refresh without a label\n%s", out)
 	}
 }
 
@@ -123,21 +123,34 @@ func TestHandleKeyQuitAndActions(t *testing.T) {
 // TestFooterBridgeStates covers the four-row [r] contract from design D5.
 func TestFooterBridgeStates(t *testing.T) {
 	tests := []struct {
-		name string
-		m    model
-		want string
+		name    string
+		m       model
+		refresh bool
 	}{
-		{"non-mirror", model{cfg: testCfg(), width: 60, height: 18, win: winState{branch: "b"}}, "[r] refresh"},
-		{"mirror no branch", model{cfg: bridgedCfg(), width: 60, height: 18, mirror: true, win: winState{}}, "[r] no branch"},
-		{"mirror no bridge handle", model{cfg: testCfg(), width: 60, height: 18, mirror: true, win: winState{branch: "b"}}, "[r] no bridge"},
-		{"mirror with handle", model{cfg: bridgedCfg(), width: 60, height: 18, mirror: true, win: winState{branch: "b"}}, "[r] refresh"},
+		{"non-mirror", model{cfg: testCfg(), width: 60, height: 18, win: winState{branch: "b"}}, true},
+		{"non-mirror no branch", model{cfg: testCfg(), width: 60, height: 18}, false},
+		{"mirror no branch", model{cfg: bridgedCfg(), width: 60, height: 18, mirror: true, win: winState{}}, false},
+		{"mirror no bridge handle", model{cfg: testCfg(), width: 60, height: 18, mirror: true, win: winState{branch: "b"}}, false},
+		{"mirror with handle", model{cfg: bridgedCfg(), width: 60, height: 18, mirror: true, win: winState{branch: "b"}}, true},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			if out := render(tc.m); !strings.Contains(out, tc.want) {
-				t.Errorf("footer missing %q\n%s", tc.want, out)
+			out := render(tc.m)
+			if got := strings.Contains(out, "[r] refresh"); got != tc.refresh {
+				t.Errorf("[r] refresh shown = %v, want %v\n%s", got, tc.refresh, out)
+			}
+			if strings.Contains(out, "no branch") || strings.Contains(out, "no bridge") {
+				t.Errorf("footer must not carry a dead-key label\n%s", out)
 			}
 		})
+	}
+}
+
+func TestFooterHidesKeysWithoutURL(t *testing.T) {
+	m := model{cfg: testCfg(), width: 60, height: 18, win: winState{branch: "b", issueID: "1", prNumber: "2", prURL: "https://x/pull/2"}}
+	out := render(m)
+	if strings.Contains(out, "[o]") || !strings.Contains(out, "[p] PR") {
+		t.Errorf("[o] needs an issue URL, [p] a PR URL\n%s", out)
 	}
 }
 
@@ -350,7 +363,7 @@ func TestOpenDoneMsgFlashesFailure(t *testing.T) {
 	}
 }
 
-// TestBranchBlockLongBranchStaysInsideCardWidth: branchBlock() must truncate
+// TestBranchBlockLongBranchStaysInsideCardWidth: identityBlock() must truncate
 // the "branch → base" head line — it renders raw window/git data with no
 // upper bound, and previously skipped truncate() entirely.
 func TestBranchBlockLongBranchStaysInsideCardWidth(t *testing.T) {
@@ -595,7 +608,7 @@ func TestCardPendingWithoutProgressKeepsGlyph(t *testing.T) {
 }
 
 // TestCardMaxWidthBackstop: card()'s outer style must clamp content to
-// m.width even when a block skips truncate() entirely — claudeBlock()
+// m.width even when a block skips truncate() entirely — agentBlock()
 // renders w.task with no upper bound today. Every rendered line must stay
 // within m.width, and the border must stay intact on both edges rather
 // than get clipped by a naive MaxWidth on the bordered style itself.
@@ -688,5 +701,241 @@ func TestTitleWidthChrome(t *testing.T) {
 	m4 := model{cfg: testCfg(), width: 4}
 	if got := m4.titleWidth(); got < 10 {
 		t.Errorf("titleWidth() at width 4 = %d, want >= 10", got)
+	}
+}
+
+const evidenceLocal = `@branch main
+@worktree /home/noams/git/noamsto/tmux-og
+@git_root /home/noams/git/noamsto/tmux-og
+@crew_name dispatcher
+@crew_color colour99
+@window_has_agent 1
+@pr_number none
+@pr_branch main
+@window_label_rest_long "dispatch: #1402 sidebar cards"
+@og_bridge_origin 1
+@window_icon_display "#[fg=#fab387]✻#[default]"
+@window_task "sidebar cards"
+@window_claude_ago 3m
+`
+
+const issuePRLocal = `@branch feat/1408-enrich-card
+@worktree /home/noams/git/.worktrees/noamsto/tmux-og/feat-1408
+@git_root /home/noams/git/noamsto/tmux-og
+@crew_name sage
+@crew_color #cba6f7
+@window_has_agent 1
+@issue_provider github
+@issue_id 1408
+@issue_title "enrich card: show the window's branch, worktree and agent"
+@issue_url https://github.com/noamsto/tmux-og/issues/1408
+@pr_number 1413
+@pr_title "feat(enrich): redesign the card"
+@pr_state open
+@pr_check_state pending
+@pr_check_progress 1/3
+@pr_review approved
+@pr_auto_merge 1
+@pr_mergeable mergeable
+@pr_url https://github.com/noamsto/tmux-og/pull/1413
+@window_icon_display "#[fg=#a6e3a1]✻#[default]"
+@window_task "implement card"
+@window_claude_ago 1m
+`
+
+const mirrorRaw = `@bridge_win 1
+@bridge_repo acme/widgets
+@bridge_branch feat/remote-card
+@bridge_dir /srv/widgets
+@bridge_crew_name remote-crew
+@bridge_crew_color colour141
+@bridge_issue_provider github
+@bridge_issue_id 77
+@bridge_issue_title "Widget overflow"
+@bridge_issue_url https://github.com/acme/widgets/issues/77
+@bridge_pr_number 7
+@bridge_pr_title "Fix widget overflow"
+@bridge_pr_state open
+@bridge_pr_check_state success
+@bridge_pr_url https://github.com/acme/widgets/pull/7
+@branch wrong-branch
+@worktree /wrong/repo
+@crew_name wrong-crew
+@crew_color colour1
+@window_has_agent 1
+@window_icon_display "#[fg=#fab387]✻#[default]"
+@window_task "remote task"
+@window_claude_ago 9m
+`
+
+// TestCardCases drives the production path (raw show-options text ->
+// parseWindowOptions -> resolve -> card) for the three card shapes.
+func TestCardCases(t *testing.T) {
+	t.Setenv("HOME", "/home/noams")
+	cases := []struct {
+		name, raw, host string
+		cfg             cfg
+		want, absent    []string
+		// short applies at height 14 when the card cannot hold everything.
+		wantShort, absentShort []string
+	}{
+		{
+			name: "default-branch-agent", raw: evidenceLocal, cfg: testCfg(),
+			want:   []string{"main", "~/git/noamsto/tmux-og", "dispatcher", "✻", "sidebar cards", "3m", "[r] refresh", "[q]"},
+			absent: []string{"no branch", "no issue", "no PR", "[o]", "[p]", "#["},
+		},
+		{
+			name: "issue-open-pr-pending", raw: issuePRLocal, cfg: testCfg(),
+			want: []string{
+				"feat/1408-enrich-card", "~/git/.worktrees/noamsto/tmux-og/feat-1408", "sage", "✻", "implement card",
+				"1408", "#1413", "1/3 checks", "approved", "auto-merge", "[o] issue", "[p] PR", "[r] refresh", "[q]",
+			},
+			absent:      []string{"no branch", "no issue", "no PR"},
+			wantShort:   []string{"feat/1408-enrich-card", "1408", "#1413", "approved", "[o]", "[p]", "[r]", "[q]"},
+			absentShort: []string{"~/git/.worktrees", "implement card"},
+		},
+		{
+			name: "mirror", raw: mirrorRaw, host: "devbox", cfg: bridgedCfg(),
+			want: []string{
+				"acme/widgets", "devbox", "feat/remote-card", "/srv/widgets", "remote-crew", "✻", "remote task",
+				"77", "#7", "[r] refresh", "[q]",
+			},
+			absent:      []string{"no branch", "wrong-branch", "/wrong/repo", "wrong-crew", "#["},
+			wantShort:   []string{"acme/widgets", "devbox", "feat/remote-card", "#7", "[r]", "[q]"},
+			absentShort: []string{"/srv/widgets", "remote task"},
+		},
+	}
+	for _, tc := range cases {
+		for _, width := range []int{60, 64, 100} {
+			for _, height := range []int{18, 14} {
+				t.Run(tc.name+"/"+strconv.Itoa(width)+"x"+strconv.Itoa(height), func(t *testing.T) {
+					var o winOpts
+					parseWindowOptions(tc.raw, &o)
+					m := model{cfg: tc.cfg, win: resolve(o), mirror: o.mirror, bridgeHost: tc.host, width: width, height: height}
+					out := render(m)
+					t.Logf("\n%s", out)
+					want, absent := tc.want, tc.absent
+					if height == 14 && tc.wantShort != nil {
+						want, absent = tc.wantShort, append(slices.Clone(tc.absent), tc.absentShort...)
+					}
+					for _, s := range want {
+						if !strings.Contains(out, s) {
+							t.Errorf("card missing %q\n%s", s, out)
+						}
+					}
+					for _, s := range absent {
+						if strings.Contains(out, s) {
+							t.Errorf("card must not contain %q\n%s", s, out)
+						}
+					}
+					for line := range strings.SplitSeq(out, "\n") {
+						if w := lipgloss.Width(line); w > width {
+							t.Errorf("line width %d > %d: %q", w, width, line)
+						}
+					}
+					if h := lipgloss.Height(out); h > height {
+						t.Errorf("card height %d > %d", h, height)
+					}
+				})
+			}
+		}
+	}
+}
+
+func TestCrewColor(t *testing.T) {
+	for _, tc := range []struct {
+		in, want string
+		ok       bool
+	}{
+		{"colour99", "99", true}, {"colour0", "0", true}, {"colour255", "255", true},
+		{"colour256", "", false}, {"colour-1", "", false}, {"colourx", "", false},
+		{"#cba6f7", "#cba6f7", true}, {"#cba6f", "", false}, {"#zzzzzz", "", false},
+		{"default", "", false}, {"", "", false},
+	} {
+		if got, ok := crewColor(tc.in); got != tc.want || ok != tc.ok {
+			t.Errorf("crewColor(%q) = %q,%v want %q,%v", tc.in, got, ok, tc.want, tc.ok)
+		}
+	}
+}
+
+func TestAgentBlockCrewEscape(t *testing.T) {
+	for _, tc := range []struct{ color, esc string }{
+		{"colour99", "38;5;99"},
+		{"#cba6f7", "38;2;203;166;247"},
+	} {
+		m := model{cfg: testCfg(), width: 60, win: winState{crewName: "sage", crewColor: tc.color}}
+		if got := m.agentBlock(); !strings.Contains(got, tc.esc) {
+			t.Errorf("%s: block %q lacks escape %q", tc.color, got, tc.esc)
+		}
+	}
+	m := model{cfg: testCfg(), width: 60, win: winState{crewName: "sage", crewColor: "default"}}
+	if got := m.agentBlock(); strings.Contains(got, "38;") {
+		t.Errorf("unknown colour must stay unstyled: %q", got)
+	}
+}
+
+func TestAgentBlockOmitsEmptyAndTruncates(t *testing.T) {
+	m := model{cfg: testCfg(), width: 60}
+	if got := m.agentBlock(); got != "" {
+		t.Errorf("empty agent block = %q", got)
+	}
+	m.win = winState{crewName: "sage", task: strings.Repeat("宽", 60), claudeAgo: "1m"}
+	if w := lipgloss.Width(m.agentBlock()); w > m.titleWidth() {
+		t.Errorf("agent line width %d > %d", w, m.titleWidth())
+	}
+}
+
+func TestIdentityBlock(t *testing.T) {
+	t.Setenv("HOME", "/home/noams")
+	m := model{cfg: testCfg(), width: 60, baseBranch: "main", win: winState{
+		branch: "feat/x", worktree: "/home/noams/git/r",
+	}}
+	got := stripANSI(m.identityBlock(true))
+	if !strings.Contains(got, "feat/x  →  main") || !strings.Contains(got, "~/git/r") {
+		t.Errorf("identity = %q", got)
+	}
+	if strings.Contains(stripANSI(m.identityBlock(false)), "~/git/r") {
+		t.Error("worktree must drop when not requested")
+	}
+	m.baseBranch = "feat/x"
+	if strings.Contains(stripANSI(m.identityBlock(false)), "→") {
+		t.Error("base equal to branch must not print an arrow")
+	}
+	m.width = widthFloor - 1
+	if strings.Contains(stripANSI(m.identityBlock(true)), "~/git/r") {
+		t.Error("worktree must drop under widthFloor")
+	}
+	m.width, m.mirror, m.bridgeHost = 60, true, "devbox"
+	m.win = winState{repo: "acme/w", branch: "b", worktree: "/home/noams/x"}
+	if got := stripANSI(m.identityBlock(true)); !strings.Contains(got, "acme/w  devbox") || !strings.Contains(got, "/home/noams/x") {
+		t.Errorf("mirror identity = %q (remote paths must not be ~-abbreviated)", got)
+	}
+	m.bridgeHost, m.win.repo = "", ""
+	if got := stripANSI(m.identityBlock(false)); strings.Contains(got, "  \n") || strings.HasPrefix(got, " ") {
+		t.Errorf("empty repo/host must be omitted: %q", got)
+	}
+}
+
+func TestRebuildKeepsBridgeHost(t *testing.T) {
+	m := model{cfg: bridgedCfg(), width: 60, height: 18, mirror: true, bridgeHost: "devbox"}
+	var o winOpts
+	parseWindowOptions(mirrorRaw, &o)
+	m = m.rebuild(o)
+	if out := render(m); !strings.Contains(out, "acme/widgets  devbox") {
+		t.Errorf("host lost across a state rebuild\n%s", out)
+	}
+}
+
+func TestPRMeta(t *testing.T) {
+	got := prMeta(winState{prState: "open", prDraft: "1", prReview: "changes_requested", prCheck: "failure", prMergeable: "conflicting", prAutoMerge: "1"})
+	want := []string{"open  ·  draft  ·  changes requested", "checks failing  ·  conflicting  ·  auto-merge"}
+	if !slices.Equal(got, want) {
+		t.Errorf("prMeta = %q, want %q", got, want)
+	}
+	if got := prMeta(winState{prState: "merged", prCheck: "pending", prReview: "approved", prAutoMerge: "1"}); !slices.Equal(got, []string{"merged"}) {
+		t.Errorf("merged meta = %q", got)
+	}
+	if got := prMeta(winState{}); got != nil {
+		t.Errorf("empty meta = %q", got)
 	}
 }
