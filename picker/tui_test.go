@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -918,6 +919,65 @@ func TestRemoteMsgPreservesCursor(t *testing.T) {
 	got := nm.visible[nm.cursor]
 	if got.remoteHost != "dead" || got.remoteSess != "" {
 		t.Fatalf("cursor moved off the dead host row: %+v", got)
+	}
+}
+
+// A host that flips from cached-reachable to unreachable after first paint
+// keeps its place: host order is unchanged, the cursor stays on the same
+// session, and only the badge changes (#1457).
+func TestRemoteMsgUnreachableHostKeepsPlace(t *testing.T) {
+	useRemoteCache(t)
+	now := time.Now()
+	seedRemoteCache(t, "dead", now.Add(-time.Minute), "s1")
+	seedRemoteCache(t, "lab", now.Add(-time.Minute), "mono")
+	opts := map[string]string{"@remote_bridge_hosts": "dead lab"}
+	m := tuiModel{
+		sessionItems:   []listItem{{target: "tmux-og", searchText: "tmux-og"}},
+		remoteItems:    pendingRemoteItems(opts, nil),
+		remoteExpanded: map[string]bool{"dead": true},
+	}
+	m = m.recombine().withFilter()
+
+	hostOrder := func(m tuiModel) []string {
+		var hosts []string
+		for _, it := range m.visible {
+			if it.remoteHost != "" && it.remoteSess == "" {
+				hosts = append(hosts, it.remoteHost)
+			}
+		}
+		return hosts
+	}
+	before := hostOrder(m)
+	for i, it := range m.visible {
+		if it.target == "remote:dead:s1" {
+			m.cursor = i
+		}
+	}
+	if m.visible[m.cursor].target != "remote:dead:s1" {
+		t.Fatalf("setup: cursor not on dead's cached row: %+v", m.visible)
+	}
+
+	probe := func(host string) (remoteProbeResult, error) {
+		if host == "dead" {
+			return remoteProbeResult{}, errors.New("unreachable")
+		}
+		return probeWithSessions("mono"), nil
+	}
+	next, _ := m.Update(remoteMsg{items: collectRemoteItems(opts, nil, probe, noRestore)})
+	nm, ok := next.(tuiModel)
+	if !ok {
+		t.Fatalf("Update did not return a tuiModel")
+	}
+	if got := hostOrder(nm); !reflect.DeepEqual(got, before) {
+		t.Fatalf("host order changed after probe: before=%v after=%v", before, got)
+	}
+	if got := nm.visible[nm.cursor].target; got != "remote:dead:s1" {
+		t.Fatalf("cursor moved to %q, want remote:dead:s1", got)
+	}
+	for _, it := range nm.visible {
+		if it.remoteHost == "dead" && it.remoteSess == "" && !strings.Contains(it.plain, "unreachable") {
+			t.Errorf("dead host row badge = %q, want unreachable", it.plain)
+		}
 	}
 }
 

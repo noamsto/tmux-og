@@ -628,9 +628,9 @@ func TestRenderScopeChipKinds(t *testing.T) {
 	}
 }
 
-// All-hosts scope inherits the collector's probe-group order (live before
-// unreachable), not config order, so its host blocks match local scope.
-func TestScopeAllOrdersHostsByProbeGroup(t *testing.T) {
+// All-hosts scope inherits the collector's config order, so an unreachable
+// host keeps its place (#1457).
+func TestScopeAllKeepsConfigOrder(t *testing.T) {
 	useRemoteCache(t)
 	seedRemoteCache(t, "down", time.Now(), "a")
 	opts := map[string]string{"@remote_bridge_hosts": "down live"}
@@ -652,8 +652,8 @@ func TestScopeAllOrdersHostsByProbeGroup(t *testing.T) {
 	downIdx := findVisible(t, m, func(it listItem) bool {
 		return it.remoteHost == "down" && it.remoteSess == ""
 	})
-	if liveIdx >= downIdx {
-		t.Fatalf("live host row at %d must precede down host row at %d: %v", liveIdx, downIdx, rowKinds(m))
+	if downIdx >= liveIdx {
+		t.Fatalf("down host row at %d keeps its config place before live host row at %d: %v", downIdx, liveIdx, rowKinds(m))
 	}
 }
 

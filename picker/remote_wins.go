@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -385,11 +384,8 @@ func collectRemoteWindowItems(tmuxOpts map[string]string, bridges map[string]boo
 		}(i, h)
 	}
 	wg.Wait()
-	// Same grouping as the session collector: usable hosts first, unreachable
-	// hosts last, config order preserved within each group (#1399).
-	sort.SliceStable(results, func(i, j int) bool {
-		return remoteProbeGroup(results[i].state) < remoteProbeGroup(results[j].state)
-	})
+	// Config order like the session collector: a probe result never reorders
+	// hosts (#1457).
 
 	items := make([]listItem, 0, len(hosts)+1)
 	hasHosts := false

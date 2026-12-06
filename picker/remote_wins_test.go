@@ -402,9 +402,9 @@ func TestCollectRemoteWindowItems(t *testing.T) {
 	}
 }
 
-// Window mode orders probed hosts the same way session mode does: OK/NoServer
-// first, then unreachable, config order within each group (#1399).
-func TestCollectRemoteWindowItemsOrdersByProbeGroup(t *testing.T) {
+// Window mode keeps config order like session mode: probe state never
+// reorders hosts (#1457).
+func TestCollectRemoteWindowItemsKeepsConfigOrder(t *testing.T) {
 	useRemoteCache(t)
 	writeRemoteWindowCache("down1", sampleRemoteWindows(), time.Now())
 
@@ -429,7 +429,7 @@ func TestCollectRemoteWindowItemsOrdersByProbeGroup(t *testing.T) {
 			cached[it.remoteHost] = it.remoteCachedCount
 		}
 	}
-	want := []string{"live1", "serverless1", "live2", "down1"}
+	want := []string{"live1", "down1", "serverless1", "live2"}
 	if strings.Join(hosts, ",") != strings.Join(want, ",") {
 		t.Fatalf("host order = %v, want %v", hosts, want)
 	}

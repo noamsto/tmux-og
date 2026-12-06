@@ -417,8 +417,8 @@ func TestRemoteCollapseCaptureFrame(t *testing.T) {
 	if live < 0 || down < 0 {
 		t.Fatalf("host rows not both rendered:\n%s", frame)
 	}
-	if live >= down {
-		t.Fatalf("live host line %d must precede collapsed down host line %d:\n%s", live, down, frame)
+	if down >= live {
+		t.Fatalf("collapsed down host line %d keeps its config place before live host line %d:\n%s", down, live, frame)
 	}
 	if !strings.Contains(lines[down], "3 cached, → expand") {
 		t.Errorf("down line = %q", lines[down])
