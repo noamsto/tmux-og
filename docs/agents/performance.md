@@ -197,7 +197,8 @@ back-to-back on the server thread, so no gate is evaluated in between.
   between a hook's fork and that run's first tmux call.
 - So every event the marker suppresses predates everything that run reads.
   The run acts on a state at least as new as the event.
-- Events after the clear are gated by the stamp exactly as above.
+- Events after the clear are gated by the stamp exactly as above (the gap
+  before the stamp is under "What still forks").
 - Early exits (zoomed, not a grid, no lead, lock loser) all come after the
   clear. A zoomed run leaves nothing behind, so the unzoom's own
   `window-layout-changed` forks normally.
@@ -222,6 +223,13 @@ still renders empty, so the existing default-fallback checks need no
 change). So the grid path's only remaining gap is the stamp `set-option`
 itself, which cannot be folded into the read it depends on. The float
 path's per-pane stamp is unchanged.
+
+An event in that gap forks one more run, which is harmless: a grid run takes
+the fast path or exits at the lock, a float run skips the stamped pane (or
+re-applies the same size if it read before the stamp). A
+burst that reaches the server in one read never lands in the gap; one split
+across reads (a sender descheduled between writes) forks again once per gap
+it spans (#1451).
 
 A `set-option` of a user option fires neither `window-resized` nor
 `window-layout-changed` on tmux-next (probed), so the marker writes and the
@@ -935,7 +943,9 @@ change; this one shows it costs the keystroke path nothing.
   Real resizes, the stale-stamp float sequence and the #760 layout-change
   cases must still refit.
 - The #810 tests in the same file pin the pending marker: a burst on an
-  unverified grid or a stale float forks exactly one job; a lock loser, a
+  unverified grid or a stale float forks exactly one job (a `tmux` wrapper
+  parks the first job at its first tmux call until the storm has ended, so
+  the count does not depend on sender timing, #1451); a lock loser, a
   zoomed run never block a later refit, and a left-behind marker never blocks
   a different state (it still blocks its own exact state, above).
 - A #827 test forces the apply branch's own peer-read race deterministically:

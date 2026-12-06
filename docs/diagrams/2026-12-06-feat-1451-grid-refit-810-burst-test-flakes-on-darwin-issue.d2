@@ -1,0 +1,17 @@
+direction: down
+
+storm: "storm() in tests/grid-refit.bats\nwrite 1: refresh-client -C 200x50\nwrite 2: one refresh-client per window"
+hook: "window-resized[10] / window-layout-changed gate\nconfig/tmux.conf.tmpl\nsets @grid_refit_pending, forks job"
+job: "tmux-grid-refit job (scripts/tmux-grid-refit.sh)" {
+  clear: "1st tmux call: snapshot + clear\n@grid_refit_pending (line 77)"
+  stamp: "later call: set @grid_refit_layout\n(line 126)"
+  clear -> stamp: "gap: no gate"
+}
+second: "second job forked for an event\nin the gap (harmless)"
+test: "assert delta <= 2 job_run lines\n(one job) -> fails with delta = 4" {style.stroke: red}
+
+storm -> hook: "events"
+hook -> job.clear: "fork"
+storm -> second: "write 2 lands after the clear\nwhen the sender is descheduled" {style.stroke: red}
+second -> test: "counted"
+job -> test: "counted"

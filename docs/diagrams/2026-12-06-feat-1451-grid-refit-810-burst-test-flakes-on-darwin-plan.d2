@@ -1,0 +1,19 @@
+direction: down
+
+wrapper: "install_hold_wrapper (new, tests/grid-refit.bats)\ntmux wrapper on the server's PATH\nparks a hook-run job (TMUX set) while HOLD exists" {style.stroke: green}
+storm: "storm() unchanged"
+hook: "hook gate sets @grid_refit_pending, forks job\n(unchanged)"
+job: "tmux-grid-refit job (unchanged)\nparked at its first tmux call" {
+  clear: "1st tmux call: clear pending"
+  stamp: "later call: stamp layout"
+  clear -> stamp
+}
+wait: "wait_job_held, wait_no_clients (new)\nthen release_held_jobs" {style.stroke: green}
+test: "assert 0 < delta <= 2: exactly one job, whatever the sender timing"
+
+wrapper -> job: "holds"
+storm -> hook: "all events hit a set marker -> skipped"
+hook -> job: "fork once"
+storm -> wait: "storm over"
+wait -> job: "release" {style.stroke: green}
+job -> test: "counted"

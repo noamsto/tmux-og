@@ -68,6 +68,8 @@ teardown() {
 	# no-op, leaving a server that holds bats' output fd open forever.
 	[[ -n ${ORIG_PATH:-} ]] && PATH="$ORIG_PATH"
 	[[ -n ${LOCKDIR:-} ]] && rmdir "$LOCKDIR" 2>/dev/null || true
+	# A job parked by install_hold_wrapper must not outlive its test.
+	[[ -n ${HOLD:-} ]] && rm -f "$HOLD" || true
 	tmux kill-server 2>/dev/null || true
 	rm -rf "${OG_TMUX_DIR:-}"
 }
@@ -159,6 +161,67 @@ start_wrapped_server() {
 	tmux split-window -t "$WIN"
 	LEAD=""
 	ROLE_PANES=()
+}
+
+# install_hold_wrapper — put a `tmux` wrapper ahead of the real one on PATH
+# that parks a hook-run job at its first tmux call while "$HOLD" exists. A job
+# is told apart from the test shell by $TMUX (the server sets it for run-shell
+# jobs; setup unsets it here). Call it before start_logged_server: a job
+# inherits the server's PATH, not the test's. The wait is bounded (60s) so a
+# parked job exits even if nothing releases it.
+#
+# The first tmux call clears the pending marker. Until it runs, every event of
+# a burst is gated off; after it, an event landing before the job's stamp forks
+# a harmless follow-up run. Parking the job makes "one run per burst" exact
+# instead of a race between the storm's sender and the job's startup.
+install_hold_wrapper() {
+	local real_tmux wrapdir
+	real_tmux="$(command -v tmux)"
+	wrapdir="$BATS_TEST_TMPDIR/tmux-hold-wrap"
+	HOLD="$BATS_TEST_TMPDIR/refit-hold"
+	mkdir -p "$wrapdir"
+	cat >"$wrapdir/tmux" <<WRAP
+#!$BASH
+if [[ -n \${TMUX:-} && -e "$HOLD" ]]; then
+	: >"$HOLD.blocked"
+	n=0
+	while [[ -e "$HOLD" ]] && ((n++ < 3000)); do sleep 0.02; done
+fi
+exec "$real_tmux" "\$@"
+WRAP
+	chmod +x "$wrapdir/tmux"
+	PATH="$wrapdir:$PATH"
+}
+
+# hold_refit_jobs / wait_job_held / release_held_jobs — park the next
+# hook-run job, wait until one is parked, let it go. Never call settle()
+# between hold and release: it waits for every job to finish.
+hold_refit_jobs() {
+	rm -f "$HOLD.blocked"
+	: >"$HOLD"
+}
+wait_job_held() {
+	local tries=0
+	while ((tries < POLL_TRIES)); do
+		[ -e "$HOLD.blocked" ] && return 0
+		sleep 0.1
+		((tries++)) || true
+	done
+	return 1
+}
+release_held_jobs() { rm -f "$HOLD"; }
+
+# wait_no_clients — the storm's control client has exited from the test's
+# side; wait until the server has processed its loss too, so no late event
+# can land after the release.
+wait_no_clients() {
+	local tries=0
+	while ((tries < POLL_TRIES)); do
+		[ -z "$(tmux list-clients 2>/dev/null)" ] && return 0
+		sleep 0.1
+		((tries++)) || true
+	done
+	return 1
 }
 
 # refit_jobs <basename> — count job_run lines for a script by basename (job.c
@@ -974,6 +1037,7 @@ WRAP
 
 @test "a burst of events on an unverified grid forks one refit (#810)" {
 	arm_refit_hooks || skip "TMUX_OG_CONF unset (run via the grid-refit-tests derivation)"
+	install_hold_wrapper
 	start_logged_server
 	# More windows means more events per storm.
 	tmux new-window -d -t S:
@@ -1003,7 +1067,13 @@ WRAP
 
 	local g0 delta
 	g0="$(refit_jobs tmux-grid-refit)"
+	# Park the first job at its first tmux call so the marker it would clear
+	# stays set for the whole storm (see install_hold_wrapper).
+	hold_refit_jobs
 	storm
+	wait_job_held
+	wait_no_clients
+	release_held_jobs
 	settle
 	delta=$(($(refit_jobs tmux-grid-refit) - g0))
 	# One forked job logs two job_run lines, so "exactly one job" is delta >
@@ -1028,6 +1098,7 @@ WRAP
 
 @test "a burst of events on a stale stamped float forks one refit (#810)" {
 	arm_refit_hooks || skip "TMUX_OG_CONF unset (run via the grid-refit-tests derivation)"
+	install_hold_wrapper
 	start_logged_server
 	tmux new-window -d -t S:
 	tmux new-window -d -t S:
@@ -1063,7 +1134,11 @@ WRAP
 
 	local f0 delta
 	f0="$(refit_jobs tmux-float-refit)"
+	hold_refit_jobs
 	storm
+	wait_job_held
+	wait_no_clients
+	release_held_jobs
 	settle
 	delta=$(($(refit_jobs tmux-float-refit) - f0))
 	[ "$delta" -gt 0 ]
