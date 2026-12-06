@@ -8720,7 +8720,7 @@ local_win_intact() {
 	local_win_intact
 }
 
-# B1: a mirror outside the hub must not outlive its daemon when the hub is
+# A mirror outside the hub must not outlive its daemon when the hub is
 # killed.
 @test "into: hub killed while a host is hidden" {
 	$SRC new-session -d -s rem -x 100 -y 30
