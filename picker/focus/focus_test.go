@@ -58,8 +58,6 @@ func TestFocusFallsBackToWt(t *testing.T) {
 			"crew where": {out: crewJump}, "tmux display-message": {err: errors.New("can't find pane")}}},
 		{"crew error", map[string]reply{"crew where": {err: errors.New("exit 1")}}},
 		{"crew unparsable", map[string]reply{"crew where": {out: "nothing here\n"}}},
-		{"remote worker", map[string]reply{
-			"crew where": {out: "jump: ! tmux switch-client -t %42 [host h]\n"}}},
 		{"jump is not a pane", map[string]reply{
 			"crew where": {out: "jump: ! tmux switch-client -t mysess\n"}}},
 	}
@@ -119,7 +117,7 @@ func TestFocusWtFailure(t *testing.T) {
 func TestFocusNoRef(t *testing.T) {
 	repo := t.TempDir()
 	f := newFake(map[string]reply{
-		listPrefix:           {out: "$4|" + repo + "|proj\n"},
+		listPrefix:           {out: "$4|" + repo + "||proj\n"},
 		"tmux switch-client": {},
 	})
 	if err := Focus(t.Context(), f.deps(true), repo, ""); err != nil {
@@ -135,10 +133,51 @@ func TestFocusNoRef(t *testing.T) {
 
 func TestFocusNoClient(t *testing.T) {
 	f := newFake(map[string]reply{"crew where": {out: crewJump}, "tmux display-message": {out: paneInfo}})
+	if err := Focus(t.Context(), f.deps(false), "/co", "pr:3"); err == nil || len(f.calls) != 0 {
+		t.Fatal("wt without client must fail before wt")
+	}
 	if err := Focus(t.Context(), f.deps(false), "/co", ""); err == nil {
 		t.Fatal("no-ref without client must fail")
 	}
 	if err := Focus(t.Context(), f.deps(false), "/co", "feat/x"); err == nil {
 		t.Fatal("pane focus without client must fail")
+	}
+}
+
+func TestFocusInvalidRef(t *testing.T) {
+	f := newFake(nil)
+	err := Focus(t.Context(), f.deps(true), "/co", "--exec=evil")
+	if err == nil || !strings.Contains(err.Error(), `invalid ref "--exec=evil"`) || len(f.calls) != 0 {
+		t.Fatalf("err = %v, calls = %q", err, f.argvs())
+	}
+}
+
+func TestFocusRemoteWorker(t *testing.T) {
+	remote := "jump: ! tmux switch-client -t %42 [host h]\n"
+	t.Run("local mirror", func(t *testing.T) {
+		f := newFake(map[string]reply{
+			"crew where": {out: remote},
+			"tmux display-message -p -t %42 #{pane_id}":    {out: "%42|@9|h\n"},
+			"tmux display-message -p -t %42 #{session_id}": {out: paneInfo},
+			"tmux switch-client":                           {}, "tmux select-window": {}, "tmux select-pane": {},
+		})
+		if err := Focus(t.Context(), f.deps(true), "/co", "feat/x"); err != nil {
+			t.Fatal(err)
+		}
+		if !hasPrefix(f.argvs(), "tmux select-pane -t %42") || hasPrefix(f.argvs(), "wt") {
+			t.Fatalf("calls = %q", f.argvs())
+		}
+	})
+	for name, out := range map[string]string{"plain local pane": "%42||\n", "other host mirror": "%42|@9|g\n"} {
+		t.Run(name, func(t *testing.T) {
+			f := newFake(map[string]reply{"crew where": {out: remote}, "tmux display-message": {out: out}})
+			err := Focus(t.Context(), f.deps(true), "/co", "feat/x")
+			if err == nil || !strings.Contains(err.Error(), "feat/x runs on host h with no local mirror window") {
+				t.Fatalf("err = %v", err)
+			}
+			if hasPrefix(f.argvs(), "wt") {
+				t.Fatal("must not fall through to wt")
+			}
+		})
 	}
 }

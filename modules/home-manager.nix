@@ -1488,16 +1488,16 @@ in {
             ( cd "$wt" && nix develop --quiet --command true ) >/dev/null 2>&1 || true
             """
 
+            # The window may live in the project session, not the caller's, so search every session.
             [post-remove]
             tmux = """
             [ -z "$TMUX" ] && exit 0
             [ -n "$CLAUDECODE" ] && exit 0
             [ -n "$CURSOR_AGENT" ] && exit 0
             [ -n "$PI_CODING_AGENT" ] && exit 0
-            SESSION=$(tmux display-message -t "$TMUX_PANE" -p '#{session_name}')
-            WIN=$(tmux list-windows -t "$SESSION" -F '#{window_index}|#{@worktree}|#{pane_current_path}' \
+            WIN=$(tmux list-windows -a -F '#{window_id}|#{@worktree}|#{pane_current_path}' \
               | awk -F'|' 'NF != 3 { next } $2 == "{{ worktree_path }}" || $3 == "{{ worktree_path }}" { print $1; exit }')
-            [ -n "$WIN" ] && tmux kill-window -t "$SESSION:$WIN" 2>/dev/null || true
+            [ -n "$WIN" ] && tmux kill-window -t "$WIN" 2>/dev/null || true
             """
           '';
         };

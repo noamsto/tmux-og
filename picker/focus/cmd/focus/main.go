@@ -37,11 +37,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, d focus.D
 	if len(args) == 2 {
 		ref = args[1]
 	}
-	var snaps []project.Snapshot
-	if hc, ok := project.ReadCache(project.LocalHost); ok {
-		snaps = hc.Snapshots
-	}
-	checkout, err := focus.ResolveRepo(args[0], snaps, isGitDir)
+	hc, haveSnap := project.ReadCache(project.LocalHost)
+	checkout, err := focus.ResolveRepo(args[0], hc.Snapshots, haveSnap, gitDot)
 	if err == nil {
 		err = focus.Focus(ctx, d, checkout, ref)
 	}
@@ -74,7 +71,10 @@ func place(ctx context.Context, args []string, stdout, stderr io.Writer, d focus
 	return 0
 }
 
-func isGitDir(p string) bool {
-	_, err := os.Stat(p + "/.git")
-	return err == nil
+func gitDot(p string) (exists, isDir bool) {
+	fi, err := os.Stat(p + "/.git")
+	if err != nil {
+		return false, false
+	}
+	return true, fi.IsDir()
 }

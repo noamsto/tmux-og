@@ -30,7 +30,7 @@ func TestRunUnresolvable(t *testing.T) {
 	if code := run(t.Context(), []string{"nosuch-repo"}, &out, &errb, focus.Deps{}); code != 1 {
 		t.Fatalf("code = %d", code)
 	}
-	if !strings.Contains(errb.String(), "nosuch-repo is not checked out on this host") {
+	if !strings.Contains(errb.String(), "no project snapshot on this host for nosuch-repo") {
 		t.Fatalf("stderr = %q", errb.String())
 	}
 }

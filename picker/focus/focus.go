@@ -10,25 +10,32 @@ import (
 // Agent guards in worktrunk's hook would otherwise swallow an explicit focus.
 var agentEnv = []string{"CLAUDECODE", "CURSOR_AGENT", "PI_CODING_AGENT"}
 
-var jumpLine = regexp.MustCompile(`jump: ! tmux switch-client -t (%\d+)$`)
+var (
+	jumpLine       = regexp.MustCompile(`jump: ! tmux switch-client -t (%\d+)$`)
+	remoteJumpLine = regexp.MustCompile(`jump: ! tmux switch-client -t (%\d+) \[host ([^\]]+)\]$`)
+)
 
 // Focus brings ref (a branch, "pr:N", or "" for the project session) of the checkout into view.
 func Focus(ctx context.Context, d Deps, checkout, ref string) error {
+	if strings.HasPrefix(ref, "-") {
+		return fmt.Errorf("og focus: invalid ref %q", ref)
+	}
+	if !d.InTmux {
+		return errNoClient
+	}
 	if ref == "" {
-		if !d.InTmux {
-			return errNoClient
-		}
-		sess, err := ProjectSession(ctx, d, checkout)
+		sess, _, err := ProjectSession(ctx, d, checkout)
 		if err != nil {
 			return err
 		}
 		return tmuxOK(ctx, d, "switch-client", "-t", sess)
 	}
 	if !strings.HasPrefix(ref, "pr:") {
-		if pane := workerPane(ctx, d, checkout, ref); pane != "" {
-			if !d.InTmux {
-				return errNoClient
-			}
+		pane, err := workerPane(ctx, d, checkout, ref)
+		if err != nil {
+			return err
+		}
+		if pane != "" {
 			return focusPane(ctx, d, pane)
 		}
 	}
@@ -38,26 +45,48 @@ func Focus(ctx context.Context, d Deps, checkout, ref string) error {
 	return nil
 }
 
-// workerPane is the live pane of branch's crew worker, or "" when there is none.
-func workerPane(ctx context.Context, d Deps, checkout, branch string) string {
+// crewTarget is the pane (and host, for a remote worker) `crew where` points at, or "" for none.
+func crewTarget(ctx context.Context, d Deps, checkout, branch string) (pane, host string) {
 	out, _, err := d.Run(ctx, checkout, nil, "crew", "where", branch)
 	if err != nil {
-		return ""
+		return "", ""
 	}
-	pane := ""
 	for line := range strings.SplitSeq(out, "\n") {
-		if m := jumpLine.FindStringSubmatch(strings.TrimSpace(line)); m != nil {
-			pane = m[1]
-			break
+		line = strings.TrimSpace(line)
+		if m := jumpLine.FindStringSubmatch(line); m != nil {
+			return m[1], ""
+		}
+		if m := remoteJumpLine.FindStringSubmatch(line); m != nil {
+			return m[1], m[2]
 		}
 	}
+	return "", ""
+}
+
+// workerPane is the live pane of branch's crew worker, or "" when there is none. A worker on another
+// host counts only through its local mirror window; without one it is an error, not a wt fallthrough.
+func workerPane(ctx context.Context, d Deps, checkout, branch string) (string, error) {
+	pane, host := crewTarget(ctx, d, checkout, branch)
 	if pane == "" {
-		return ""
+		return "", nil
 	}
-	if _, _, err := d.Run(ctx, "", nil, "tmux", "display-message", "-p", "-t", pane, "#{pane_id}"); err != nil {
-		return ""
+	live, _, err := d.Run(ctx, "", nil, "tmux", "display-message", "-p", "-t", pane, "#{pane_id}|#{@bridge_win}|#{@bridge_host}")
+	_, bridgeWin, bridgeHost := splitMirror(live)
+	switch {
+	case host != "" && (err != nil || bridgeWin == "" || bridgeHost != host):
+		return "", fmt.Errorf("og focus: %s runs on host %s with no local mirror window", branch, host)
+	case err != nil:
+		pane = ""
 	}
-	return pane
+	return pane, nil
+}
+
+func splitMirror(s string) (id, win, host string) {
+	parts := strings.SplitN(strings.TrimSpace(s), "|", 3)
+	if len(parts) != 3 {
+		return "", "", ""
+	}
+	return parts[0], parts[1], parts[2]
 }
 
 func focusPane(ctx context.Context, d Deps, pane string) error {

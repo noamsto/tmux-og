@@ -1,4 +1,5 @@
 #!/usr/bin/env bats
+# shellcheck disable=SC2030,SC2031 # bats @test blocks run in subshells; the reassignments are intentional
 # `og-focus-bin place` against a real, private tmux server: where a new worktree
 # window lands. No client is attached, so the final switch-client is a no-op.
 
@@ -60,4 +61,30 @@ sessions() { "${T[@]}" list-sessions -F '#{session_name}|#{session_path}'; }
 	[ "$status" -eq 0 ]
 	[ "$output" = here ]
 	[ "$("${T[@]}" list-windows -t proj | wc -l)" -eq 1 ]
+}
+
+@test "worktree == repo creates the session without a second window" {
+	run "$OG_FOCUS_BIN" place --repo "$REPO" --worktree "$REPO" --pane "$PANE"
+	[ "$status" -eq 0 ]
+	[ "$output" = placed ]
+	sessions | grep -qxF "proj|$REPO"
+	[ "$("${T[@]}" list-windows -t proj | wc -l)" -eq 1 ]
+}
+
+@test "a leaf-stamped session rooted at the repo is skipped" {
+	"${T[@]}" new-session -d -s leafy -c "$REPO"
+	"${T[@]}" set-option -t leafy @og_project_leaf k
+	run "$OG_FOCUS_BIN" place --repo "$REPO" --worktree "$WT" --pane "$PANE"
+	[ "$output" = placed ]
+	sessions | grep -qxF "proj|$REPO"
+	[ "$("${T[@]}" list-windows -t leafy | wc -l)" -eq 1 ]
+}
+
+@test "a caller in a different session rooted at the repo gets here" {
+	"${T[@]}" new-session -d -s elsewhere -c "$REPO"
+	PANE=$("${T[@]}" display-message -p -t elsewhere '#{pane_id}')
+	run "$OG_FOCUS_BIN" place --repo "$REPO" --worktree "$WT" --pane "$PANE"
+	[ "$status" -eq 0 ]
+	[ "$output" = here ]
+	[ "$(sessions | wc -l)" -eq 2 ]
 }

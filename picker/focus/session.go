@@ -11,53 +11,76 @@ import (
 var errNoClient = errors.New("og focus: not inside tmux ($TMUX is unset)")
 
 // ProjectSession returns the id of the tmux session rooted at repoPath, creating a detached one when
-// none exists.
-func ProjectSession(ctx context.Context, d Deps, repoPath string) (string, error) {
-	out, stderr, err := d.Run(ctx, "", nil, "tmux", "list-sessions", "-F", "#{session_id}|#{session_path}|#{session_name}")
-	if err != nil {
-		return "", fmt.Errorf("og focus: tmux list-sessions: %w: %s", err, strings.TrimSpace(stderr))
-	}
+// none exists; created reports whether it did. A session stamped with @og_project_leaf is a leaf
+// view, not the project session.
+func ProjectSession(ctx context.Context, d Deps, repoPath string) (id string, created bool, err error) {
 	want := realPath(repoPath)
-	names := map[string]bool{}
-	for line := range strings.SplitSeq(out, "\n") {
-		parts := strings.SplitN(line, "|", 3)
-		if len(parts) != 3 {
-			continue
-		}
-		if realPath(parts[1]) == want {
-			return parts[0], nil
-		}
-		names[parts[2]] = true
+	id, names, err := findSession(ctx, d, want)
+	if err != nil || id != "" {
+		return id, false, err
 	}
 	name := sessionName(filepath.Base(repoPath))
 	for n := 2; names[name]; n++ {
 		name = fmt.Sprintf("%s-%d", sessionName(filepath.Base(repoPath)), n)
 	}
-	out, stderr, err = d.Run(ctx, "", nil, "tmux", "new-session", "-d", "-P", "-F", "#{session_id}", "-s", name, "-c", repoPath)
+	out, stderr, err := d.Run(ctx, "", nil, "tmux", "new-session", "-d", "-P", "-F", "#{session_id}", "-s", fmtEscape(name), "-c", fmtEscape(repoPath))
 	if err != nil {
-		return "", fmt.Errorf("og focus: tmux new-session: %w: %s", err, strings.TrimSpace(stderr))
+		// A concurrent placement may have created it between the list and the create.
+		if id, _, lerr := findSession(ctx, d, want); lerr == nil && id != "" {
+			return id, false, nil
+		}
+		return "", false, fmt.Errorf("og focus: tmux new-session: %w: %s", err, strings.TrimSpace(stderr))
 	}
-	return strings.TrimSpace(out), nil
+	return strings.TrimSpace(out), true, nil
 }
 
-// Place puts worktree's window in repo's project session. It returns "here" when pane already lives
-// in that session, else opens a window there, focuses it and returns "placed".
+// findSession returns the id of the non-leaf session whose path is want, or "" with the names in use.
+func findSession(ctx context.Context, d Deps, want string) (string, map[string]bool, error) {
+	out, stderr, err := d.Run(ctx, "", nil, "tmux", "list-sessions", "-F", "#{session_id}|#{session_path}|#{@og_project_leaf}|#{session_name}")
+	if err != nil {
+		return "", nil, fmt.Errorf("og focus: tmux list-sessions: %w: %s", err, strings.TrimSpace(stderr))
+	}
+	names := map[string]bool{}
+	for line := range strings.SplitSeq(out, "\n") {
+		parts := strings.SplitN(line, "|", 4)
+		if len(parts) != 4 {
+			continue
+		}
+		names[parts[3]] = true
+		if parts[2] == "" && realPath(parts[1]) == want {
+			return parts[0], names, nil
+		}
+	}
+	return "", names, nil
+}
+
+// Place puts worktree's window in repo's project session. It returns "here" when the caller already
+// lives in a repo-rooted session, else opens a window there, focuses it and returns "placed".
 func Place(ctx context.Context, d Deps, repo, worktree, pane string) (string, error) {
 	if !d.InTmux {
 		return "", errNoClient
 	}
-	sess, err := ProjectSession(ctx, d, repo)
-	if err != nil {
-		return "", err
-	}
-	out, stderr, err := d.Run(ctx, "", nil, "tmux", "display-message", "-p", "-t", pane, "#{session_id}")
+	out, stderr, err := d.Run(ctx, "", nil, "tmux", "display-message", "-p", "-t", pane, "#{session_id}|#{session_path}")
 	if err != nil {
 		return "", fmt.Errorf("og focus: tmux display-message %s: %w: %s", pane, err, strings.TrimSpace(stderr))
 	}
-	if strings.TrimSpace(out) == sess {
+	callerSess, callerPath, _ := strings.Cut(strings.TrimSpace(out), "|")
+	if realPath(callerPath) == realPath(repo) {
 		return "here", nil
 	}
-	out, stderr, err = d.Run(ctx, "", nil, "tmux", "new-window", "-P", "-F", "#{window_id}", "-t", sess+":", "-c", worktree)
+	sess, created, err := ProjectSession(ctx, d, repo)
+	if err != nil {
+		return "", err
+	}
+	if callerSess == sess {
+		return "here", nil
+	}
+	if created && realPath(worktree) == realPath(repo) {
+		// The new session's first window already shows the checkout.
+		_ = tmuxOK(ctx, d, "switch-client", "-t", sess)
+		return "placed", nil
+	}
+	out, stderr, err = d.Run(ctx, "", nil, "tmux", "new-window", "-P", "-F", "#{window_id}", "-t", sess+":", "-c", fmtEscape(worktree))
 	if err != nil {
 		return "", fmt.Errorf("og focus: tmux new-window: %w: %s", err, strings.TrimSpace(stderr))
 	}
@@ -66,6 +89,9 @@ func Place(ctx context.Context, d Deps, repo, worktree, pane string) (string, er
 	_ = tmuxOK(ctx, d, "switch-client", "-t", strings.TrimSpace(out))
 	return "placed", nil
 }
+
+// fmtEscape protects a value tmux format-expands (new-session -s/-c, new-window -c).
+func fmtEscape(s string) string { return strings.ReplaceAll(s, "#", "##") }
 
 // sessionName applies tmux's own rewrite of characters it refuses in a session name.
 func sessionName(s string) string {
