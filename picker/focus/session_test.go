@@ -97,6 +97,7 @@ func TestPlace(t *testing.T) {
 		f := newFake(map[string]reply{
 			listPrefix:             {out: sess},
 			"tmux display-message": {out: "$7|/elsewhere\n"},
+			"tmux list-clients":    {out: "0\n"},
 			"tmux new-window":      {out: "@12\n"},
 			"tmux switch-client":   {},
 		})
@@ -124,6 +125,7 @@ func TestPlace(t *testing.T) {
 		f := newFake(map[string]reply{
 			listPrefix:             {out: "$1|/else||x\n"},
 			"tmux display-message": {out: "$7|/elsewhere\n"},
+			"tmux list-clients":    {out: "0\n"},
 			"tmux new-session":     {out: "$9\n"},
 			"tmux switch-client":   {},
 		})
@@ -139,6 +141,7 @@ func TestPlace(t *testing.T) {
 		f := newFake(map[string]reply{
 			listPrefix:             {out: sess},
 			"tmux display-message": {out: "$7|/elsewhere\n"},
+			"tmux list-clients":    {out: "0\n"},
 			"tmux new-window":      {out: "@12\n"},
 			"tmux switch-client":   {},
 		})
@@ -147,6 +150,39 @@ func TestPlace(t *testing.T) {
 		}
 		if !slices.Contains(f.argvs(), "tmux new-window -P -F #{window_id} -t $1: -c /w##t") {
 			t.Fatalf("calls = %q", f.argvs())
+		}
+	})
+	for name, out := range map[string]string{"only control clients": "1\n1\n", "no clients": ""} {
+		t.Run(name, func(t *testing.T) {
+			f := newFake(map[string]reply{
+				"tmux display-message":                              {out: "$7|/elsewhere\n"},
+				"tmux list-clients -t $7 -F #{client_control_mode}": {out: out},
+			})
+			got, err := Place(t.Context(), f.deps(true), repo, "/wt", "%5")
+			if err != nil || got != "here" || len(f.calls) != 2 {
+				t.Fatalf("got %q, %v, calls %q", got, err, f.argvs())
+			}
+		})
+	}
+	t.Run("mixed clients proceed", func(t *testing.T) {
+		f := newFake(map[string]reply{
+			listPrefix:             {out: sess},
+			"tmux display-message": {out: "$7|/elsewhere\n"},
+			"tmux list-clients":    {out: "1\n0\n"},
+			"tmux new-window":      {out: "@12\n"},
+			"tmux switch-client":   {},
+		})
+		if got, err := Place(t.Context(), f.deps(true), repo, "/wt", "%5"); err != nil || got != "placed" {
+			t.Fatalf("got %q, %v", got, err)
+		}
+	})
+	t.Run("list-clients error", func(t *testing.T) {
+		f := newFake(map[string]reply{
+			"tmux display-message": {out: "$7|/elsewhere\n"},
+			"tmux list-clients":    {err: errors.New("boom")},
+		})
+		if got, err := Place(t.Context(), f.deps(true), repo, "/wt", "%5"); err == nil || got != "" {
+			t.Fatalf("got %q, %v", got, err)
 		}
 	})
 	t.Run("no client", func(t *testing.T) {

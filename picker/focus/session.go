@@ -68,6 +68,12 @@ func Place(ctx context.Context, d Deps, repo, worktree, pane string) (string, er
 	if realPath(callerPath) == realPath(repo) {
 		return "here", nil
 	}
+	if err := requireLocalClient(ctx, d, callerSess); err != nil {
+		if errors.Is(err, errNoLocalClient) {
+			return "here", nil
+		}
+		return "", err
+	}
 	sess, created, err := ProjectSession(ctx, d, repo)
 	if err != nil {
 		return "", err
@@ -88,6 +94,23 @@ func Place(ctx context.Context, d Deps, repo, worktree, pane string) (string, er
 	// caller fall back and open a second one.
 	_ = tmuxOK(ctx, d, "switch-client", "-t", strings.TrimSpace(out))
 	return "placed", nil
+}
+
+var errNoLocalClient = errors.New("no local client")
+
+// requireLocalClient fails with errNoLocalClient when no non-control client is attached to sess:
+// a remote-bridge control client renders the window the hook opens, so moving it would strand it.
+func requireLocalClient(ctx context.Context, d Deps, sess string) error {
+	out, stderr, err := d.Run(ctx, "", nil, "tmux", "list-clients", "-t", sess, "-F", "#{client_control_mode}")
+	if err != nil {
+		return fmt.Errorf("og focus: tmux list-clients %s: %w: %s", sess, err, strings.TrimSpace(stderr))
+	}
+	for line := range strings.SplitSeq(out, "\n") {
+		if strings.TrimSpace(line) == "0" {
+			return nil
+		}
+	}
+	return errNoLocalClient
 }
 
 // fmtEscape protects a value tmux format-expands (new-session -s/-c, new-window -c).

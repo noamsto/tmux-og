@@ -78,7 +78,8 @@ and `$TMUX` unset fails for every ref before wt runs:
    <branch>` run in the checkout; only a line ending `jump: ! tmux switch-client
    -t %N` counts, and the pane must still be live. A ` [host h]` suffix counts
    only when that pane is host h's local mirror (`@bridge_win` set and
-   `@bridge_host` == h); otherwise `og focus: <branch> runs on host h with no
+   `@bridge_host` == h and `@bridge_crew_branch` == the focused branch);
+   otherwise `og focus: <branch> runs on host h with no
    local mirror window`, with no wt fallthrough. Focused by id; never `send-keys`.
 2. Else `wt -C <checkout> switch --no-cd <ref>` with `CLAUDECODE`,
    `CURSOR_AGENT` and `PI_CODING_AGENT` removed, because the worktrunk hook
@@ -94,7 +95,9 @@ none → `new-session -d` on `R`, named after the basename with `.`/`:` → `_` 
 opening the window there (a failed `switch-client` is ignored: the window exists;
 a session just created for `W == R`, e.g. `wt switch main`, gets no second window),
 `here` when the caller's pane is already in a session rooted at `R` (checked
-before any session is created; the hook then runs its takeover/new-window logic
+before any session is created; likewise `here` when `list-clients -t` the
+caller's session shows no non-control client, i.e. only a remote-bridge mirror
+client, so the window opens where the mirror shows it; the hook then runs its takeover/new-window logic
 in place), and fails with no stdout otherwise
 (the hook falls back to the in-session logic). A lost `new-session` race re-lists
 once and reuses the winner. `#` is doubled in the session name and every `-c`

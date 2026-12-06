@@ -1,7 +1,8 @@
 #!/usr/bin/env bats
 # shellcheck disable=SC2030,SC2031 # bats @test blocks run in subshells; the reassignments are intentional
 # `og-focus-bin place` against a real, private tmux server: where a new worktree
-# window lands. No client is attached, so the final switch-client is a no-op.
+# window lands. A pty-backed non-control client is attached to `caller`, since
+# place answers `here` when only control-mode (bridge) clients are attached.
 
 setup() {
 	[[ -n ${OG_FOCUS_BIN:-} ]] || {
@@ -20,9 +21,17 @@ setup() {
 	SOCK=$("${T[@]}" display-message -p '#{socket_path}')
 	PANE=$("${T[@]}" display-message -p -t caller '#{pane_id}')
 	export TMUX="$SOCK,0,0"
+	# script exits on stdin EOF, so keep stdin open for the life of the test
+	sleep 30 | TMUX="" TERM=xterm script -qc "tmux -L og-focus-place attach -t caller" /dev/null >/dev/null 2>&1 &
+	CLIENT_PID=$!
+	for _ in $(seq 50); do
+		[[ -n $("${T[@]}" list-clients -F '#{client_control_mode}' 2>/dev/null) ]] && break
+		sleep 0.1
+	done
 }
 
 teardown() {
+	kill "$CLIENT_PID" 2>/dev/null || true
 	"${T[@]}" kill-server 2>/dev/null || true
 }
 
@@ -83,6 +92,21 @@ sessions() { "${T[@]}" list-sessions -F '#{session_name}|#{session_path}'; }
 @test "a caller in a different session rooted at the repo gets here" {
 	"${T[@]}" new-session -d -s elsewhere -c "$REPO"
 	PANE=$("${T[@]}" display-message -p -t elsewhere '#{pane_id}')
+	run "$OG_FOCUS_BIN" place --repo "$REPO" --worktree "$WT" --pane "$PANE"
+	[ "$status" -eq 0 ]
+	[ "$output" = here ]
+	[ "$(sessions | wc -l)" -eq 2 ]
+}
+
+@test "a caller session with only a control client gets here, creating nothing" {
+	"${T[@]}" detach-client -s caller
+	"${T[@]}" new-session -d -s ctl -c "$TMPD/other"
+	PANE=$("${T[@]}" display-message -p -t ctl '#{pane_id}')
+	(sleep 5 | "${T[@]}" -C attach -t ctl >/dev/null) &
+	for _ in $(seq 50); do
+		[[ $("${T[@]}" list-clients -t ctl -F '#{client_control_mode}') == 1 ]] && break
+		sleep 0.1
+	done
 	run "$OG_FOCUS_BIN" place --repo "$REPO" --worktree "$WT" --pane "$PANE"
 	[ "$status" -eq 0 ]
 	[ "$output" = here ]

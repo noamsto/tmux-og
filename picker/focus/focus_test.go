@@ -157,7 +157,7 @@ func TestFocusRemoteWorker(t *testing.T) {
 	t.Run("local mirror", func(t *testing.T) {
 		f := newFake(map[string]reply{
 			"crew where": {out: remote},
-			"tmux display-message -p -t %42 #{pane_id}":    {out: "%42|@9|h\n"},
+			"tmux display-message -p -t %42 #{pane_id}":    {out: "%42|@9|h|feat/x\n"},
 			"tmux display-message -p -t %42 #{session_id}": {out: paneInfo},
 			"tmux switch-client":                           {}, "tmux select-window": {}, "tmux select-pane": {},
 		})
@@ -168,7 +168,7 @@ func TestFocusRemoteWorker(t *testing.T) {
 			t.Fatalf("calls = %q", f.argvs())
 		}
 	})
-	for name, out := range map[string]string{"plain local pane": "%42||\n", "other host mirror": "%42|@9|g\n"} {
+	for name, out := range map[string]string{"plain local pane": "%42|||\n", "other host mirror": "%42|@9|g|feat/x\n", "other crew branch": "%42|@9|h|feat/y\n"} {
 		t.Run(name, func(t *testing.T) {
 			f := newFake(map[string]reply{"crew where": {out: remote}, "tmux display-message": {out: out}})
 			err := Focus(t.Context(), f.deps(true), "/co", "feat/x")

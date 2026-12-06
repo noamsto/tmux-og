@@ -3476,7 +3476,7 @@
             # worktree window lands in.
             og-focus-place-tests =
               pkgs.runCommand "og-focus-place-tests" {
-                nativeBuildInputs = [pkgs.bats pkgs.coreutils pkgs.gnugrep pkgs.bash pkgs.tmux];
+                nativeBuildInputs = [pkgs.bats pkgs.coreutils pkgs.gnugrep pkgs.bash pkgs.tmux pkgs.util-linux];
                 OG_FOCUS_BIN = "${pickerChecked}/bin/og-focus-bin";
               } ''
                 cp -r ${testsSrc ["og-focus-place.bats"]} tests

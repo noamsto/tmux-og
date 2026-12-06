@@ -70,10 +70,10 @@ func workerPane(ctx context.Context, d Deps, checkout, branch string) (string, e
 	if pane == "" {
 		return "", nil
 	}
-	live, _, err := d.Run(ctx, "", nil, "tmux", "display-message", "-p", "-t", pane, "#{pane_id}|#{@bridge_win}|#{@bridge_host}")
-	_, bridgeWin, bridgeHost := splitMirror(live)
+	live, _, err := d.Run(ctx, "", nil, "tmux", "display-message", "-p", "-t", pane, "#{pane_id}|#{@bridge_win}|#{@bridge_host}|#{@bridge_crew_branch}")
+	_, bridgeWin, bridgeHost, crewBranch := splitMirror(live)
 	switch {
-	case host != "" && (err != nil || bridgeWin == "" || bridgeHost != host):
+	case host != "" && (err != nil || bridgeWin == "" || bridgeHost != host || crewBranch != branch):
 		return "", fmt.Errorf("og focus: %s runs on host %s with no local mirror window", branch, host)
 	case err != nil:
 		pane = ""
@@ -81,12 +81,12 @@ func workerPane(ctx context.Context, d Deps, checkout, branch string) (string, e
 	return pane, nil
 }
 
-func splitMirror(s string) (id, win, host string) {
-	parts := strings.SplitN(strings.TrimSpace(s), "|", 3)
-	if len(parts) != 3 {
-		return "", "", ""
+func splitMirror(s string) (id, win, host, branch string) {
+	parts := strings.SplitN(strings.TrimSpace(s), "|", 4)
+	if len(parts) != 4 {
+		return "", "", "", ""
 	}
-	return parts[0], parts[1], parts[2]
+	return parts[0], parts[1], parts[2], parts[3]
 }
 
 func focusPane(ctx context.Context, d Deps, pane string) error {
