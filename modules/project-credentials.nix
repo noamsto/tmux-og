@@ -33,7 +33,7 @@
       || builtins.length pathSegs < 2
       || builtins.elem "" pathSegs
       || !(plainUserinfo after)
-      || builtins.match ".*\\.[A-Za-z][A-Za-z0-9-]*" after != null
+      || builtins.match ".*\\.[A-Za-z][A-Za-z0-9-]*\\.?" after != null
     else !(schemeMayCarryUser && plainUserinfo rest) || builtins.length parts > 2;
 in
   lib.hasInfix "?" value
