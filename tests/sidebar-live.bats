@@ -361,7 +361,6 @@ await_frame() {
 	t set-option -t s side-status-width "$new"
 	[ "$(t show-options -gv side-status-width)" = "$b" ]
 	[ "$(t display-message -p -t other '#{side-status-width}')" = "$b" ]
-	# The drag end.
 	t if-shell -F 1 "$cmd"
 	await base "$new"
 	[ -z "$(t show-options -v -t s side-status-width)" ]
