@@ -848,7 +848,8 @@
     bind -N 'Copy pane path to clipboard' Y run-shell 'tmux display-message -p #{qs:pane_current_path} | wl-copy'
 
     # Resize panes. In a mirror window the resize lands on the remote pane and the
-    # mirror re-fits from the remote's new layout; -r still repeats. A local float
+    # mirror re-fits from the remote's new layout (except M-Left/M-Right from a tiled
+    # mirror pane at the sidebar edge, which resizes the sidebar); -r still repeats. A local float
     # takes the nudge script instead: upstream resize-pane on a float only grows it
     # (no shrink flag) and never clamps, and @float_geom must be rewritten or the
     # next tmux-float-refit reverts the user's size (#864). The tiled path keeps the
