@@ -30,9 +30,9 @@ const (
 	crewModelTier    = crewModelOpt + "#{?#{&&:" + crewModelOpt + "," + crewTierOpt + "},·,}" + crewTierOpt
 )
 
-// crewStatus is the crew part of a card's line 2.
+// crewStatus is a crew card's line 1.
 type crewStatus struct {
-	drawn string // icons, age, zoom marker, then the crew segments
+	drawn string // icons, zoom marker, then the crew segments
 	probe string // plain text, non-empty exactly when a crew status item is set
 }
 
@@ -41,20 +41,20 @@ func fmtSum(a, b string) string { return "#{e|+:" + a + "," + b + "}" }
 // fmtGap is the width of a separating space, 1 when w is positive.
 func fmtGap(w string) string { return "#{?#{e|>:" + w + ",0},1,0}" }
 
-// newCrewStatus builds line 2: after the icons, age and zoom marker, a gauge
-// (one ● per completed stage, ◉ the current one, ○ the pending ones), the phase
-// word and the AC count. A set alert replaces the gauge with "▲ <alert>" in red;
-// a set summary (the dispatcher's window) replaces the gauge, word and AC. A
-// terminal phase has no step, so it draws the word alone.
+// newCrewStatus builds a crew card's whole line 1, the live state: icons and zoom
+// marker, then a gauge (one ● per completed stage, ◉ the current one, ○ the
+// pending ones), the phase word and the AC count. A set alert replaces the gauge
+// with "▲ <alert>" in red; a set summary (the dispatcher's window) replaces the
+// gauge, word and AC. A terminal phase has no step, so it draws the word alone.
 //
-// The tail is dropped item by item while the line is wider than limit (the
+// The tail is dropped item by item while the status is wider than limit (the
 // row's clip limit L): AC, then the phase word, then the gauge. Each gate
 // compares the width of everything drawn up to and including that item with
 // limit, so a dropped item takes every later one with it. No item ends in a
 // style directive, because the clip also appends its ellipsis to a line of
 // exactly L cells that does: the gauge and AC restore the style at the start of
 // the item after them instead. The alert and the summary are exempt (the row's own clip
-// trims them last), and an alert drops the age first when the two do not fit.
+// trims them last).
 // All of it is a function of the options and the width, never of the row count.
 //
 // Each width holds the previous gate's width once, never a second time inside
@@ -63,7 +63,7 @@ func fmtGap(w string) string { return "#{?#{e|>:" + w + ",0},1,0}" }
 // push the row past tmux's 100 ms format budget on a slow machine. The branches
 // (alert, summary, gauge, word only) each know whether a separator precedes an
 // item, so most gaps are the literal 1.
-func newCrewStatus(parts *rowParts, base, age, ageProbe, limit string) crewStatus {
+func newCrewStatus(parts *rowParts, base, limit string) crewStatus {
 	dim := "#[fg=#{@og_c_dim}]"
 	icon := "#{@window_icon_display}"
 	fit := func(w string) string { return "#{e|<=:" + w + "," + limit + "}" }
@@ -76,8 +76,7 @@ func newCrewStatus(parts *rowParts, base, age, ageProbe, limit string) crewStatu
 	when := func(cond, yes, no string) string { return "#{?" + cond + "," + yes + "," + no + "}" }
 
 	wIcons := "#{w:" + icon + sideZoom + "}"
-	wAge := "#{w:" + ageProbe + "}"
-	wBase := fmtSum(wIcons, wAge)
+	wBase := wIcons
 	alertW := fmtSum("2", "#{w:"+crewAlertOpt+"}")
 	wordW := when(crewPhaseOpt, "#{w:"+crewPhaseOpt+"}", "0")
 	acW := when(crewACOpt, "#{w:"+crewACOpt+"}", "0")
@@ -112,9 +111,7 @@ func newCrewStatus(parts *rowParts, base, age, ageProbe, limit string) crewStatu
 		return gap(w0) + "#[fg=#{@thm_red}]▲ " + crewAlertOpt +
 			when(crewSummaryOpt, "", word+when(crewStepOpt, ac, ""))
 	}
-	// The age goes first when an alert would not fit beside it.
-	ageFits := fit(fmtSum(wBase, fmtSum(fmtGap(wBase), alertW)))
-	withAlert := when(ageFits, age+sideZoom+alertAfter(wBase), sideZoom+alertAfter(wIcons))
+	withAlert := sideZoom + alertAfter(wBase)
 
 	// The gauge's width is the base, the cells and a gap that exists only when the
 	// base is not empty; deciding that once spares each gate the gap's own test.
@@ -126,7 +123,7 @@ func newCrewStatus(parts *rowParts, base, age, ageProbe, limit string) crewStatu
 		gaugeAt(fmtSum(wBase, strconv.Itoa(crewGaugeCells+1)), " "),
 		gaugeAt(strconv.Itoa(crewGaugeCells), ""))
 	wordOnly, _ := wordAC(wBase, false)
-	noAlert := age + sideZoom + when(crewSummaryOpt, gap(wBase)+crewSummaryOpt,
+	noAlert := sideZoom + when(crewSummaryOpt, gap(wBase)+crewSummaryOpt,
 		when(crewStepOpt, gauge, wordOnly))
 
 	return crewStatus{

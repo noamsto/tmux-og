@@ -41,37 +41,38 @@ func assertFrameColumn(t *testing.T, f *sideFixture, width int) {
 	}
 }
 
-// Line 2 draws gauge, phase word and AC after the icon and age; line 1 carries
-// model·tier after the codename. Short widths drop model·tier, then AC, then the
-// phase word, then the gauge, never moving the right frame.
+// A crew card's line 1 draws the icon, gauge, phase word and AC alone; the top
+// rule carries the codename and model·tier, the bottom rule the repo and age. Short
+// widths drop AC, then the phase word, then the gauge, never moving the right
+// frame.
 func TestSideStatusRowCrewPhase(t *testing.T) {
 	f := newSideFixture(t)
 	f.crewWorker()
 	for _, c := range []struct {
-		width        int
-		line1, line2 string
+		width int
+		line1 string
 	}{
-		{40, "ember neon·std dispatcher #1999", "X 3m ●●●●◉○ review 7/7"},
-		{39, "ember neon·std dispatcher #1999", "X 3m ●●●●◉○ review 7/7"},
-		{38, "ember dispatcher #1999", "X 3m ●●●●◉○ review 7/7"},
-		{29, "ember #1999", "X 3m ●●●●◉○ review 7/7"},
-		{28, "ember #1999", "X 3m ●●●●◉○ review"},
-		{18, "ember #1999…", "X 3m ●●●●◉○"},
-		{14, "ember #…", "X 3m"},
+		{40, "X ●●●●◉○ review 7/7"},
+		{26, "X ●●●●◉○ review 7/7"},
+		{25, "X ●●●●◉○ review"},
+		{22, "X ●●●●◉○ review"},
+		{21, "X ●●●●◉○"},
+		{15, "X ●●●●◉○"},
+		{14, "X"},
 	} {
 		f.setWidth(c.width)
-		rows := f.entry(t, 0)
-		if len(rows) != 3 {
-			t.Fatalf("width %d: %d rows, want 3: %q", c.width, len(rows), rows)
+		e := f.entryOf(t, 0)
+		if len(e.rows) != 2 {
+			t.Fatalf("width %d: %d rows, want 2: %q", c.width, len(e.rows), e.rows)
 		}
-		if got := plain(rows[0]); got != c.line1 {
+		if got := plain(e.rows[0]); got != c.line1 {
 			t.Errorf("width %d line 1 = %q, want %q", c.width, got, c.line1)
 		}
-		if got := plain(rows[1]); got != c.line2 {
-			t.Errorf("width %d line 2 = %q, want %q", c.width, got, c.line2)
+		if got := plain(e.rows[1]); got != "title0" {
+			t.Errorf("width %d line 2 = %q", c.width, got)
 		}
-		if got := plain(rows[2]); got != "title0" {
-			t.Errorf("width %d line 3 = %q", c.width, got)
+		if top := plain(e.raw[0]); c.width >= 28 && !strings.Contains(top, "ember") {
+			t.Errorf("width %d: codename missing from the top rule: %q", c.width, top)
 		}
 		assertFrameColumn(t, f, c.width)
 	}
@@ -105,36 +106,35 @@ func TestSideStatusRowCrewGaugeSteps(t *testing.T) {
 		"1/6": "◉○○○○○", "3/6": "●●◉○○○", "6/6": "●●●●●◉",
 	} {
 		f.setW("0", "@crew_phase_step", step)
-		if got, want := plain(f.entry(t, 0)[1]), "X 3m "+want+" review 7/7"; got != want {
-			t.Errorf("step %s line 2 = %q, want %q", step, got, want)
+		if got, want := plain(f.entry(t, 0)[0]), "X "+want+" review 7/7"; got != want {
+			t.Errorf("step %s line 1 = %q, want %q", step, got, want)
 		}
 	}
 }
 
-// A blocked worker's alert replaces the gauge and survives the age, which goes
-// first when the two do not fit.
+// A blocked worker's alert replaces the gauge.
 func TestSideStatusRowCrewAlert(t *testing.T) {
 	f := newSideFixture(t)
 	f.crewWorker()
 	f.setW("0", "@crew_alert", "quota")
 	for _, c := range []struct {
 		width int
-		line2 string
+		line1 string
 	}{
-		{40, "X 3m ▲ quota review 7/7"},
-		{28, "X 3m ▲ quota review"},
-		{18, "X ▲ quota"},
+		{40, "X ▲ quota review 7/7"},
+		{28, "X ▲ quota review 7/7"},
+		{20, "X ▲ quota"},
 	} {
 		f.setWidth(c.width)
-		line2 := f.entry(t, 0)[1]
-		if got := plain(line2); got != c.line2 {
-			t.Errorf("width %d line 2 = %q, want %q", c.width, got, c.line2)
+		line1 := f.entry(t, 0)[0]
+		if got := plain(line1); got != c.line1 {
+			t.Errorf("width %d line 1 = %q, want %q", c.width, got, c.line1)
 		}
-		if strings.ContainsAny(plain(line2), "●◉○") {
-			t.Errorf("width %d: alert row still draws the gauge: %q", c.width, plain(line2))
+		if strings.ContainsAny(plain(line1), "●◉○") {
+			t.Errorf("width %d: alert row still draws the gauge: %q", c.width, plain(line1))
 		}
-		if !strings.Contains(line2, "#[fg=redcol]▲ quota") {
-			t.Errorf("width %d: alert is not drawn red: %q", c.width, line2)
+		if !strings.Contains(line1, "#[fg=redcol]▲ quota") {
+			t.Errorf("width %d: alert is not drawn red: %q", c.width, line1)
 		}
 		assertFrameColumn(t, f, c.width)
 	}
@@ -146,11 +146,11 @@ func TestSideStatusRowCrewTerminalPhase(t *testing.T) {
 	f.crewWorker()
 	f.setW("0", "@crew_phase", "pr_open")
 	f.run("set-option", "-w", "-u", "-t", "side:0", "@crew_phase_step")
-	for w, want := range map[int]string{40: "X 3m pr_open", 28: "X 3m pr_open", 18: "X 3m"} {
+	for w, want := range map[int]string{40: "X pr_open", 28: "X pr_open", 18: "X pr_open"} {
 		f.setWidth(w)
-		got := plain(f.entry(t, 0)[1])
+		got := plain(f.entry(t, 0)[0])
 		if got != want {
-			t.Errorf("width %d line 2 = %q, want %q", w, got, want)
+			t.Errorf("width %d line 1 = %q, want %q", w, got, want)
 		}
 		if strings.ContainsAny(got, "●◉○") {
 			t.Errorf("width %d: terminal phase draws a gauge: %q", w, got)
@@ -159,7 +159,7 @@ func TestSideStatusRowCrewTerminalPhase(t *testing.T) {
 	}
 }
 
-// The dispatcher's window draws its summary on line 2 in place of a gauge, word
+// The dispatcher's window draws its summary on line 1 in place of a gauge, word
 // or AC.
 func TestSideStatusRowCrewSummary(t *testing.T) {
 	f := newSideFixture(t)
@@ -170,16 +170,16 @@ func TestSideStatusRowCrewSummary(t *testing.T) {
 	f.setW("0", "@crew_ac", "7/7")
 	for _, w := range []int{60, 40} {
 		f.setWidth(w)
-		if got := plain(f.entry(t, 0)[1]); got != summary {
-			t.Errorf("width %d line 2 = %q, want %q", w, got, summary)
+		if got := plain(f.entry(t, 0)[0]); got != summary {
+			t.Errorf("width %d line 1 = %q, want %q", w, got, summary)
 		}
 		assertFrameColumn(t, f, w)
 	}
-	for _, w := range []int{28, 18} {
+	for _, w := range []int{28, 20} {
 		f.setWidth(w)
-		got := plain(f.entry(t, 0)[1])
+		got := plain(f.entry(t, 0)[0])
 		if !strings.HasPrefix(summary, strings.TrimSuffix(got, "…")) || !strings.HasSuffix(got, "…") {
-			t.Errorf("width %d line 2 = %q, want a clipped prefix of the summary", w, got)
+			t.Errorf("width %d line 1 = %q, want a clipped prefix of the summary", w, got)
 		}
 		assertFrameColumn(t, f, w)
 	}
@@ -199,6 +199,9 @@ func TestSideStatusRowNoCrewOptionsIsUnchanged(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.run("source-file", conf)
+	// Five windows on the fixture's short pane: no gap row and no wrap, as the
+	// frozen row has none.
+	f.height(fixtureHeight)
 	f.setW("0", "@window_icon_display", "X")
 	f.setW("0", "@window_claude_ago", "3m")
 	f.setW("2", "@window_icon_display", "Y")
@@ -223,36 +226,20 @@ func TestSideStatusRowNoCrewOptionsIsUnchanged(t *testing.T) {
 	}
 }
 
-// Model·tier never outlives the repo tag: a wide icon makes the three-row
-// card's repo-drop test fire early, and model·tier goes with it.
-func TestSideStatusRowCrewModelTierDropsBeforeRepo(t *testing.T) {
-	f := newSideFixture(t)
-	f.crewWorker()
-	f.setW("0", "@window_icon_display", "XXXXXXXXXXXX")
-	for w := 36; w <= 46; w++ {
-		f.setWidth(w)
-		line1 := plain(f.entry(t, 0)[0])
-		if strings.Contains(line1, "neon·std") && !strings.Contains(line1, "dispatcher") {
-			t.Errorf("width %d keeps model·tier but drops the repo: %q", w, line1)
-		}
-	}
-}
-
-// With no repo tag there is nothing for model·tier to outlive, so a three-row
-// card charges line 1 its own segments only: wide icons, drawn on line 2, must
-// not drop it.
+// With no repo tag wide icons on line 1 still never touch the top rule's
+// codename and model·tier.
 func TestSideStatusRowCrewModelTierKeptWithoutRepoTag(t *testing.T) {
 	f := newSideFixture(t)
 	f.crewWorker()
 	f.setW("0", "@crew_repo", "")
 	f.setW("0", "@window_icon_display", strings.Repeat("X", 24))
 	f.setWidth(40)
-	rows := f.entry(t, 0)
-	if len(rows) != 3 {
-		t.Fatalf("%d rows, want 3: %q", len(rows), rows)
+	e := f.entryOf(t, 0)
+	if len(e.rows) != 2 {
+		t.Fatalf("%d rows, want 2: %q", len(e.rows), e.rows)
 	}
-	if got := strings.TrimSpace(plain(rows[0])); got != "ember neon·std #1999" {
-		t.Errorf("line 1 = %q, want model·tier kept", got)
+	if top := plain(e.raw[0]); !strings.Contains(top, "ember neon·std") || !strings.Contains(top, "#1999") {
+		t.Errorf("top rule = %q, want name, model·tier and id", top)
 	}
 	assertFrameColumn(t, f, 40)
 }
@@ -267,7 +254,11 @@ func TestSideStatusRowWorkerAlwaysShowsProject(t *testing.T) {
 	f.setW("0", "@crew_name", "ember")
 	f.setW("0", "@window_has_agent", "1")
 
-	line1 := func(idx int) string { return plain(f.entry(t, idx)[0]) }
+	// The repo rides a crew card's bottom rule and a plain card's line 1.
+	line1 := func(idx int) string {
+		e := f.entryOf(t, idx)
+		return plain(e.rows[0]) + plain(e.raw[len(e.raw)-1])
+	}
 
 	f.setW("0", "@crew_repo", "tmux-og") // equals the session folder's basename
 	if got := line1(0); !strings.Contains(got, "tmux-og") {
@@ -355,20 +346,21 @@ func TestSideStatusRowCrewMirrorTwins(t *testing.T) {
 		if len(got) != len(want) {
 			t.Fatalf("placed=%v: %d rows, want %d: %q", placed, len(got), len(want), got)
 		}
-		// Row 0 is identity (codename, repo tag differ for a mirror); model·tier and
-		// the crew line must match.
-		if !strings.Contains(plain(got[0]), "neon·std") {
-			t.Errorf("placed=%v row 0 = %q, want model·tier", placed, plain(got[0]))
+		// The rules differ by the mirror's repo and host; line 1 and the title row
+		// match.
+		if top := plain(m.entryOf(t, 0).raw[0]); !strings.Contains(top, "neon·std") {
+			t.Errorf("placed=%v top rule = %q, want model·tier", placed, top)
 		}
-		for i := 1; i < len(want); i++ {
-			if plain(got[i]) != plain(want[i]) {
-				t.Errorf("placed=%v row %d = %q, want %q", placed, i, plain(got[i]), plain(want[i]))
-			}
+		if plain(got[0]) != plain(want[0]) {
+			t.Errorf("placed=%v line 1 = %q, want %q", placed, plain(got[0]), plain(want[0]))
+		}
+		if plain(got[1]) != plain(want[1]) {
+			t.Errorf("placed=%v title row = %q, want %q", placed, plain(got[1]), plain(want[1]))
 		}
 		for step, cells := range map[string]string{"1/6": "◉○○○○○", "5/6": "●●●●◉○", "6/6": "●●●●●◉"} {
 			m.setW("0", "@bridge_crew_phase_step", step)
-			if g, w := plain(m.entry(t, 0)[1]), "X 3m "+cells+" review 7/7"; g != w {
-				t.Errorf("placed=%v step %s line 2 = %q, want %q", placed, step, g, w)
+			if g, w := plain(m.entry(t, 0)[0]), "X "+cells+" review 7/7"; g != w {
+				t.Errorf("placed=%v step %s line 1 = %q, want %q", placed, step, g, w)
 			}
 		}
 		assertFrameColumn(t, m, 40)
@@ -379,20 +371,20 @@ func TestSideStatusRowCrewMirrorAlertAndSummary(t *testing.T) {
 	m := newSideFixture(t)
 	m.mirrorCrew(map[string]string{"@bridge_crew_alert": "quota"})
 	m.setWidth(40)
-	line2 := m.entry(t, 0)[1]
-	if got := plain(line2); got != "X 3m ▲ quota review 7/7" {
-		t.Errorf("mirror alert line 2 = %q", got)
+	line1 := m.entry(t, 0)[0]
+	if got := plain(line1); got != "X ▲ quota review 7/7" {
+		t.Errorf("mirror alert line 1 = %q", got)
 	}
-	if !strings.Contains(line2, "#[fg=redcol]▲ quota") {
-		t.Errorf("mirror alert is not red: %q", line2)
+	if !strings.Contains(line1, "#[fg=redcol]▲ quota") {
+		t.Errorf("mirror alert is not red: %q", line1)
 	}
 
 	m.setW("0", "@bridge_crew_alert", "")
 	const summary = "3 agents · 1 blocked · claude 97%"
 	m.setW("0", "@bridge_crew_summary", summary)
 	m.setWidth(60)
-	if got := plain(m.entry(t, 0)[1]); !strings.HasSuffix(got, summary) {
-		t.Errorf("mirror summary line 2 = %q, want %q", got, summary)
+	if got := plain(m.entry(t, 0)[0]); got != "X "+summary {
+		t.Errorf("mirror summary line 1 = %q, want %q", got, summary)
 	}
 	assertFrameColumn(t, m, 60)
 }

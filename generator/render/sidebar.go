@@ -67,7 +67,9 @@ type sideRowPieces struct {
 
 	// Drawn, then plain, versions of the segments around the title.
 	codename, codenamePlain string
+	nameLeft                string // the codename without the style directive after it
 	repo, repoPlain         string
+	repoText, hostText      string // the bottom rule's unstyled repo (when its tag shows) and a placed mirror's "@host"
 	host, hostPlain         string
 	chip, chipPlain         string
 	mtPlain                 string // the dim model·tier segment's probe, "" when neither is stamped
@@ -119,8 +121,12 @@ func newSideRowPieces(base string) sideRowPieces {
 		codename: "#{?" + nameGate + ",#{?" + color + ",#[fg=" + color + "#,bg=#{@thm_bg}],}" +
 			name + " " + base + ",}",
 		codenamePlain: "#{?" + nameGate + "," + name + " ,}",
-		repo:          "#{?" + repoShown + "," + crewRepoColor + repoName + " " + crewRepoTail + ",}",
-		repoPlain:     "#{?" + repoShown + "," + repoName + " ,}",
+		nameLeft: "#{?" + nameGate + ",#{?" + color + ",#[fg=" + color + "#,bg=#{@thm_bg}],}" +
+			name + ",}",
+		repo:      "#{?" + repoShown + "," + crewRepoColor + repoName + " " + crewRepoTail + ",}",
+		repoPlain: "#{?" + repoShown + "," + repoName + " ,}",
+		repoText:  "#{?" + repoShown + "," + repoName + ",}",
+		hostText:  "#{?#{&&:#{@bridge_placed},#{@bridge_host}},@#{@bridge_host},}",
 		host: "#{?#{@bridge_placed},#[fg=" + sideHostColor + "#,bg=#{@thm_bg}]#{@icon_remote} #{@bridge_host} " +
 			base + ",}",
 		hostPlain: "#{?#{@bridge_placed},#{@icon_remote} #{@bridge_host} ,}",
@@ -130,8 +136,10 @@ func newSideRowPieces(base string) sideRowPieces {
 	}
 }
 
-// sideRow is one window's card: a framed box around its rows, with no blank row
-// below it, so the next card follows immediately. The frame takes the window's
+// sideRow is one window's card: a framed box around its rows. A blank row follows
+// each card only when every card, at its tallest (five rows) plus the gap, fits
+// the pane with the pad row and one spare row (the list-marker header takes no row unless the list scrolls) (session_windows * 6 + 2 <= window_height);
+// otherwise the next card follows immediately. The frame takes the window's
 // crew colour when it has one (a mirror's @bridge_crew_color, else @crew_color
 // while an agent runs), otherwise @og_c_dim. The current window draws the heavy
 // frame (┏━┓ ┃ ┗━┛) in @thm_mauve, and its leading margin cell is a ▌ instead of
@@ -158,6 +166,21 @@ func newSideRowPieces(base string) sideRowPieces {
 // most I cells and the pad is never negative. The pad is not measured but cut to
 // size (see content); tmux abandons a format that takes over 100 ms to expand,
 // so the row's cost is bounded by TestSideStatusRowExpansionBudget.
+//
+// A three-row card with any crew stamp (model, tier, phase, step, AC, alert,
+// summary) takes the crew anatomy instead: the codename (crew colour) and dim
+// model·tier ride the top rule's left, the issue id and whole PR chip its right
+// beside the index; the repo (repo colour) and a placed mirror's dim @host ride
+// the bottom rule's left, the age (the only timing stamp) its right. Line 1 is the
+// live state alone, line 2 the title, so the card is four rows and the title wraps
+// onto a fifth on a tall pane. Nothing in the borders is an icon except the PR
+// chip's glyphs. When width runs out model·tier drops whole before the name clips,
+// the badge is clipped (never dropped), the index never clips; on the bottom the age
+// drops first, then the repo is clipped down to a cell and an ellipsis, and the
+// host is clipped only when it alone exceeds the room. Every card is followed by a
+// blank unranged gap row when session_windows * 6 + 2 fits window_height (the +2 is
+// the pad row and one spare row). The rest
+// of this comment describes the plain card.
 //
 // The window's index rides the top rule instead of a content row:
 // "╭──────── 3 ─╮". The rule is shortened by the index's cell width so its
@@ -207,11 +230,14 @@ func sideRow(current bool, parts *rowParts) string {
 	suffixPlain := idGap + "#{@window_icon_display}" + sideZoom + ageProbe + p.chipPlain
 	inner := "#{e|-:#{side-status-width},6}"
 	budgetFull := "#{e|-:#{side-status-width},7}"
-	// line 2 of a three-row card: icons, age, zoom marker, then the crew's phase
-	// gauge (or alert, or the dispatcher's summary), phase word and AC count.
-	crew := newCrewStatus(parts, base, age, ageProbe, budgetFull)
-	statusDrawn := crew.drawn
+	// The status of a crew card is all of its line 1: icons, zoom marker, then the
+	// phase gauge (or alert, or the dispatcher's summary), phase word and AC count,
+	// within the row's clip limit.
+	crew := newCrewStatus(parts, base, budgetFull)
 	statusProbe := "#{@window_icon_display}" + ageProbe + sideZoom + crew.probe
+	// A card with any crew stamp takes the crew anatomy (identity on the borders);
+	// without one it keeps the plain three rows.
+	crewAny := parts.ref("crewany", "#{!=:"+crewModelTierAny+crew.probe+crewStepOpt+crewACOpt+",}")
 	// Row-count predicates. identity and status items are disjoint: a card with
 	// both takes three rows, otherwise today's two/one rule applies (age counts as
 	// metadata, the icon and the zoom marker do not).
@@ -249,34 +275,25 @@ func sideRow(current bool, parts *rowParts) string {
 	}
 	title1, title2 := titleOf(budget1), titleOf(budgetFull)
 	one := base + iconDrawn + title1 + sideZoom
-	// The model·tier segment follows the codename and is the first thing line 1
-	// drops: only while the whole line, repo tag included, is narrower than L
-	// (line 1 ends in a style directive, so an exact-L line would gain the clip's
-	// ellipsis). A two-row line 1 also carries the suffix, so it is charged through
-	// used; a three-row one is charged its own segments, and while a repo tag is
-	// shown also needs used to fit the inner width, so it never outlives the tag,
-	// whose drop test is used. Without a tag there is nothing to outlive.
+	// On a two-row card the model·tier segment follows the codename and is the
+	// first thing line 1 drops: only while the whole line, repo tag included, is
+	// narrower than L (line 1 ends in a style directive, so an exact-L line would
+	// gain the clip's ellipsis), charged through used.
 	mtDrawn := "#[fg=#{@og_c_dim}]" + crewModelTier + " " + base
-	mtOf := func(lineW, also string) string {
+	mtOf := func(lineW string) string {
 		fits := "#{e|<:" + fmtSum(lineW, "#{w:"+p.mtPlain+"}") + "," + budgetFull + "}"
-		if also != "" {
-			fits = "#{&&:" + fits + "," + also + "}"
-		}
 		return "#{?" + crewModelTierAny + ",#{?" + fits + "," + mtDrawn + ",},}"
 	}
 	// A space between the issue id and the chip only when both are drawn, so an
 	// id-only line 1 does not end in a stray separator.
 	chipGap := "#{?#{&&:" + id + "," + p.chipPlain + "}, ,}"
-	// Over the inner width the tag drops while another segment remains, and the
-	// model·tier segment survives only on a three-row line without a tag.
-	w3 := "#{w:" + p.codenamePlain + p.repoPlain + p.hostPlain + id + chipGap + p.chipPlain + "}"
+	// Over the inner width the tag drops while another segment remains.
 	tag := parts.ref("repo", p.repo)
-	seg2 := "#{?" + overInner + ",#{?#{!=:" + otherMeta + ",},," + tag + "}," + mtOf(used, "") + tag + "}"
-	seg3 := "#{?" + overInner + "," + mtOf(w3, "#{==:"+p.repoPlain+",}") + "#{?#{!=:" + otherMeta3 + ",},," + tag + "}," +
-		mtOf(w3, "") + tag + "}"
+	seg2 := "#{?" + overInner + ",#{?#{!=:" + otherMeta + ",},," + tag + "}," + mtOf(used) + tag + "}"
+	seg3 := "#{?" + overInner + ",#{?#{!=:" + otherMeta3 + ",},," + tag + "}," + tag + "}"
 	line1 := base + p.codename + seg2 + p.host + idStyle + id + tail + suffix
 	line1x := base + p.codename + seg3 + p.host + idStyle + id + tail + chipGap + p.chip
-	line2x := base + statusDrawn
+	line2x := base + "#{@window_icon_display}" + age + sideZoom
 	line2 := base + title2
 	// Every content row is clipped to the inner width, then padded to it. The pad
 	// is not measured: inner spaces are appended to the clipped content and one
@@ -297,13 +314,92 @@ func sideRow(current bool, parts *rowParts) string {
 		idxDrawn + dash + r + "#[norange]#[nl]"
 	bottomRule := rangeOpen + border + margin + l2 +
 		"#{R:" + dash + ",#{e|-:#{side-status-width},4}}" + r2 + bottomEnd + "#[nl]"
+	refTop, refBottom := parts.ref("top"+variant, topRule), parts.ref("bottom"+variant, bottomRule)
+
+	// The crew card's borders. The top rule is margin, corner, the left region
+	// (codename, model·tier, then fill), the badge (id, chip), a dash, the index, a
+	// dash and the corner; free is what the region and badge share and k what the
+	// badge leaves the region, negative when the badge alone overflows. The badge is
+	// whole when it fits, otherwise clipped to free cells (id first) and the region
+	// is empty. The region's text is clipped to k - 1 cells (an ellipsis may add
+	// one), dashes are appended and the sum is cut to k cells, so the fill needs no
+	// width of its own; model·tier is drawn only when the whole left text, with its
+	// trailing space, fits k - 1 cells uncut, so it drops before the name clips. The badge is the costly leaf: its width is
+	// measured once, in k.
+	lpw := parts.ref("lpw", "#{w:"+p.codenamePlain+p.mtPlain+"}")
+	badgeDrawn := parts.ref("badge"+variant, "#{?#{!=:"+id+p.chipPlain+",}, "+idStyle+id+tail+chipGap+p.chip+" ,}")
+	free := parts.ref("free", "#{e|-:#{e|-:#{side-status-width},6},"+idxW+"}")
+	k := parts.ref("rk", "#{e|-:"+free+",#{w:"+parts.ref("bp", "#{?#{!=:"+id+p.chipPlain+",}, "+id+chipGap+p.chipPlain+" ,}")+"}}")
+	// The left text has no trailing space. Without a badge the fill supplies a
+	// separator cell, so the text gets k - 1 cells; a badge starts with a space and
+	// the text gets all k. model·tier is admitted when the whole text fits that
+	// room, and a cut text ends in an ellipsis within k cells.
+	ks := parts.ref("rks", "#{e|-:"+k+",#{?#{!=:"+id+p.chipPlain+",},0,1}}")
+	lnw := parts.ref("lnw", "#{w:"+p.codenamePlain+"}")
+	leftDrawn := " " + p.nameLeft + "#{?" + crewModelTierAny + ",#{?#{e|<=:" + lpw + "," + ks + "}," +
+		" #[fg=#{@og_c_dim}]" + crewModelTier + ",},}"
+	ltx := parts.ref("ltx", "#{?"+crewModelTierAny+",#{?#{e|<=:"+lpw+","+ks+"},"+lpw+","+lnw+"},"+lnw+"}")
+	// A single spare cell beside a badge would sit between two spaces, so it is rule.
+	gapCell := "#{?#{&&:#{!=:" + id + p.chipPlain + ",},#{==:#{e|-:" + k + "," + ltx + "},1}}," + dash + ", }"
+	leftBudget := "#{?#{e|<=:" + lnw + "," + ks + "}," + ks + ",#{e|-:" + k + ",1}}"
+	region := "#{?#{e|>:" + k + ",1},#{=/" + k + ":#{=/" + leftBudget + "/…:" + leftDrawn + "}" + border +
+		gapCell + "#{R:" + dash + ",#{side-status-width}}},#{?#{e|>:" + k + ",0}," + dash + ",}}"
+	top3 := topOpen + border + margin + l + region +
+		"#{?#{e|<:" + k + ",0},#{?#{e|>:" + free + ",1},#{=/#{e|-:" + free + ",1}/…:" + badgeDrawn + "}" + border + ",#{R:" + dash + "," + free + "}}," + badgeDrawn + border + "}" +
+		dash + idxDrawn + dash + r + "#[norange]#[nl]"
+
+	// The bottom rule is margin, corner, the left region (repo in its repo colour,
+	// then a placed mirror's dim @host, then fill), the age and a dash and the
+	// corner; bx is what the region and age share. The age drops first. Then the repo
+	// is clipped to at least one cell and an ellipsis, and the host stays whole while
+	// it fits; when it alone exceeds the room it is clipped too. Both pieces end in
+	// the border style, so the fill keeps the frame colour.
+	bx := "#{e|-:#{side-status-width},5}"
+	rtxt, htxt := parts.ref("rtxt", p.repoText), parts.ref("htxt", p.hostText)
+	aw := parts.ref("aw", "#{?@window_claude_ago,#{e|+:#{w:#{@window_claude_ago}},2},0}")
+	lw := parts.ref("lw", "#{w: "+rtxt+htxt+" }")
+	room := parts.ref("broom", "#{e|-:"+bx+",#{?#{e|<=:#{e|+:"+lw+","+aw+"},"+bx+"},"+aw+",0}}")
+	// The host is cut to room - 4 cells so the repo keeps its minimum.
+	fit := "#{e|<=:" + lw + "," + room + "}"
+	hostClip := "#{?" + fit + "," + htxt + ",#{=/#{e|-:" + room + ",5}/…:" + htxt + "}}"
+	hcw := parts.ref("hcw", "#{w:"+hostClip+"}")
+	repoDrawn := parts.ref("brepo"+variant, "#{?"+rtxt+","+crewRepoColor+"#{?"+fit+","+rtxt+",#{=/#{e|-:#{e|-:"+room+",3},"+hcw+"}/…:"+rtxt+"}}"+border+",}")
+	hostDrawn := parts.ref("bhost"+variant, "#{?"+htxt+",#[fg=#{@og_c_dim}]"+hostClip+border+",}")
+	bottom3 := rangeOpen + border + margin + l2 +
+		"#{=/" + room + ":#{?#{||:" + rtxt + "," + htxt + "}, " + repoDrawn + hostDrawn + "#{?#{&&:#{e|<:" + room + "," + bx + "},#{==:" + lw + "," + room + "}}," + dash + ", },}#{R:" + dash + ",#{side-status-width}}}" +
+		"#{?#{e|<:" + room + "," + bx + "},#[fg=#{@og_c_dim}] #{@window_claude_ago} " + border + ",}" +
+		dash + r2 + bottomEnd + "#[nl]"
+
+	// Line 2 wraps onto a second row when the pane is tall enough for every card
+	// to take five rows (a function of the pane and the title, never of the
+	// selection). The first row is cut at L cells; the second starts where the
+	// first ended, so a wide glyph on the boundary moves down whole.
+	ttl := parts.ref("ttl", "#{s/^ //:#{@window_label_rest_long}}")
+	wrap := parts.ref("wrap", "#{&&:#{e|<=:#{e|+:#{e|*:#{session_windows},6},2},#{window_height}},"+
+		"#{&&:#{e|>:"+budgetFull+",1},#{e|>:#{w:"+ttl+"},"+budgetFull+"}}}")
+	ta := parts.ref("ta", "#{=/"+budgetFull+":"+ttl+"}")
+	tk := parts.ref("tk", "#{e|-:#{w:"+ttl+"},#{w:"+ta+"}}")
+	titleRow := parts.ref("trow"+variant, "#{?"+wrap+","+base+ta+","+base+title2+"}")
+	titleRowB := parts.ref("trowb"+variant, base+"#{=/-"+tk+":"+ttl+"}")
+	line1n := parts.ref("line1n"+variant, base+crew.drawn)
+	crewCard := parts.ref("top3"+variant, top3) + content(line1n) + content(titleRow) + "#{?" + wrap + "," + content(titleRowB) + ",}" + parts.ref("bottom3"+variant, bottom3)
+
+	// A row gap follows each card when every card, at its tallest shape (five
+	// rows: a plain three-row card or a wrapped crew card) plus the gap, fits the
+	// pane with the pad row and one spare row (the list-marker header takes no row unless the list scrolls). It is the wrap gate's bound, so wrapping
+	// never overflows a gapped list. The gate reads window_height, but tmux sizes the
+	// sidebar from the drawing client: it follows the latest client's height, so a
+	// shorter second client may scroll.
+	gap := parts.ref("gap", "#{?#{e|<=:#{e|+:#{e|*:#{session_windows},6},2},#{window_height}},#[nl],}")
+
 	ref1x, ref2x, refTitle, ref1, refOne := parts.ref("line1x"+variant, line1x), parts.ref("line2x"+variant, line2x),
 		parts.ref("title"+variant, line2), parts.ref("line1"+variant, line1), parts.ref("one"+variant, one)
 	three := "#{?#{?" + parts.ref("status", statusProbe) + ",#{?" + parts.ref("identity", identity) + ",1,0},0}," +
-		content(ref1x) + content(ref2x) + content(refTitle) + "," +
-		"#{?#{==:" + parts.ref("meta", meta) + ",}," + content(refOne) + "," +
-		content(ref1) + content(refTitle) + "}}"
-	return topRule + three + bottomRule
+		"#{?" + crewAny + "," + crewCard + "," +
+		refTop + content(ref1x) + content(ref2x) + content(refTitle) + refBottom + "}," +
+		refTop + "#{?#{==:" + parts.ref("meta", meta) + ",}," + content(refOne) + "," +
+		content(ref1) + content(refTitle) + "}" + refBottom + "}"
+	return three + gap
 }
 
 // sideStatusFormat is the side-status-format[0] value and the options its
