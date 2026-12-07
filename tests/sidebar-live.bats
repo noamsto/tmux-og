@@ -602,3 +602,40 @@ first_border_row() {
 	[ "$off" = "$on" ]
 	[ "$off_content" = "$on_content" ]
 }
+
+# pill_fmt -- status-format[0] as the client's own prefix state expands it, with
+# the statusline #() job dropped. A job's output reaches the line only when the
+# job next completes (up to ~1s after the key), so the pill's colour must be
+# native format text ahead of the job (#1468).
+pill_fmt() {
+	local fmt
+	fmt=$(t show-options -gv 'status-format[0]')
+	t display-message -p -c "$CLIENT" "${fmt%%#(*}"
+}
+
+# prefix_pill -- on the current window, the pill is red+bold with the prefix held and not
+# red without it.
+prefix_pill() {
+	local red
+	attach 120 40
+	red=$(t show-options -gv @thm_red)
+	[ "$(t list-clients -F '#{client_key_table}')" != prefix ]
+	[[ $(pill_fmt) != *"fg=$red"* ]]
+	for _ in {1..5}; do
+		t send-keys -K -c "$CLIENT" '`'
+		sleep 0.2
+		[ "$(t list-clients -F '#{client_key_table}')" = prefix ] && break
+	done
+	[ "$(t list-clients -F '#{client_key_table}')" = prefix ]
+	[[ $(pill_fmt) == *"fg=$red,bold"* ]]
+}
+
+@test "the session pill turns red from the status format on the prefix, local window" {
+	prefix_pill
+}
+
+@test "the session pill turns red from the status format on the prefix, mirror window" {
+	t set-option -w -t s: @bridge_win 1
+	t set-option -w -t s: @bridge_host tp-g6
+	prefix_pill
+}

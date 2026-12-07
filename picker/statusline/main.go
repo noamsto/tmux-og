@@ -33,7 +33,7 @@ func gitOutput(dir string, args ...string) (string, bool) {
 // volatileFields lists the tmux tokens fetched in one display-message call, in
 // output order. Keeping these OUT of the #() argv is what stops line 0 from
 // blinking: tmux keys each #() job by (tag, unexpanded cmd, client), but when the
-// EXPANSION changes (pane_current_command, client_prefix, @issue_*, …) it kills
+// EXPANSION changes (pane_current_command, @issue_*, …) it kills
 // the in-flight job and restarts it (format.c:426-439). A job restarted on every
 // tick never lives long enough to finish once the machine is loaded, so it never
 // reaches the completion callback that publishes its output — and until a first
@@ -48,10 +48,9 @@ func underModal(x string) string {
 }
 
 var volatileFields = []string{
-	"#{client_prefix}",
 	"#{@issue_id}", "#{@issue_branch}", "#{@issue_provider}", "#{@issue_title}",
 	"#{@branch}", underModal("#{pane_current_path}"), "#{@git_root}",
-	"#{@active_pane_icon}", underModal("#{pane_current_command}"), "#{@claude_session_fg}",
+	"#{@active_pane_icon}", underModal("#{pane_current_command}"),
 	"#{@crew_name}", "#{@crew_color}",
 	"#{@bridge_win}", "#{@bridge_host}", "#{@bridge_state}",
 	"#{@bridge_crew_name}", "#{@bridge_crew_color}",
@@ -65,35 +64,35 @@ var volatileFields = []string{
 
 // fetchVolatile fills the volatile fields via a single display-message
 // roundtrip to the session's active pane, looking past a modal float to the
-// pane it covers. It reports whether prefix is active and whether the fetch
-// succeeded; a failed fetch leaves the fields empty (the caller re-paints the
-// cached last-good line instead of that degraded frame).
+// pane it covers. It reports whether the fetch succeeded; a failed fetch leaves
+// the fields empty (the caller re-paints the cached last-good line instead of
+// that degraded frame).
 // Fields are pipe-delimited; wrong field count fails closed (paths/titles may contain |).
-func (a *args) fetchVolatile() (prefixActive, ok bool) {
+func (a *args) fetchVolatile() bool {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	format := strings.Join(volatileFields, "|")
 	out, err := exec.CommandContext(ctx, "tmux", "display-message", "-p", "-t", a.session, "-F", format).Output() //nolint:gosec // G204: fixed binary, argv passed without a shell
 	if err != nil {
-		return false, false
+		return false
 	}
 	f := strings.Split(strings.TrimRight(string(out), "\n"), "|")
 	if len(f) != len(volatileFields) {
-		return false, false
+		return false
 	}
-	a.issueID, a.issueBranch, a.issueProvider, a.issueTitle = f[1], f[2], f[3], f[4]
-	a.branch, a.panePath, a.gitRoot = f[5], f[6], f[7]
-	a.paneIcon, a.paneCmd, a.claudeFg = f[8], f[9], f[10]
-	a.crewName, a.crewColor = f[11], f[12]
-	a.bridgeWin, a.bridgeHost, a.bridgeState = f[13], f[14], f[15]
-	a.bridgeCrewName, a.bridgeCrewColor = f[16], f[17]
-	a.bridgeLabelID, a.bridgeLabelRestLong = f[18], f[19]
-	a.bridgeProc = f[20]
-	a.windowHasAgent = f[21]
-	a.dispatchers = f[22]
-	a.hostMarker, a.remoteBridgeHosts = f[23], f[24]
-	a.localHost = f[25]
-	return f[0] == "1", true
+	a.issueID, a.issueBranch, a.issueProvider, a.issueTitle = f[0], f[1], f[2], f[3]
+	a.branch, a.panePath, a.gitRoot = f[4], f[5], f[6]
+	a.paneIcon, a.paneCmd = f[7], f[8]
+	a.crewName, a.crewColor = f[9], f[10]
+	a.bridgeWin, a.bridgeHost, a.bridgeState = f[11], f[12], f[13]
+	a.bridgeCrewName, a.bridgeCrewColor = f[14], f[15]
+	a.bridgeLabelID, a.bridgeLabelRestLong = f[16], f[17]
+	a.bridgeProc = f[18]
+	a.windowHasAgent = f[19]
+	a.dispatchers = f[20]
+	a.hostMarker, a.remoteBridgeHosts = f[21], f[22]
+	a.localHost = f[23]
+	return true
 }
 
 // perUserDir is $env, else <XDG_RUNTIME_DIR or TMPDIR>/<name>-<uid>, uid-qualified
@@ -161,7 +160,7 @@ type args struct {
 	session                                         string
 	issueID, issueBranch, issueProvider, issueTitle string
 	branch, panePath, gitRoot                       string
-	paneIcon, paneCmd, claudeFg, bridgeProc         string
+	paneIcon, paneCmd, bridgeProc                   string
 	crewName, crewColor                             string
 	windowHasAgent                                  string
 	bridgeWin, bridgeHost, bridgeState              string
@@ -218,16 +217,11 @@ func dirDisplay(panePath, gitRoot string) string {
 }
 
 // sessionSegment renders the leading session + issue-or-branch chunk.
-func sessionSegment(a args, prefixActive bool) string {
+// The pill's own colour (prefix red, agent colour or mauve) is not drawn here:
+// status-format[0] sets it natively just before this job's output, so the
+// prefix key recolours on the keypress instead of at the job's next completion.
+func sessionSegment(a args) string {
 	var b strings.Builder
-	switch {
-	case prefixActive:
-		b.WriteString("#[fg=" + a.thmRed + ",bold]")
-	case a.claudeFg != "":
-		b.WriteString("#[fg=" + a.claudeFg + "]")
-	default:
-		b.WriteString("#[fg=" + a.thmMauve + "]")
-	}
 	// range=left marks the session name as a click target; MouseDown1StatusLeft
 	// opens the session picker.
 	b.WriteString(" #[range=left]" + a.iconSession + " " + a.session + "#[norange]  ")
@@ -449,10 +443,10 @@ func hostSegment(a args) string {
 
 const hostSegmentRunes = 16
 
-func renderLine(a args, claudeDir string, claudeTrusted bool, theme string, prefixActive bool, now int64, liveIDs map[string]bool) string {
+func renderLine(a args, claudeDir string, claudeTrusted bool, theme string, now int64, liveIDs map[string]bool) string {
 	var b strings.Builder
 	b.WriteString("#[align=left,bg=" + a.thmBg + "]")
-	b.WriteString(sessionSegment(a, prefixActive))
+	b.WriteString(sessionSegment(a))
 	// Remote-bridge mirror window: dir belongs to the host repo the launcher
 	// ran in, not the remote content this window mirrors — suppress.
 	if a.bridgeWin != "1" {
@@ -528,7 +522,7 @@ func main() {
 		_, _ = os.Stdout.WriteString("\n")
 	}
 
-	prefixActive, ok := a.fetchVolatile()
+	ok := a.fetchVolatile()
 
 	claudeDir := claudestatus.Dir()
 	// A loose or planted dir's files must not render as trusted state.
@@ -554,7 +548,7 @@ func main() {
 	// would leave just the fragment after it on line 0. Collapse before this
 	// escapes to stdout or the cache.
 	line := strings.ReplaceAll(
-		renderLine(a, claudeDir, claudeTrusted, themeFromFlavor(a.flavor), prefixActive, time.Now().Unix(), liveIDs), "\n", " ")
+		renderLine(a, claudeDir, claudeTrusted, themeFromFlavor(a.flavor), time.Now().Unix(), liveIDs), "\n", " ")
 	if ok && panesOK {
 		writeLastGood(statuslineCacheDir(), a.session, line)
 	}
