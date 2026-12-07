@@ -987,9 +987,10 @@ func fileImage(file string) clipboardImage {
 	}}
 }
 
-// readImageFile stats the path first so a device node is never opened, then
-// opens non-blocking so a FIFO swapped in after that stat cannot park the open;
-// the fstat on the descriptor closes the swap window.
+// readImageFile stats the path first so a device node is not opened, then
+// opens non-blocking so a FIFO swapped in after that stat cannot park the open.
+// A node swapped in after the stat is still opened, but the fstat on the
+// descriptor refuses it before anything is read.
 func readImageFile(file string) ([]byte, string, error) {
 	if pre, err := os.Stat(file); err != nil {
 		return nil, "", err
