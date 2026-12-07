@@ -13,7 +13,7 @@ setup() {
 	export XDG_DATA_HOME="$BATS_TEST_TMPDIR/data"
 	rm -rf "$OG_TMUX_DIR"
 	mkdir -p "$TMUX_TMPDIR"
-	unset TMUX TMUX_PANE
+	unset TMUX TMUX_PANE CREW_SUPER
 	export CLAUDE_STATUS_DIR="$TMUX_TMPDIR/claude-status"
 	mkdir -p "$CLAUDE_STATUS_DIR"
 
@@ -58,7 +58,7 @@ STUB
 	mkdir -p "$SHIM_DIR"
 	printf '#!%s\n' "$BASH" >"$SHIM_DIR/tmux"
 	cat >>"$SHIM_DIR/tmux" <<'EOF'
-if [[ ${1:-} == display-message && ${2:-} != -p ]] || [[ ${1:-} == new-pane ]]; then
+if [[ ${1:-} == display-message && ${2:-} != -p ]] || [[ ${1:-} == new-pane || ${1:-} == split-window ]]; then
 	printf '%s\n' "$*" >>"$OG_SHIM_LOG"
 fi
 # OG_PROBE_FAIL=1 makes tmux-crew-dash's window-size probe fail (no output, exit 1).
@@ -525,6 +525,36 @@ side_panes() {
 	[ "$(tmux display-message -p -t "$id" '#{pane_start_command}')" = '"exec crew dash"' ]
 	# shellcheck disable=SC2016 # the relaunch stores a literal "$TMUX_PANE"
 	[ "$(tmux display-message -p -t "$id" '#{@remux_relaunch}')" = 'tmux set -p @pane_label crew-dash-side; tmux set -p @pane_pref_width 32,50,80,80; tmux set-hook -R -t "$TMUX_PANE" window-layout-changed; exec crew dash' ]
+}
+
+@test "CREW_SUPER reaches the side pane as -e and is carried into its @remux_relaunch" {
+	run env CREW_SUPER=halo bash scripts/tmux-crew-dash.sh --side "$TILE"
+	[ "$status" -eq 0 ]
+	grep -q '^split-window .* -e CREW_SUPER=halo exec crew dash --narrow' "$OG_SHIM_LOG"
+	# shellcheck disable=SC2016 # the relaunch stores a literal "$TMUX_PANE"
+	[ "$(tmux display-message -p -t "$(side_panes)" '#{@remux_relaunch}')" = 'tmux set -p @pane_label crew-dash-side; tmux set -p @pane_pref_width 32,50,80,80; tmux set-hook -R -t "$TMUX_PANE" window-layout-changed; exec env CREW_SUPER=halo crew dash --narrow' ]
+}
+
+@test "CREW_SUPER reaches the float as -e" {
+	run env CREW_SUPER=halo bash scripts/tmux-crew-dash.sh "$TILE"
+	[ "$status" -eq 0 ]
+	grep -q '^new-pane .* -e CREW_SUPER=halo exec crew dash' "$OG_SHIM_LOG"
+}
+
+@test "no CREW_SUPER means no -e flag and no env prefix on either dash pane" {
+	run env -u CREW_SUPER bash scripts/tmux-crew-dash.sh --side "$TILE"
+	[ "$status" -eq 0 ]
+	run env -u CREW_SUPER bash scripts/tmux-crew-dash.sh "$TILE"
+	[ "$status" -eq 0 ]
+	[ "$(grep -c -- '-e CREW_SUPER' "$OG_SHIM_LOG")" -eq 0 ]
+	[[ $(tmux display-message -p -t "$(side_panes)" '#{@remux_relaunch}') != *CREW_SUPER* ]]
+}
+
+@test "a CREW_SUPER that is not a plain name stays out of @remux_relaunch" {
+	run env CREW_SUPER='ha lo' bash scripts/tmux-crew-dash.sh --side "$TILE"
+	[ "$status" -eq 0 ]
+	# shellcheck disable=SC2016 # the relaunch stores a literal "$TMUX_PANE"
+	[ "$(tmux display-message -p -t "$(side_panes)" '#{@remux_relaunch}')" = 'tmux set -p @pane_label crew-dash-side; tmux set -p @pane_pref_width 32,50,80,80; tmux set-hook -R -t "$TMUX_PANE" window-layout-changed; exec crew dash --narrow' ]
 }
 
 @test "a second --side focuses the existing pane and creates nothing" {
