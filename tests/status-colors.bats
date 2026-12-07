@@ -78,7 +78,8 @@ teardown() {
 	[ "$(tmux show -gv @og_c_pr_success)" = "${HEX[teal]}" ]
 	[ "$(tmux show -gv @og_c_park)" = "${HEX[overlay_2]}" ]
 	[ "$(tmux show -gv @og_c_float)" = "${HEX[teal]}" ]
-	# Latte host tints and the dispatcher are literals (palette.HostPeach ... HostSky), not options.
+	# Latte host tints and the dispatcher are literals (palette.HostPeach ... HostSky,
+	# StatusDispatcher), not options.
 	local -A host=([host_peach]='#c4500a' [host_teal]='#179299' [host_pink]='#c03fa0'
 		[host_yellow]='#8f7000' [host_sky]='#127eae' [dispatcher]='#5c6bd6')
 	for name in "${!host[@]}"; do
