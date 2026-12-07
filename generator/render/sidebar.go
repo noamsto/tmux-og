@@ -383,14 +383,16 @@ func sideRow(current bool, parts *rowParts) string {
 	// (and the space before it) removed: a suffix, so it never exceeds the raw cut
 	// in cells whatever the glyph widths, and it ends on a word boundary whether
 	// the raw cut fell mid-word or just before a space. It is used when it fits a
-	// row; a title with no space in its first L + 1 cells, or with a word longer
-	// than a row (a run of L + 1 non-space bytes), is cut hard at L as before.
+	// row and the word it backed over (its fragment in the probe plus the rest of
+	// it in the tail) fits a row too; a title with no space in its first L + 1
+	// cells, or a straddling word longer than a row, is cut hard at L as before.
 	// The cut is anchored with a § sentinel (a "$" would be interpreted by the
-	// config string) and the run's closing brace is #}-escaped so the format
-	// parser does not count it.
+	// config string); in a byte-wise locale a last word holding a byte of § (ç)
+	// fails the match and falls back to the hard cut.
 	tprobe := parts.ref("tprobe", "#{=/#{e|+:"+budgetFull+",1}:"+ttl+"}")
 	tcut := parts.ref("tcut", "#{s/§//:#{s/ [^ §]*§//:"+tprobe+"§}}")
-	backUp := "#{&&:#{e|<=:#{w:" + tcut + "}," + budgetFull + "},#{!:#{m/r:[^ ]{#{e|+:" + budgetFull + ",1}#}," + ttl + "}}}"
+	ttail := parts.ref("ttail", "#{=/-#{e|-:#{w:"+ttl+"},#{w:"+tprobe+"}}:"+ttl+"}")
+	backUp := "#{&&:#{e|<=:#{w:" + tcut + "}," + budgetFull + "},#{e|<=:#{e|+:#{e|-:#{w:" + tprobe + "},#{w:" + tcut + "}},#{w:#{s/ .*//:" + ttail + "}}},#{e|+:" + budgetFull + ",1}}}"
 	ta := parts.ref("ta", "#{?"+backUp+","+tcut+",#{=/"+budgetFull+":"+tprobe+"}}")
 	tk := parts.ref("tk", "#{e|-:#{w:"+ttl+"},#{w:"+ta+"}}")
 	titleRow := parts.ref("trow"+variant, "#{?"+wrap+","+base+ta+","+base+title2+"}")

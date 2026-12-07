@@ -531,8 +531,12 @@
       text = "#{s/§//:#{s/ [^ §]*§//:#{E:@og_side_row_tprobe}§}}";
     }
     {
+      name = "ttail";
+      text = "#{=/-#{e|-:#{w:#{E:@og_side_row_ttl}},#{w:#{E:@og_side_row_tprobe}}}:#{E:@og_side_row_ttl}}";
+    }
+    {
       name = "ta";
-      text = "#{?#{&&:#{e|<=:#{w:#{E:@og_side_row_tcut}},#{e|-:#{side-status-width},7}},#{!:#{m/r:[^ ]{#{e|+:#{e|-:#{side-status-width},7},1}#},#{E:@og_side_row_ttl}}}},#{E:@og_side_row_tcut},#{=/#{e|-:#{side-status-width},7}:#{E:@og_side_row_tprobe}}}";
+      text = "#{?#{&&:#{e|<=:#{w:#{E:@og_side_row_tcut}},#{e|-:#{side-status-width},7}},#{e|<=:#{e|+:#{e|-:#{w:#{E:@og_side_row_tprobe}},#{w:#{E:@og_side_row_tcut}}},#{w:#{s/ .*//:#{E:@og_side_row_ttail}}}},#{e|+:#{e|-:#{side-status-width},7},1}}},#{E:@og_side_row_tcut},#{=/#{e|-:#{side-status-width},7}:#{E:@og_side_row_tprobe}}}";
     }
     {
       name = "tk";

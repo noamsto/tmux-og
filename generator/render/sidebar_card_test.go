@@ -360,6 +360,8 @@ func TestSideStatusCardTitleWrapsAtWords(t *testing.T) {
 		{"alpha beta gamma delta epsilon zeta eta theta", "alpha beta gamma delta epsilon", "zeta eta theta"},
 		{"alpha beta gamma delta epsilon  zeta", "alpha beta gamma delta epsilon", "zeta"},
 		{"alpha beta gamma delta epsilon zeta", "alpha beta gamma delta epsilon", "zeta"},
+		{"alpha beta gamma delta epsilon zeta " + long, "alpha beta gamma delta epsilon", "zeta " + strings.Repeat("x", 29) + "…"},
+		{"alpha beta gamma delta epsilon 界界界界界界界界界界界界界", "alpha beta gamma delta epsilon", "界界界界界界界界界界界界界"},
 		{"alpha beta gamma delta epsilon zetaeta", "alpha beta gamma delta epsilon", "zetaeta"},
 		{"ab " + long + " tail", "ab " + strings.Repeat("x", 31), strings.Repeat("x", 9) + " tail"},
 		{"界界界界界界界界界界 界界界界界界界界界界 界界界界界", "界界界界界界界界界界", "界界界界界界界界界界 界界界界界"},
