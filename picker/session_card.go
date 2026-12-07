@@ -60,14 +60,12 @@ type cardWindow struct {
 
 // sessionCard is everything renderSessionCard draws.
 type sessionCard struct {
-	name        string
-	path        string
-	attached    int
-	gitBranch   string
-	gitDirty    string
-	paneContent string
-	paneErr     bool
-	windows     []cardWindow
+	name      string
+	path      string
+	attached  int
+	gitBranch string
+	gitDirty  string
+	windows   []cardWindow
 }
 
 var cardPaneIDRe = regexp.MustCompile(`^[0-9]+$`)
@@ -230,17 +228,6 @@ func loadSessionCard(sess string, opts map[string]string, theme string, width, h
 	if sessionBridgeHost(card.windows) == "" {
 		card.gitBranch, card.gitDirty = sessionGitSummary(card.path)
 	}
-	capTarget := selfCaptureTarget(sess)
-	if capTarget == sess {
-		capTarget = "=" + sess + ":"
-	}
-	if capOut, err := previewCapture(capTarget); err != nil {
-		card.paneErr = true
-	} else {
-		cleaned := stripStringEscapes(string(capOut))
-		rows := trimBlankRows(strings.Split(cleaned, "\n"))
-		card.paneContent = strings.Join(rows, "\n")
-	}
 	return renderSessionCard(card, opts, theme, width, height, time.Now().Unix()), true
 }
 
@@ -262,9 +249,7 @@ func cardAge(now, ts int64) string {
 	return strconv.Itoa(int(d/(24*time.Hour))) + "d"
 }
 
-// renderSessionCard draws the 3-band session preview card at width×height cells.
-// Every untrusted string passes probekit.SanitizeStatusText or stripStringEscapes
-// before it is sized or coloured, and every emitted line is clamped to width.
+// renderSessionCard draws the session preview card (header + window roster) at width×height cells; height is a cap, never padded to. Every untrusted string passes probekit.SanitizeStatusText before it is sized or coloured, and every emitted line is clamped to width.
 func renderSessionCard(c sessionCard, opts map[string]string, theme string, width, height int, now int64) string {
 	if width <= 0 {
 		return ""
@@ -277,7 +262,6 @@ func renderSessionCard(c sessionCard, opts map[string]string, theme string, widt
 	cPeach := thm(palette.Highlight)
 	cTeal := thm(palette.Teal)
 	cText := thm(palette.Text)
-	cRule := thm(palette.Rule)
 	prCols := prColors{
 		success: cGreen, failure: thm(palette.Warn), pending: cPeach, merged: cMauve,
 		closed: thm(palette.Muted), required: thm(palette.Muted),
@@ -333,8 +317,6 @@ func renderSessionCard(c sessionCard, opts map[string]string, theme string, widt
 		rows := make([]cardLine, len(c.windows))
 		idxDW, nameDW, hostDW, runningDW, branchDW, badgeDW, ageDW := 0, 0, 0, 0, 0, 0, 0
 		hasHost := false
-		allBridge := true
-		anyBridge := false
 		for i, cw := range c.windows {
 			w := cw.w
 			r := &rows[i]
@@ -344,23 +326,23 @@ func renderSessionCard(c sessionCard, opts map[string]string, theme string, widt
 			} else {
 				r.marker = " "
 			}
-			r.name = probekit.TruncateCells(probekit.SanitizeStatusText(w.name), 24)
+			// A mirror's local window_name is automatic-rename residue (the
+			// launcher's cwd); the daemon-owned bridge name is the remote's.
+			// It is unset during a reconnect, so fall back to the local name.
+			wname, nameCap := w.name, 24
+			if w.bridgeWin && w.bridgeName != "" {
+				wname, nameCap = w.bridgeName, 28
+			}
+			r.name = probekit.TruncateCells(probekit.SanitizeStatusText(wname), nameCap)
 			if cw.placed {
 				hasHost = true
 				full := probekit.SanitizeStatusText(w.bridgeHost)
 				r.host, r.hostColor = probekit.TruncateCells(full, 12), hostColor(full)
 			}
 			r.running, r.runningDW = formatWindowRunning(w.procs, w.agent, theme, dim, reset)
-			if w.bridgeWin {
-				anyBridge = true
-			} else {
-				allBridge = false
+			if !w.bridgeWin {
+				r.branch = probekit.TruncateCells(probekit.SanitizeStatusText(w.branch), 28)
 			}
-			br := w.branch
-			if w.bridgeWin {
-				br = w.bridgeName
-			}
-			r.branch = probekit.TruncateCells(probekit.SanitizeStatusText(br), 28)
 			var badge []string
 			if id := probekit.TruncateCells(strings.TrimSpace(probekit.SanitizeStatusText(w.labelID)), 16); id != "" {
 				badge = append(badge, cMauve+id+reset)
@@ -388,12 +370,7 @@ func renderSessionCard(c sessionCard, opts map[string]string, theme string, widt
 			ageDW = max(ageDW, len(r.age))
 		}
 
-		branchHeader := "Branch"
-		if allBridge {
-			branchHeader = "Remote"
-		} else if anyBridge {
-			branchHeader = "Branch/Remote"
-		}
+		const branchHeader = "Branch"
 		idxDW = max(idxDW, probekit.IconCellWidth("#"))
 		nameDW = max(nameDW, probekit.IconCellWidth("Window"))
 		if hasHost {
@@ -507,7 +484,7 @@ func renderSessionCard(c sessionCard, opts map[string]string, theme string, widt
 
 		maxRoster := totalRoster
 		if height >= 6 {
-			maxRoster = max(3, (height-3)/2)
+			maxRoster = max(3, height-3)
 		}
 		if totalRoster <= maxRoster {
 			for _, wb := range winBlocks {
@@ -534,52 +511,6 @@ func renderSessionCard(c sessionCard, opts map[string]string, theme string, widt
 			more := clamp(strings.Repeat(" ", idxDW+3) + cFaint + fmt.Sprintf("… +%d more windows", omitted) + reset)
 			emitted = append(emitted, more)
 			lines = append(lines, emitted...)
-		}
-	}
-
-	// Band 3: active pane live capture (omitted when height < 6 or no room for content).
-	if height == 0 || (height >= 6 && height-len(lines) >= 3) {
-		ruleLabel := "Active pane"
-		if len(c.windows) > 0 {
-			activeWin := c.windows[0].w
-			for _, cw := range c.windows {
-				if cw.w.active {
-					activeWin = cw.w
-					break
-				}
-			}
-			wName := probekit.TruncateCells(probekit.SanitizeStatusText(activeWin.name), 24)
-			if wName != "" {
-				ruleLabel = fmt.Sprintf("Active pane (%d: %s)", activeWin.index, wName)
-			} else {
-				ruleLabel = fmt.Sprintf("Active pane (%d)", activeWin.index)
-			}
-		}
-		prefix := "── " + ruleLabel + " "
-		pad := max(0, width-probekit.IconCellWidth(prefix))
-		rule := cRule + "── " + reset + cFaint + ruleLabel + reset + cRule + " " + strings.Repeat("─", pad) + reset
-		lines = append(lines, "", clamp(rule))
-
-		paneRows := 12
-		if height > 0 {
-			paneRows = max(0, height-len(lines))
-		}
-		if paneRows > 0 {
-			switch {
-			case c.paneErr:
-				lines = append(lines, clamp(cFaint+"(pane capture unavailable)"+reset))
-			case strings.TrimSpace(stripANSI(c.paneContent)) == "":
-				lines = append(lines, clamp(cFaint+"(pane is empty)"+reset))
-			default:
-				paneLines := strings.Split(c.paneContent, "\n")
-				if len(paneLines) > paneRows {
-					paneLines = paneLines[len(paneLines)-paneRows:]
-				}
-				for _, pl := range paneLines {
-					pl = stripStringEscapes(pl)
-					lines = append(lines, truncateVisibleWidth(pl, width)+captureBGReset+reset)
-				}
-			}
 		}
 	}
 

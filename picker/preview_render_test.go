@@ -39,10 +39,9 @@ func assertPreviewFits(t *testing.T, raw string, width, height int) []string {
 func TestPreviewRenderWindowNameMatchesAnotherSession(t *testing.T) {
 	const width = 90
 	c := sessionCard{
-		name:        "dispatcher",
-		path:        "/home/user/work/dispatcher-unique-path",
-		attached:    1,
-		paneContent: "agent booting...\nwaiting on remote tool",
+		name:     "dispatcher",
+		path:     "/home/user/work/dispatcher-unique-path",
+		attached: 1,
 		windows: []cardWindow{
 			{
 				w: windowData{
@@ -81,12 +80,12 @@ func TestPreviewRenderWindowNameMatchesAnotherSession(t *testing.T) {
 	}
 	hdrLine := lines[hdrIdx]
 	rowLine := lines[hdrIdx+1]
-	for _, col := range []string{"Window", "Running", "Remote", "Act"} {
+	for _, col := range []string{"Window", "Running", "Act"} {
 		if !strings.Contains(hdrLine, col) {
 			t.Errorf("column header %q missing %q", hdrLine, col)
 		}
 	}
-	for _, cell := range []string{"tmux-og", "🛸", "agy", "dispatcher", "1m"} {
+	for _, cell := range []string{"🛸", "agy", "dispatcher", "1m"} {
 		if !strings.Contains(rowLine, cell) {
 			t.Errorf("window row %q missing %q", rowLine, cell)
 		}
@@ -99,20 +98,17 @@ func TestPreviewRenderWindowNameMatchesAnotherSession(t *testing.T) {
 		}
 		return visibleWidth(line[:idx])
 	}
-	if a, b := colStart(hdrLine, "Window"), colStart(rowLine, "tmux-og"); a != b {
+	if a, b := colStart(hdrLine, "Window"), colStart(rowLine, "dispatcher"); a != b {
 		t.Errorf("Window column misaligned: header=%d row=%d (%q vs %q)", a, b, hdrLine, rowLine)
 	}
 	if a, b := colStart(hdrLine, "Running"), colStart(rowLine, "🛸"); a != b {
 		t.Errorf("Running column misaligned: header=%d row=%d (%q vs %q)", a, b, hdrLine, rowLine)
 	}
-	if a, b := colStart(hdrLine, "Remote"), colStart(rowLine, "dispatcher"); a != b {
-		t.Errorf("Remote column misaligned: header=%d row=%d (%q vs %q)", a, b, hdrLine, rowLine)
+	if strings.Contains(hdrLine, "Remote") || strings.Contains(plain, "Active pane") {
+		t.Errorf("mirror card carries a Remote column or an Active pane block:\n%s", plain)
 	}
-
-	for _, want := range []string{"Active pane (1: tmux-og)", "agent booting...", "waiting on remote tool"} {
-		if !strings.Contains(plain, want) {
-			t.Errorf("active pane section missing %q:\n%s", want, plain)
-		}
+	if strings.Contains(rowLine, "tmux-og") {
+		t.Errorf("window row shows the local name instead of the bridge name: %q", rowLine)
 	}
 }
 
@@ -124,19 +120,12 @@ func TestPreviewRenderScalesTo30And60TerminalRows(t *testing.T) {
 		t.Fatalf("unexpected previewHeight() for 100x30 / 100x60: got %d / %d, want 12 / 27", h30, h60)
 	}
 
-	captureLines := make([]string, 40)
-	for i := range captureLines {
-		captureLines[i] = "capture-line-" + strconv.Itoa(i+1)
-	}
-	captureLines[39] = "capture-line-40 $ ready"
-
 	c := sessionCard{
-		name:        "tmux-og",
-		path:        "/home/user/git/tmux-og",
-		attached:    1,
-		gitBranch:   "feat/preview",
-		gitDirty:    "2 changed",
-		paneContent: strings.Join(captureLines, "\n"),
+		name:      "tmux-og",
+		path:      "/home/user/git/tmux-og",
+		attached:  1,
+		gitBranch: "feat/preview",
+		gitDirty:  "2 changed",
 		windows: []cardWindow{
 			{
 				w:        windowData{session: "tmux-og", index: 1, name: "editor", active: true, procs: []string{"nvim"}, branch: "feat/preview", agent: agentCounts{processing: 1}},
@@ -155,90 +144,24 @@ func TestPreviewRenderScalesTo30And60TerminalRows(t *testing.T) {
 
 	raw30 := renderSessionCard(c, m30.tmuxOpts, m30.theme, m30.previewWidth(), h30, 1060)
 	lines30 := assertPreviewFits(t, raw30, m30.previewWidth(), h30)
-	if len(lines30) != h30 {
-		t.Fatalf("30-row preview rendered %d lines, want %d:\n%s", len(lines30), h30, strings.Join(lines30, "\n"))
-	}
 	plain30 := strings.Join(lines30, "\n")
 	for _, want := range []string{
 		"tmux-og", "3 windows", "local", "1 attached", "⎇ feat/preview 2 changed", "1 working · 1 idle",
 		"Window", "Running", "Branch", "Act",
 		"editor", "agent", "shell",
-		"Active pane (1: editor)", "capture-line-40 $ ready",
 	} {
 		if !strings.Contains(plain30, want) {
 			t.Errorf("30-row preview missing %q:\n%s", want, plain30)
 		}
 	}
-	if strings.Contains(plain30, "capture-line-1\n") {
-		t.Errorf("30-row preview should show tail of capture, not oldest line:\n%s", plain30)
+	if strings.Contains(plain30, "Active pane") {
+		t.Errorf("card must not carry the pane capture:\n%s", plain30)
 	}
 
 	raw60 := renderSessionCard(c, m60.tmuxOpts, m60.theme, m60.previewWidth(), h60, 1060)
 	lines60 := assertPreviewFits(t, raw60, m60.previewWidth(), h60)
-	if len(lines60) != h60 {
-		t.Fatalf("60-row preview rendered %d lines, want %d:\n%s", len(lines60), h60, strings.Join(lines60, "\n"))
-	}
-	plain60 := strings.Join(lines60, "\n")
-	if !strings.Contains(plain60, "capture-line-40 $ ready") {
-		t.Errorf("60-row preview missing last capture line:\n%s", plain60)
-	}
-
-	countPaneLines := func(lines []string) int {
-		idx := slices.IndexFunc(lines, func(l string) bool { return strings.Contains(l, "Active pane") })
-		if idx < 0 {
-			return 0
-		}
-		return len(lines) - idx - 1
-	}
-	pane30, pane60 := countPaneLines(lines30), countPaneLines(lines60)
-	if pane60 <= pane30+10 {
-		t.Errorf("60-row preview should show significantly more pane lines than 30-row: pane60=%d pane30=%d", pane60, pane30)
-	}
-}
-
-func TestPreviewRenderLocalSessionFallbacks(t *testing.T) {
-	cases := []struct {
-		name     string
-		card     sessionCard
-		fallback string
-	}{
-		{
-			name: "paneErr true",
-			card: sessionCard{
-				name:    "proj",
-				paneErr: true,
-				windows: []cardWindow{
-					cardWin(1, "editor", func(w *windowData) { w.active = true }),
-					cardWin(2, "logs", nil),
-				},
-			},
-			fallback: "(pane capture unavailable)",
-		},
-		{
-			name: "empty paneContent",
-			card: sessionCard{
-				name:        "proj",
-				paneContent: "   \n\x1b[32m  \x1b[0m\n",
-				windows: []cardWindow{
-					cardWin(1, "editor", func(w *windowData) { w.active = true }),
-					cardWin(2, "logs", nil),
-				},
-			},
-			fallback: "(pane is empty)",
-		},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			raw := renderSessionCard(tc.card, nil, "dark", 90, 16, 1060)
-			lines := assertPreviewFits(t, raw, 90, 16)
-			plain := strings.Join(lines, "\n")
-			for _, want := range []string{"proj", "2 windows", "local", "Window", "Running", "Branch", "Act", "editor", "logs", "Active pane (1: editor)", tc.fallback} {
-				if !strings.Contains(plain, want) {
-					t.Errorf("fallback preview missing %q:\n%s", want, plain)
-				}
-			}
-		})
+	if len(lines60) != len(lines30) {
+		t.Errorf("card height must not depend on the offered height: 60-row %d lines, 30-row %d", len(lines60), len(lines30))
 	}
 }
 
@@ -477,10 +400,9 @@ func TestPreviewRenderSanitizesHostileEscapes(t *testing.T) {
 
 	// 1. Local session card: OSC 8/52 in pane capture (preserving SGR) + hostile escapes in metadata.
 	cardOut := renderSessionCard(sessionCard{
-		name:        hostileMeta,
-		gitBranch:   hostileMeta,
-		gitDirty:    hostileMeta,
-		paneContent: "\x1b[32mok\x1b[0m " + osc52 + osc8,
+		name:      hostileMeta,
+		gitBranch: hostileMeta,
+		gitDirty:  hostileMeta,
 		windows: []cardWindow{
 			cardWin(1, hostileMeta, func(w *windowData) {
 				w.branch = hostileMeta
@@ -489,9 +411,6 @@ func TestPreviewRenderSanitizesHostileEscapes(t *testing.T) {
 		},
 	}, nil, "dark", 100, 16, 1060)
 	assertClean(t, "session card", cardOut)
-	if !strings.Contains(stripANSI(cardOut), "ok link") {
-		t.Errorf("pane capture should preserve visible text after stripping OSC: %q", stripANSI(cardOut))
-	}
 
 	// 2. Git commit subjects and README lines.
 	dir := t.TempDir()

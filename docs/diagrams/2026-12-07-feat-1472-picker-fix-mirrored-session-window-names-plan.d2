@@ -1,0 +1,15 @@
+direction: down
+rows: "tmux list-panes -F windowsFormat"
+parse: "parseSessionCard / windowsFromRows"
+card: "renderSessionCard" {
+  win: "Window column <- bridgeName, else w.name (changed)"
+  br: "Branch column: local rows only (changed)"
+  pane: "Band 3 + capture-pane REMOVED (changed)"
+}
+paths: "shortenPath(path, home, remote) (new)\n remote: /home/u,/Users/u,/root -> ~"
+load: "loadPreviewCmd renders card at previewShareHeight() (new)"
+layout: "previewRows -> previewHeight/listHeight\nlist gets freed rows (new)"
+rows -> parse -> card
+paths -> parse
+load -> card
+card -> layout: "rows"

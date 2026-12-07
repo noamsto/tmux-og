@@ -127,11 +127,10 @@ func TestSessionCardSanitizesHostileText(t *testing.T) {
 	})
 	cw.detail = hostile
 	c := sessionCard{
-		path:        hostile,
-		gitBranch:   hostile,
-		gitDirty:    hostile,
-		paneContent: "ok\x1b]8;;https://evil.example\x07link\x1b]8;;\x07",
-		windows:     []cardWindow{cw},
+		path:      hostile,
+		gitBranch: hostile,
+		gitDirty:  hostile,
+		windows:   []cardWindow{cw},
 	}
 	out := renderSessionCard(c, nil, "dark", 80, 0, 1060)
 	for _, bad := range []string{"\x1b]", "\x1b[2J", "\u009b", "\x07"} {
@@ -139,35 +138,15 @@ func TestSessionCardSanitizesHostileText(t *testing.T) {
 			t.Errorf("output carries %q: %q", bad, out)
 		}
 	}
-	if !strings.Contains(stripANSI(out), "oklink") {
-		t.Errorf("OSC hyperlink should be stripped cleanly leaving visible text: %q", out)
-	}
 }
 
-func TestSessionCardHasActivePaneBlockAndFallbacks(t *testing.T) {
-	c := sessionCard{
-		paneContent: "line 1\nline 2",
-		windows:     []cardWindow{cardWin(1, "w", nil)},
-	}
-	out := strings.Join(renderTestCard(c, 80), "\n")
-	if !strings.Contains(out, "Active pane (1: w)") {
-		t.Errorf("card must carry active pane header: %q", out)
-	}
-	if !strings.Contains(out, "line 1") || !strings.Contains(out, "line 2") {
-		t.Errorf("card must render pane content: %q", out)
+func TestSessionCardHasNoPaneCaptureBlock(t *testing.T) {
+	c := sessionCard{windows: []cardWindow{cardWin(1, "w", nil)}}
+	if out := strings.Join(renderTestCard(c, 80), "\n"); strings.Contains(out, "Active pane") {
+		t.Errorf("card must not carry a pane capture block: %q", out)
 	}
 	if argv := sessionCardArgv("proj", testSep); slices.Contains(argv, "capture-pane") {
 		t.Errorf("card argv must not capture a pane: %v", argv)
-	}
-
-	empty := sessionCard{paneContent: "   \n\x1b[32m  \x1b[0m", windows: []cardWindow{cardWin(1, "w", nil)}}
-	if got := strings.Join(renderTestCard(empty, 80), "\n"); !strings.Contains(got, "(pane is empty)") {
-		t.Errorf("empty pane should render fallback: %q", got)
-	}
-
-	errored := sessionCard{paneErr: true, windows: []cardWindow{cardWin(1, "w", nil)}}
-	if got := strings.Join(renderTestCard(errored, 80), "\n"); !strings.Contains(got, "(pane capture unavailable)") {
-		t.Errorf("pane error should render fallback: %q", got)
 	}
 }
 
@@ -245,17 +224,17 @@ func TestLoadPreviewRoutesSessionRowsThroughOneTmuxCall(t *testing.T) {
 	if !ok || !strings.Contains(plain, "1 window") || !pm.scrollTop {
 		t.Fatalf("session row should preview as a card: %#v", msg)
 	}
-	if !strings.Contains(plain, "Window") || !strings.Contains(plain, "Active pane (1: w)") || !strings.Contains(plain, "plain") {
-		t.Errorf("card must include window table and active pane content: %q", plain)
+	if !strings.Contains(plain, "Window") || strings.Contains(plain, "Active pane") || strings.Contains(plain, "plain") {
+		t.Errorf("card must include the window table and no pane capture: %q", plain)
+	}
+	if pm.rows != strings.Count(pm.content, "\n")+1 {
+		t.Errorf("previewMsg.rows = %d, want the card's line count", pm.rows)
 	}
 	if len(calls) == 1 && !slices.Contains(calls[0], "=proj:") {
 		t.Errorf("roster must target =proj: %v", calls[0])
 	}
-	if len(calls) != 1 || len(capturedTargets) != 1 {
-		t.Errorf("one card call and one pane capture: calls=%d captures=%d", len(calls), len(capturedTargets))
-	}
-	if len(capturedTargets) == 1 && capturedTargets[0] != "=proj:" {
-		t.Errorf("card pane capture must use exact session target =proj:, got %q", capturedTargets[0])
+	if len(calls) != 1 || len(capturedTargets) != 0 {
+		t.Errorf("one card call and no pane capture: calls=%d captures=%d", len(calls), len(capturedTargets))
 	}
 
 	// A failed chain falls back to the plain capture.
@@ -384,10 +363,13 @@ func TestSessionCardPlacedWindowShowsHostColumn(t *testing.T) {
 	if strings.Contains(rows[0], "lab") || !strings.Contains(rows[1], "lab") {
 		t.Errorf("host belongs to the placed row only: %q", rows)
 	}
-	// The host cell is padded for the local row, so the branch column lines up.
+	if !strings.Contains(rows[1], "remote") || strings.Contains(rows[1], "日本語") {
+		t.Errorf("placed mirror row shows the remote name: %q", rows[1])
+	}
+	// The host cell is padded for the local row, so the Running column lines up.
 	col := func(r, s string) int { return visibleWidth(r[:strings.Index(r, s)]) }
-	if a, b := col(rows[0], "main"), col(rows[1], "remote"); a != b {
-		t.Errorf("branch column at %d vs %d: %q", a, b, rows)
+	if a, b := col(rows[0], "nvim"), col(rows[1], "nvim"); a != b {
+		t.Errorf("running column at %d vs %d: %q", a, b, rows)
 	}
 	end := visibleWidth(strings.TrimRight(rows[0], " "))
 	if got := visibleWidth(strings.TrimRight(rows[1], " ")); got != end {
@@ -410,8 +392,8 @@ func TestSessionCardWithoutPlacedWindowsIsUnchanged(t *testing.T) {
 	}
 	raw := renderSessionCard(c, nil, "dark", 90, 0, 1060)
 	lines := strings.Split(stripANSI(raw), "\n")
-	if len(lines) < 7 {
-		t.Fatalf("expected 3-band layout, got %d lines: %q", len(lines), lines)
+	if len(lines) != 5 {
+		t.Fatalf("expected header + window table layout, got %d lines: %q", len(lines), lines)
 	}
 	// Band 1: context header without path duplication.
 	head := lines[0]
@@ -439,10 +421,6 @@ func TestSessionCardWithoutPlacedWindowsIsUnchanged(t *testing.T) {
 	}
 	if a, b := visibleWidth(strings.TrimRight(colHdr, " ")), visibleWidth(strings.TrimRight(lines[3], " ")); a != b {
 		t.Errorf("Act column right-alignment mismatch: header ends at %d, row ends at %d", a, b)
-	}
-	// Band 3: active pane fallback.
-	if !strings.Contains(lines[6], "Active pane (1: editor)") || !strings.Contains(lines[7], "(pane is empty)") {
-		t.Errorf("expected active pane rule and empty fallback: %q", lines[5:])
 	}
 	assertNoWiderThan(t, lines, 90)
 }
@@ -473,63 +451,50 @@ func TestSessionCardHostColourUsesFullName(t *testing.T) {
 	}
 }
 
-func TestSessionCardHeightBudgetAndLastPaneLines(t *testing.T) {
-	var wins []cardWindow
+func TestSessionCardHeightBudget(t *testing.T) {
+	wins := make([]cardWindow, 0, 6)
 	for i := 1; i <= 6; i++ {
 		idx := i
 		wins = append(wins, cardWin(idx, "win-"+strconv.Itoa(idx), func(w *windowData) {
 			w.active = idx == 4
 		}))
 	}
-	c := sessionCard{
-		name:        "proj",
-		paneContent: "oldest\nline-2\nline-3\nline-4\nlatest-prompt$",
-		windows:     wins,
-	}
+	c := sessionCard{name: "proj", windows: wins}
 
-	// height < 6 omits Band 3 and caps lines to height.
+	// height=5 caps lines to height.
 	short := strings.Split(stripANSI(renderSessionCard(c, nil, "dark", 80, 5, 1060)), "\n")
 	if len(short) != 5 {
 		t.Fatalf("height=5 should emit 5 lines, got %d: %q", len(short), short)
 	}
-	if strings.Contains(strings.Join(short, "\n"), "Active pane") {
-		t.Errorf("height < 6 must omit Band 3: %q", short)
-	}
 
-	// height = 11: Band 1 (2) + col header (1) + maxRoster=(11-3)/2=4 (3 wins + "… +3 more windows")
-	// + Band 3 (blank + rule + 2 last pane lines) = 11 lines.
-	midRaw := renderSessionCard(c, nil, "dark", 80, 11, 1060)
-	mid := strings.Split(stripANSI(midRaw), "\n")
-	if len(mid) != 11 {
-		t.Fatalf("height=11 should emit 11 lines, got %d: %q", len(mid), mid)
+	// height=8: Band 1 (2) + col header (1) + maxRoster=8-3=5 (4 wins + "… +2 more windows").
+	mid := strings.Split(stripANSI(renderSessionCard(c, nil, "dark", 80, 8, 1060)), "\n")
+	if len(mid) != 8 {
+		t.Fatalf("height=8 should emit 8 lines, got %d: %q", len(mid), mid)
 	}
-	joined := strings.Join(mid, "\n")
-	if !strings.Contains(joined, "… +3 more windows") {
+	if !strings.Contains(strings.Join(mid, "\n"), "… +2 more windows") {
 		t.Errorf("expected capped window summary line: %q", mid)
 	}
-	if !strings.Contains(joined, "Active pane (4: win-4)") {
-		t.Errorf("expected active window 4 in pane divider: %q", mid)
-	}
-	if strings.Contains(joined, "oldest") || !strings.Contains(joined, "line-4") || !strings.Contains(joined, "latest-prompt$") {
-		t.Errorf("expected last 2 pane lines only: %q", mid)
-	}
-	if !strings.Contains(midRaw, captureBGReset+"\033[0m") {
-		t.Errorf("pane lines must reset background to avoid color bleed")
+
+	// Offered height is only a cap: a short roster does not pad to it.
+	full := strings.Split(stripANSI(renderSessionCard(sessionCard{name: "proj", windows: wins[:2]}, nil, "dark", 80, 60, 1060)), "\n")
+	if len(full) != 5 {
+		t.Errorf("2-window card should be 5 lines at any height, got %d: %q", len(full), full)
 	}
 }
 
-func TestSessionCardBranchRemoteHeaderVariants(t *testing.T) {
+func TestSessionCardBranchColumnHidesForMirrorsOnly(t *testing.T) {
 	remote := cardWin(1, "r", func(w *windowData) { w.bridgeWin = true; w.bridgeName = "rem"; w.branch = "" })
 	local := cardWin(2, "l", nil)
 
 	onlyRemote := strings.Join(renderTestCard(sessionCard{windows: []cardWindow{remote}}, 90), "\n")
-	if !strings.Contains(onlyRemote, "Remote") || strings.Contains(onlyRemote, "Branch") {
-		t.Errorf("all-bridge card should label column Remote: %q", onlyRemote)
+	if strings.Contains(onlyRemote, "Remote") || strings.Contains(onlyRemote, "Branch") {
+		t.Errorf("all-mirror card has no Branch/Remote column: %q", onlyRemote)
 	}
 
 	mixed := strings.Join(renderTestCard(sessionCard{windows: []cardWindow{local, remote}}, 90), "\n")
-	if !strings.Contains(mixed, "Branch/Remote") {
-		t.Errorf("mixed card should label column Branch/Remote: %q", mixed)
+	if !strings.Contains(mixed, "Branch") || strings.Contains(mixed, "Remote") {
+		t.Errorf("mixed card labels the column Branch only: %q", mixed)
 	}
 }
 
@@ -553,18 +518,21 @@ func TestLoadSessionCardSkipsGitForMirrorAndHandlesPaneError(t *testing.T) {
 		sep := argv[slices.IndexFunc(argv, func(a string) bool { return strings.HasPrefix(a, "@@og-card-") })]
 		return []byte("\n" + strings.Join(f, "|") + "\n" + sep + "\n0|/tmp"), nil
 	}
-	previewCapture = func(string) ([]byte, error) { return nil, errors.New("pane gone") }
+	previewCapture = func(target string) ([]byte, error) {
+		t.Errorf("card must not capture a pane, got %q", target)
+		return nil, errors.New("pane gone")
+	}
 
 	out, ok := loadSessionCard("lab-proj", nil, "dark", 90, 20)
 	if !ok {
-		t.Fatal("loadSessionCard should succeed even when previewCapture fails")
+		t.Fatal("loadSessionCard should succeed")
 	}
 	if gitCalls != 0 {
 		t.Errorf("mirror session must not run gitDirtyRun, got %d calls", gitCalls)
 	}
 	plain := stripANSI(out)
-	if !strings.Contains(plain, "lab") || !strings.Contains(plain, "(pane capture unavailable)") {
-		t.Errorf("mirror card should show host and pane error fallback: %q", plain)
+	if !strings.Contains(plain, "lab") {
+		t.Errorf("mirror card should show the host: %q", plain)
 	}
 }
 
@@ -616,8 +584,6 @@ func TestPlacedRemoteWindowAtIndex0KeepsLocalSession(t *testing.T) {
 		sep := argv[slices.IndexFunc(argv, func(a string) bool { return strings.HasPrefix(a, "@@og-card-") })]
 		return []byte(strings.Join(placed, "|") + "\n" + localWin + "\n" + sep + "\n1|" + localDir), nil
 	}
-	previewCapture = func(string) ([]byte, error) { return []byte("pane ok"), nil }
-
 	out, ok := loadSessionCard("proj", nil, "dark", 100, 20)
 	if !ok {
 		t.Fatal("loadSessionCard failed")
