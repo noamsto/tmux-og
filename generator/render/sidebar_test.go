@@ -1733,11 +1733,13 @@ func TestSideStatusRowIndexOnTopBorder(t *testing.T) {
 // expansion of the row (Linux, raw tmux) on a three-window fixture of plain
 // cards (about 309 expansions a card); a crew card costs about 1280 (the borders
 // measure the badge, repo and host widths, and the wrapped title adds rows), so
-// this worst case is 408 KB and 3974 expansions. Pieces behind #{E:} stop each
+// this worst case was 408 KB and 3974 expansions before the word-boundary
+// wrap (#1473), whose cut piece (about 140 expansions a wrapped card) brings it to
+// 427 KB and 4733. Pieces behind #{E:} stop each
 // ancestor re-scanning its whole text; never #{w:} a content row.
 const (
-	sideRowExpansionBudget = 410_000
-	sideRowExpansionCalls  = 4_050
+	sideRowExpansionBudget = 430_000
+	sideRowExpansionCalls  = 4_800
 )
 
 // tmux -v logs every format it expands ("#  expanding format: <template>") on

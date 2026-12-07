@@ -373,14 +373,30 @@ func sideRow(current bool, parts *rowParts) string {
 	// Line 2 wraps onto a second row when the pane is tall enough for every card
 	// to take five rows (a function of the pane and the title, never of the
 	// selection). The first row is cut at L cells; the second starts where the
-	// first ended, so a wide glyph on the boundary moves down whole.
+	// first ended, so a wide glyph on the boundary moves down whole. The cut falls on
+// a word boundary where the word fits a row.
 	ttl := parts.ref("ttl", "#{s/^ //:#{@window_label_rest_long}}")
 	wrap := parts.ref("wrap", "#{&&:#{e|<=:#{e|+:#{e|*:#{session_windows},6},2},#{window_height}},"+
 		"#{&&:#{e|>:"+budgetFull+",1},#{e|>:#{w:"+ttl+"},"+budgetFull+"}}}")
-	ta := parts.ref("ta", "#{=/"+budgetFull+":"+ttl+"}")
+	// The cut backs up to the last space so a word is not split across the rows.
+	// tcut is the first L + 1 cells of the title with their trailing partial word
+	// (and the space before it) removed: a suffix, so it never exceeds the raw cut
+	// in cells whatever the glyph widths, and it ends on a word boundary whether
+	// the raw cut fell mid-word or just before a space. It is used when it fits a
+	// row and the word it backed over (its fragment in the probe plus the rest of
+	// it in the tail) fits a row too; a title with no space in its first L + 1
+	// cells, or a straddling word longer than a row, is cut hard at L as before.
+	// The cut is anchored with a § sentinel (a "$" would be interpreted by the
+	// config string); in a byte-wise locale a last word holding a byte of § (ç)
+	// fails the match and falls back to the hard cut.
+	tprobe := parts.ref("tprobe", "#{=/#{e|+:"+budgetFull+",1}:"+ttl+"}")
+	tcut := parts.ref("tcut", "#{s/§//:#{s/ [^ §]*§//:"+tprobe+"§}}")
+	ttail := parts.ref("ttail", "#{=/-#{e|-:#{w:"+ttl+"},#{w:"+tprobe+"}}:"+ttl+"}")
+	backUp := "#{&&:#{e|<=:#{w:" + tcut + "}," + budgetFull + "},#{e|<=:#{e|+:#{e|-:#{w:" + tprobe + "},#{w:" + tcut + "}},#{w:#{s/ .*//:" + ttail + "}}},#{e|+:" + budgetFull + ",1}}}"
+	ta := parts.ref("ta", "#{?"+backUp+","+tcut+",#{=/"+budgetFull+":"+tprobe+"}}")
 	tk := parts.ref("tk", "#{e|-:#{w:"+ttl+"},#{w:"+ta+"}}")
 	titleRow := parts.ref("trow"+variant, "#{?"+wrap+","+base+ta+","+base+title2+"}")
-	titleRowB := parts.ref("trowb"+variant, base+"#{=/-"+tk+":"+ttl+"}")
+	titleRowB := parts.ref("trowb"+variant, base+"#{s/^ +//:#{=/-"+tk+":"+ttl+"}}")
 	line1n := parts.ref("line1n"+variant, base+crew.drawn)
 	crewCard := parts.ref("top3"+variant, top3) + content(line1n) + content(titleRow) + "#{?" + wrap + "," + content(titleRowB) + ",}" + parts.ref("bottom3"+variant, bottom3)
 
