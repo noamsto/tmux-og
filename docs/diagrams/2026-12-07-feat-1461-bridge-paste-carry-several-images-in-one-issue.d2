@@ -1,0 +1,14 @@
+direction: down
+pump: "pumpInput → pasteHandler.handle (ctrl+v 0x16)"
+probe: "probeClipboardImage (paste.go)\npicks ONE image target"
+extract: "probe.extract()\none clipboard read"
+paste: "paste(): one path\nnewPastePath"
+ready: "settle: ready → insert 1 path"
+upload: "PasteUpload: one ssh exec"
+gap: "Several copied files /\nuri-list → only first or none" {style.stroke: red}
+pump -> probe
+probe -> extract
+extract -> paste
+paste -> ready
+ready -> upload
+probe -> gap: missing
