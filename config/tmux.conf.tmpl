@@ -524,6 +524,7 @@ set-hook -gu after-split-window
 # Also clear hooks from older config versions that may linger
 set-hook -gu window-linked
 set-hook -gu window-unlinked
+set-hook -gu after-swap-window
 set-hook -gu after-resize-pane
 set-hook -gu after-kill-pane
 set-hook -gu pane-exited
@@ -930,6 +931,16 @@ set-hook -g client-session-changed[50] 'run-shell -b "{{index .Paths.Scripts "tm
 set-hook -g alert-bell[20]     'run-shell -b "{{index .Paths.Scripts "og-notify"}} emit --source bell --level warn --window #{q:window_id} --title bell"'
 set-hook -g alert-activity[20] 'run-shell -b "{{index .Paths.Scripts "og-notify"}} emit --source activity --level info --window #{q:window_id} --title activity"'
 {{end}}
+
+# Dispatcher pin (#1470): keep the stamped dispatcher window first. Indexed
+# [50], below the clear block: [0]/[10]/[30]/[60] belong to reflow, reconcile
+# and float. The gate is non-empty only while a stamped window is not at
+# base-index, so a settled session forks nothing; swap-window fires none of
+# the link hooks, hence its own. #{q:session_id}, never a name.
+set-hook -g after-new-window[50] { if -F '#{W:#{?#{&&:#{@window_dispatcher_role},#{!=:#{window_index},#{base-index}}},x,}}' { run-shell -b "{{index .Paths.Scripts "tmux-pin-dispatcher"}} #{q:session_id}" } }
+set-hook -g window-linked[50] { if -F '#{W:#{?#{&&:#{@window_dispatcher_role},#{!=:#{window_index},#{base-index}}},x,}}' { run-shell -b "{{index .Paths.Scripts "tmux-pin-dispatcher"}} #{q:session_id}" } }
+set-hook -g window-unlinked[50] { if -F '#{W:#{?#{&&:#{@window_dispatcher_role},#{!=:#{window_index},#{base-index}}},x,}}' { run-shell -b "{{index .Paths.Scripts "tmux-pin-dispatcher"}} #{q:session_id}" } }
+set-hook -g after-swap-window[50] { if -F '#{W:#{?#{&&:#{@window_dispatcher_role},#{!=:#{window_index},#{base-index}}},x,}}' { run-shell -b "{{index .Paths.Scripts "tmux-pin-dispatcher"}} #{q:session_id}" } }
 
 {{.CarouselHooks}}
 

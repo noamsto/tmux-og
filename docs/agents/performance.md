@@ -973,3 +973,7 @@ change; this one shows it costs the keystroke path nothing.
     output within 2s;
   - `routedexec_test.go` pins `routeWhile`'s ordering (park-and-stop, ordinal
     accounting, EOF).
+
+### Dispatcher pin gates (#1470)
+
+`after-new-window[50]`, `window-linked[50]`, `window-unlinked[50]`, and `after-swap-window[50]` (swap fires none of the link hooks; move-window fires `window-linked`/`window-unlinked`) each evaluate one zero-fork `if -F` over `#{W:...}`: non-empty only when a window carrying `@window_dispatcher_role` is not at `base-index`. Only then do they fork `tmux-pin-dispatcher` (`run-shell -b`). A settled session forks nothing; the move the script makes re-fires the hooks, which find the dispatcher first and exit at the gate. Set below the `set-hook -gu` clear block (which gains a bare clear for `after-swap-window`); [0]/[10]/[30]/[60] are never replaced.

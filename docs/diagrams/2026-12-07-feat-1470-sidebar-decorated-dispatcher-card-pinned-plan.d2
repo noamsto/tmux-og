@@ -1,0 +1,13 @@
+direction: down
+
+launcher: "pane @crew_role=super|dispatcher|overseer"
+sweep: "tmux-update-icons sweep (5s)\nNEW: stamps @window_dispatcher_role/label" { style.bold: true }
+card: "sidebar.go sideRow\nNEW: label, @og_c_dispatcher frame,\n@crew_summary row" { style.bold: true }
+pin: "tmux-pin-dispatcher (NEW)\nmove-window -b by id" { style.bold: true }
+hooks: "NEW [50] hooks: new-window, window-linked,\nwindow-unlinked, swap-window" { style.bold: true }
+palette: "palette.go: dispatcher status role (NEW)" { style.bold: true }
+launcher -> sweep
+sweep -> card
+sweep -> pin: "role change"
+hooks -> pin: "gated, no fork unless misordered"
+palette -> card

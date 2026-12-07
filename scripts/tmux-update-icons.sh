@@ -42,6 +42,11 @@ REFLOW_BIN="${REFLOW_BIN:-@reflow@}"
 # sweep starts below. ${REPAINT_BIN:-...} is the same test-seam shape as
 # AGENT_DETECT_BIN above; an unsubstituted @agent_repaint@ disables the claim.
 REPAINT_BIN="${REPAINT_BIN:-@agent_repaint@}"
+# Store path to tmux-pin-dispatcher, called after a window's dispatcher role
+# stamp changes (a pane move creates the window before the stamp exists, so the
+# hooks alone miss it). Same test-seam shape as REFLOW_BIN; unsubstituted
+# disables the call.
+PIN_BIN="${PIN_BIN:-@pin_dispatcher@}"
 # Sweeps (5 s apart, so ~60 s) a stamped pane may run a non-agent command before
 # the sweep drops its @og_birth_size. Generous on purpose: dispatch types its
 # launch line into a fresh shell, and a slow shell startup (a direnv devshell)
@@ -164,7 +169,7 @@ arm_agent_detect() {
 	# task/session_name with nothing left to catch it. #{session_name} is last
 	# because it may contain '|'.
 	local rows
-	rows=$(tmux list-panes -a -F '#{pane_id}|#{pane_current_command}|#{pane_pipe}|#{window_id}|#{@bridge_win}|#{@window_has_agent}|#{@window_manual_name}|#{@og_birth_size}|#{@og_birth_seen}|#{s/[|]/ /:pane_current_path}|#{pane_floating_flag}|#{s/[|]/ /:@worktree}|#{s/[|]/ /:@git_root}|#{s/[|]/ /:@branch}|#{s/[|]/ /:@window_head_seen}|#{s/[|]/ /:@window_ai_name}|#{s/[|]/ /:@window_task}|#{session_name}' 2>/dev/null) || return 0
+	rows=$(tmux list-panes -a -F '#{pane_id}|#{pane_current_command}|#{pane_pipe}|#{window_id}|#{@bridge_win}|#{@window_has_agent}|#{@window_manual_name}|#{@og_birth_size}|#{@og_birth_seen}|#{s/[|]/ /:pane_current_path}|#{pane_floating_flag}|#{s/[|]/ /:@worktree}|#{s/[|]/ /:@git_root}|#{s/[|]/ /:@branch}|#{s/[|]/ /:@window_head_seen}|#{s/[|]/ /:@window_ai_name}|#{s/[|]/ /:@window_task}|#{session_id}|#{@window_dispatcher_role}|#{s/[|]/ /:@crew_role}|#{session_name}' 2>/dev/null) || return 0
 	# claude_reap_dead_panes deletes under CLAUDE_STATUS_DIR -- a per-user dir
 	# shared by every tmux server of this uid, which TMUX_TMPDIR/-L isolation
 	# does not touch -- by checking each pane id against THIS CALLER's own
@@ -193,8 +198,12 @@ arm_agent_detect() {
 	# In-place checkout re-stamp (#1404): the first NON-floating pane's cwd,
 	# pane id, @worktree, @git_root, @branch and @window_head_seen memo, keyed by
 	# window id — the same launcher window the check below re-derives from.
+	# Dispatcher role stamp: per non-mirror window, the stamped role, the best
+	# @crew_role rank among its panes (super 3 > dispatcher 2 > overseer 1), and
+	# its session id.
+	local -A win_role_cur=() win_role_rank=() win_sid=()
 	local -A win_head_cwd=() win_head_pane=() win_head_wt=() win_head_root=() win_head_br=() win_head_memo=()
-	local pid cmd piped wid bridge ha manual birth seen pcur_path pfloat worktree git_root branch head_seen ai task sname
+	local pid cmd piped wid bridge ha manual birth seen pcur_path pfloat worktree git_root branch head_seen ai task sid drole crole sname rank
 	# This server's pid for the launcher-hosted evidence check (#1091): $SERVER_PID
 	# on the per-tick path, else parsed out of $TMUX (`sock,pid,idx`), which the
 	# run-shell sweep inherits. Empty fails closed against a `server=` line.
@@ -208,7 +217,7 @@ arm_agent_detect() {
 	}
 	# Guarded so a suite sourcing this script without lib-claude stays quiet.
 	declare -F claude_pane_hosts_agent >/dev/null && hosted_ok=1
-	while IFS='|' read -r pid cmd piped wid bridge ha manual birth seen pcur_path pfloat worktree git_root branch head_seen ai task sname; do
+	while IFS='|' read -r pid cmd piped wid bridge ha manual birth seen pcur_path pfloat worktree git_root branch head_seen ai task sid drole crole sname; do
 		# A here-string of an empty result still yields one blank line.
 		[[ -n $pid ]] || continue
 		# A shifted row (see the format comment above) leaves nothing here, so
@@ -220,6 +229,17 @@ arm_agent_detect() {
 			win_sess[$wid]="$sname"
 			win_ai[$wid]="$ai"
 			win_task[$wid]="$task"
+			if [[ $bridge != 1 ]]; then
+				win_role_cur[$wid]="$drole"
+				win_sid[$wid]="$sid"
+				case $crole in
+				super) rank=3 ;;
+				dispatcher) rank=2 ;;
+				overseer) rank=1 ;;
+				*) rank=0 ;;
+				esac
+				((rank > ${win_role_rank[$wid]:-0})) && win_role_rank[$wid]=$rank
+			fi
 			# First non-floating pane wins, exactly like the #596 cwd authority
 			# (a floating scratch pane commonly sits in another directory). A
 			# window that is all float contributes no entry, so the HEAD check
@@ -304,7 +324,8 @@ arm_agent_detect() {
 	# Mirrors are daemon-owned and skipped, matching the per-tick loop.
 	if [[ -n ${1:-} ]]; then
 		local -A sess_reflow=()
-		local wid stale head_key memo wt root
+		local wid stale head_key memo wt root want label
+		local -A sess_pin=()
 		for wid in "${!win_cur[@]}"; do
 			[[ ${win_bridge[$wid]:-} == 1 ]] && continue
 			if [[ -n ${win_has[$wid]:-} ]]; then
@@ -321,6 +342,30 @@ arm_agent_detect() {
 				claude_clear_window_display "$wid" "${win_manual[$wid]:-}"
 			fi
 			sess_reflow[${win_sess[$wid]:-}]=1
+		done
+		# Dispatcher role stamp (#1470): crew-launcher-owned @crew_role on a pane
+		# drives two tmux-og-owned window options, written only on change. Never
+		# touches @crew_*.
+		for wid in "${!win_role_cur[@]}"; do
+			case ${win_role_rank[$wid]:-0} in
+			3) want=super label="◆ super" ;;
+			2) want=dispatcher label="◇ dispatcher" ;;
+			1) want=overseer label="◈ overseer" ;;
+			*) want="" label="" ;;
+			esac
+			[[ $want != "${win_role_cur[$wid]}" ]] || continue
+			if [[ -n $want ]]; then
+				tmux set -qw -t "$wid" @window_dispatcher_role "$want" \; set -qw -t "$wid" @window_dispatcher_label "$label"
+			else
+				tmux set -qwu -t "$wid" @window_dispatcher_role \; set -qwu -t "$wid" @window_dispatcher_label
+			fi
+			sess_reflow[${win_sess[$wid]:-}]=1
+			sess_pin[${win_sid[$wid]:-}]=1
+		done
+		for s in "${!sess_pin[@]}"; do
+			[[ -n $s && $PIN_BIN != @* ]] || continue
+			"$PIN_BIN" "$s" >/dev/null 2>&1 &
+			disown 2>/dev/null || true
 		done
 		# A session name (not a window id) so reflow's own scratch-* skip still
 		# applies. Load-bearing: a control-mode client reports a real

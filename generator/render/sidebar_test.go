@@ -1733,10 +1733,10 @@ func TestSideStatusRowIndexOnTopBorder(t *testing.T) {
 // expansion of the row (Linux, raw tmux) on a three-window fixture of plain
 // cards (about 309 expansions a card); a crew card costs about 1280 (the borders
 // measure the badge, repo and host widths, and the wrapped title adds rows), so
-// this worst case is 366 KB and 3832 expansions. Pieces behind #{E:} stop each
+// this worst case is 408 KB and 3974 expansions. Pieces behind #{E:} stop each
 // ancestor re-scanning its whole text; never #{w:} a content row.
 const (
-	sideRowExpansionBudget = 385_000
+	sideRowExpansionBudget = 410_000
 	sideRowExpansionCalls  = 4_050
 )
 
