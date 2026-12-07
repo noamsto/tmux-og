@@ -110,6 +110,48 @@ func (p *pasteProgress) stop() {
 	}
 }
 
+// readingLabel is the progress label while n images are read.
+func readingLabel(n int) string {
+	if n == 1 {
+		return "reading clipboard image"
+	}
+	return fmt.Sprintf("reading %d clipboard images", n)
+}
+
+// uploadLabel is the progress label while image i (0-based) of n uploads.
+func uploadLabel(i, n, size int) string {
+	if n == 1 {
+		return fmt.Sprintf("uploading image (%s)", formatSize(size))
+	}
+	return fmt.Sprintf("uploading image %d/%d (%s)", i+1, n, formatSize(size))
+}
+
+// skippedSuffix names the non-image files a copied file list held, led by sep.
+func skippedSuffix(sep string, skipped int) string {
+	if skipped == 0 {
+		return ""
+	}
+	return fmt.Sprintf("%sskipped %d unsupported file(s)", sep, skipped)
+}
+
+// pasteDoneText is the success message for n pasted images.
+func pasteDoneText(n, skipped int) string {
+	msg := pasteDoneMsg
+	if n > 1 {
+		msg = fmt.Sprintf("tmux-og: %d images pasted", n)
+	}
+	return msg + skippedSuffix(", ", skipped)
+}
+
+// imageFailure phrases one image's failure: bare for a lone image, numbered
+// otherwise.
+func imageFailure(total, i int, reason string) string {
+	if total == 1 {
+		return reason
+	}
+	return fmt.Sprintf("image %d %s", i+1, reason)
+}
+
 // formatSize renders a byte count for the upload label.
 func formatSize(n int) string {
 	switch {

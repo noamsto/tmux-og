@@ -1,0 +1,18 @@
+direction: down
+pump: "pumpInput → pasteHandler.handle"
+probe: "probeClipboardImage\nitems[] + skipped (CHANGED)" {style.stroke: green}
+src: "sources (NEW)" {
+  furl: "macOS «class furl» → JXA paths"
+  uri: "Linux text/uri-list"
+  mime: "image/* target (unchanged, wins on Linux)"
+}
+paste: "paste(): read items, caps, N paths (CHANGED)" {style.stroke: green}
+ready: "settle: ready → one insert of N paths" {style.stroke: green}
+upload: "PasteUpload ×N sequential"
+fin: "final: okPaths → erase + reinsert on partial failure (CHANGED)" {style.stroke: green}
+pump -> probe
+probe -> src
+probe -> paste
+paste -> ready
+ready -> upload
+upload -> fin

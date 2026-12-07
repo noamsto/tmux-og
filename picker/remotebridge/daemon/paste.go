@@ -4,15 +4,22 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
+	"net/url"
+	"os"
 	"os/exec"
+	"path"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/noamsto/tmux-og/controlmode"
@@ -38,6 +45,10 @@ import (
 const (
 	// pasteMaxBytes mirrors the graphics fetcher's gfx-max-bytes default.
 	pasteMaxBytes = 8 << 20
+	// pasteMaxImages and pasteMaxTotalBytes cap one ctrl+v: past either, the
+	// whole paste is refused before any path is typed.
+	pasteMaxImages     = 10
+	pasteMaxTotalBytes = 32 << 20
 	// pasteTimeout bounds the whole upload. It is async, so it can be more
 	// generous than the graphics fetcher's 2s without freezing anything, but
 	// it stays bounded so a hung socket leaks no goroutine.
@@ -102,6 +113,16 @@ func pasteInsert(mode, path string) []byte {
 	return append([]byte(path), ' ')
 }
 
+// pasteInsertAll is the insert for several images: each path's insert in turn,
+// in clipboard order.
+func pasteInsertAll(mode string, paths []string) []byte {
+	var ins []byte
+	for _, p := range paths {
+		ins = append(ins, pasteInsert(mode, p)...)
+	}
+	return ins
+}
+
 // pastePathRe validates the remote path newPastePath picks before it is sent
 // into the pane or handed to the upload, whose remote store script checks it
 // again. The directory name is fresh crypto/rand output rather than a fixed
@@ -139,14 +160,26 @@ var pasteImageTypeRe = regexp.MustCompile(`^image/[A-Za-z0-9.+-]+$`)
 // remote pane untouched although the pane might be an agent.
 const pasteForwardedMsg = "tmux-og: ctrl+v forwarded to the remote: "
 
-// clipboardProbe is the result of listing the local clipboard's TARGETS: the
-// image type on offer (if any) and how to fetch it. Built synchronously —
-// TARGETS decides forward-vs-swallow, so it has to run on the input pump —
-// but extract is called only from the async paste goroutine, so a slow read
-// never blocks it.
-type clipboardProbe struct {
+// clipboardImage is one image on offer. ext is the static type hint a
+// clipboard tool gave (empty for a file item, whose type is sniffed from its
+// bytes); the ext extract returns is the one the remote path carries.
+type clipboardImage struct {
 	ext     string
-	extract func() ([]byte, error)
+	extract func() (data []byte, ext string, err error)
+}
+
+// clipboardProbe is the result of listing the local clipboard's TARGETS: the
+// images on offer and how to fetch each. Built synchronously — TARGETS decides
+// forward-vs-swallow, so it has to run on the input pump — but extract is
+// called only from the async paste goroutine, so a slow read never blocks it.
+type clipboardProbe struct {
+	items []clipboardImage
+	// skipped counts the non-image entries of a copied file list.
+	skipped int
+	// expand, when set, lists every image of a multi-item pasteboard. It forks,
+	// so only the paste goroutine calls it; an error or fewer than two items
+	// leaves items as the paste.
+	expand func() ([]clipboardImage, error)
 }
 
 // pasteHandler intercepts ctrl+v on agent panes. Every side effect is an
@@ -189,16 +222,16 @@ type pasteHandler struct {
 	// touches it, the fields down to holdAll and the scan state below; the
 	// paste goroutine hands its results back through done.
 	phase pastePhase
-	// path is the in-flight paste's remote path, from its ready result.
-	path string
+	// paths are the in-flight paste's remote paths, from its ready result.
+	paths []string
 	// mode is the in-flight paste's delivery mode, from the gate; insertLen is
 	// the byte length of what settle typed, so a failure erases exactly that.
 	mode      string
 	insertLen int
-	// inserted: the path and its space went into the prompt whole.
+	// inserted: the paths and their spaces went into the prompt whole.
 	inserted bool
-	// passed: a frame passed through to the pane after the path went in, so
-	// erasing len(path)+1 bytes could eat the user's own edit.
+	// passed: a frame passed through to the pane after the paths went in, so
+	// erasing insertLen bytes could eat the user's own edit.
 	passed bool
 	// insertRefused: the bridge refused the path send.
 	insertRefused bool
@@ -340,7 +373,7 @@ func (h *pasteHandler) handle(remotePane string, payload []byte) []byte {
 		h.notify(fmt.Sprintf("tmux-og: ignored %d extra clipboard-paste keystroke(s) in one burst", drops-1))
 	}
 	h.phase = pasteReading
-	h.path, h.mode, h.inserted, h.passed, h.insertRefused = "", mode, false, false, false
+	h.paths, h.mode, h.inserted, h.passed, h.insertRefused = nil, mode, false, false, false
 	h.holdAll = h.inPaste || h.matched != 0
 	go h.paste(probe)
 	free, rest := h.splitFree(kept[h.firstDrop:])
@@ -356,16 +389,19 @@ func (h *pasteHandler) hold(b []byte) {
 }
 
 // pasteResult is one message from a paste goroutine. A ready result names
-// the remote path once the bytes are read; cancel aborts the upload behind
-// it. A final ends the paste: ok reports the upload, and msg is the failure
-// for the pump to show, empty when the goroutine already said why it failed.
+// the remote paths once the bytes are read, in clipboard order; cancel aborts
+// the uploads behind it. A final ends the paste: ok reports that every upload
+// landed, okPaths are the ones that did, and msg is what the pump shows,
+// empty when the goroutine already said why it failed (or, on success, when a
+// plain done message will do).
 type pasteResult struct {
-	ready  bool
-	path   string
-	cancel context.CancelFunc
-	ok     bool
-	msg    string
-	out    pasteOut
+	ready   bool
+	paths   []string
+	cancel  context.CancelFunc
+	ok      bool
+	okPaths []string
+	msg     string
+	out     pasteOut
 }
 
 // results is the channel pumpInput selects on; nil for a nil handler, which
@@ -381,22 +417,23 @@ func (h *pasteHandler) results() <-chan pasteResult {
 // input held so far through deliver (which calls handle, so a held ctrl+v or
 // bracketed paste is intercepted like any other).
 //
-// A ready result inserts the path and moves to the uploading phase, so the
+// A ready result inserts the paths and moves to the uploading phase, so the
 // replay passes what the uploading rule passes. A final ends the paste:
-// a failed upload's path is erased when it went in whole and nothing passed
-// after it — synchronously, so the erase reaches the pane ahead of a
-// replayed Enter — then the outcome is shown, off the pump so held keys never
-// wait on a tmux fork, and the held input is replayed.
+// when an upload failed and the insert went in whole with nothing passed after
+// it, the insert is erased — and, if some images landed, retyped for just
+// those — synchronously, so it reaches the pane ahead of a replayed Enter.
+// Then the outcome is shown, off the pump so held keys never wait on a tmux
+// fork, and the held input is replayed.
 func (h *pasteHandler) settle(remotePane string, r pasteResult, deliver func([]byte)) {
 	held := h.held
 	h.held = nil
 	if r.ready {
 		h.phase = pasteUploading
-		h.path = r.path
+		h.paths = r.paths
 		// The insert fits one send-keys chunk, so it goes in whole or not at
 		// all; a refusal is shown by the final, and the upload it would have
 		// named is pointless.
-		ins := pasteInsert(h.mode, r.path)
+		ins := pasteInsertAll(h.mode, r.paths)
 		h.insertLen = len(ins)
 		h.inserted = h.sendChunks(remotePane, ins)
 		if !h.inserted {
@@ -408,20 +445,44 @@ func (h *pasteHandler) settle(remotePane string, r pasteResult, deliver func([]b
 	}
 	h.phase = pasteIdle
 	left := h.inserted && h.passed
+	partial := len(r.okPaths) > 0
+	var eraseRefused, reinsertRefused bool
 	if !r.ok && h.inserted && !h.passed {
-		left = !h.sendChunks(remotePane, bytes.Repeat([]byte{0x7f}, h.insertLen))
+		switch {
+		case !h.sendChunks(remotePane, bytes.Repeat([]byte{0x7f}, h.insertLen)):
+			left, eraseRefused = true, true
+		case partial && !h.sendChunks(remotePane, pasteInsertAll(h.mode, r.okPaths)):
+			reinsertRefused = true
+		}
 	}
 	out := r.out
 	switch {
 	case h.insertRefused:
 		go out.say(pasteDroppedMsg)
-	case r.ok:
+	case r.ok && r.msg == "":
 		if out.client != "" {
-			go func() { _ = h.status(out.client, pasteDoneMsg, pasteDoneTTL) }()
+			text := pasteDoneText(len(r.okPaths), 0)
+			go func() { _ = h.status(out.client, text, pasteDoneTTL) }()
 		}
+	case r.ok:
+		go out.say(r.msg)
+	case partial && eraseRefused:
+		suffix := " (paths left in the prompt)"
+		if len(h.paths) == 1 {
+			suffix = " (path left in the prompt)"
+		}
+		go out.say(pasteDroppedMsg + "; " + strings.TrimPrefix(r.msg, "tmux-og: ") + suffix)
+	case partial && reinsertRefused:
+		go out.say(pasteDroppedMsg + "; " + strings.TrimPrefix(r.msg, "tmux-og: ") + " (prompt cleared; paste again)")
 	case r.msg != "":
 		msg := r.msg
-		if left {
+		switch {
+		case !left:
+		case partial:
+			msg += " (failed paths left in the prompt)"
+		case len(h.paths) > 1:
+			msg += " (paths left in the prompt)"
+		default:
 			msg += " (path left in the prompt)"
 		}
 		go out.say(msg)
@@ -462,65 +523,165 @@ func (h *pasteHandler) splitFree(payload []byte) (free, held []byte) {
 	return payload, nil
 }
 
-// paste reads and uploads one clipboard image. It runs off the pump
+// paste reads and uploads the clipboard's images. It runs off the pump
 // goroutine, so a slow link never freezes the pane's input. A failure before
-// the path is picked is said here and ends with a final carrying no message;
-// otherwise it posts a ready result with the path, uploads, and posts the
-// final, whose message the pump shows. A final always reaches done, so held
-// input never waits past the upload's own bounds. Every failure is visible:
-// the byte was already swallowed, so nothing reaching for the remote's
-// (empty) clipboard runs in its place and lies about what happened.
+// the paths are picked is said here and ends with a final carrying no message;
+// otherwise it posts a ready result with the paths, uploads them one after the
+// other, and posts the final, whose message the pump shows. A final always
+// reaches done, so held input never waits past the uploads' own bounds. Every
+// failure is visible: the byte was already swallowed, so nothing reaching for
+// the remote's (empty) clipboard runs in its place and lies about what
+// happened. An image that cannot be read or uploaded does not sink the others;
+// only a cap does.
 func (h *pasteHandler) paste(probe clipboardProbe) {
+	items := probe.items
 	// Claude Code's path-inlining regex excludes bmp, and no converter is
 	// guaranteed on either host — report rather than ship a dead path. (pi's
 	// read tool would take a bmp; every agent shares one policy.)
-	if !pasteExtRe.MatchString(probe.ext) {
+	if len(items) == 1 && probe.expand == nil && items[0].ext != "" && !pasteExtRe.MatchString(items[0].ext) {
 		out := h.output()
-		out.say("tmux-og: clipboard image format not pasteable (." + probe.ext + "; copy as png)")
+		out.say("tmux-og: clipboard image format not pasteable (." + items[0].ext + "; copy as png)")
 		h.done <- pasteResult{out: out}
 		return
 	}
-	// The client lookup and the extract are both local forks; run them side
-	// by side. The first progress frame needs the client, not the bytes.
-	type extracted struct {
+	// The client lookup and the first read (the expansion of a multi-item
+	// pasteboard, then its first image) are both local forks; run them side by
+	// side. The first progress frame needs the client, not the bytes.
+	type read struct {
 		data []byte
+		ext  string
 		err  error
 	}
-	got := make(chan extracted, 1)
+	type first struct {
+		items []clipboardImage
+		read  read
+	}
+	got := make(chan first, 1)
 	go func() {
-		data, err := probe.extract()
-		got <- extracted{data, err}
+		its := items
+		var r read
+		needRead := true
+		if probe.expand != nil {
+			// The one-item read runs beside the expansion, so a lone
+			// screenshot pays max(expand, read), not their sum; an expansion
+			// to two or more images discards it.
+			single := make(chan read, 1)
+			go func() {
+				var sr read
+				sr.data, sr.ext, sr.err = items[0].extract()
+				single <- sr
+			}()
+			if expanded, err := probe.expand(); err == nil && len(expanded) >= 2 {
+				its = expanded
+			}
+			r = <-single
+			needRead = len(its) > 1
+		}
+		if needRead && len(its) <= pasteMaxImages {
+			r = read{}
+			r.data, r.ext, r.err = its[0].extract()
+		}
+		got <- first{its, r}
 	}()
 	out := h.output()
-	prog := out.startProgress("reading clipboard image")
+	prog := out.startProgress(readingLabel(len(items)))
 	x := <-got
+	items = x.items
 	fail := func(msg string) {
 		prog.stop()
 		out.say(msg)
 		h.done <- pasteResult{out: out}
 	}
-	if x.err != nil {
-		fail("tmux-og: clipboard image read failed: " + x.err.Error())
+	if len(items) > pasteMaxImages {
+		fail(fmt.Sprintf("tmux-og: too many clipboard images (cap %d)", pasteMaxImages))
 		return
 	}
-	if int64(len(x.data)) > pasteMaxBytes {
-		fail(fmt.Sprintf("tmux-og: clipboard image too large (cap %d MiB)", pasteMaxBytes>>20))
+	prog.set(readingLabel(len(items)))
+
+	type kept struct {
+		n    int // 1-based position on the clipboard
+		data []byte
+		ext  string
+	}
+	var good []kept
+	var failures []string
+	total := 0
+	for i, it := range items {
+		r := x.read
+		if i > 0 {
+			r.data, r.ext, r.err = it.extract()
+		}
+		var reason string
+		switch {
+		case r.err != nil:
+			reason = "read failed: " + r.err.Error()
+		case int64(len(r.data)) > pasteMaxBytes:
+			reason = fmt.Sprintf("too large (cap %d MiB)", pasteMaxBytes>>20)
+		case !pasteExtRe.MatchString(r.ext):
+			reason = "format not pasteable (." + r.ext + "; copy as png)"
+		}
+		if reason != "" {
+			failures = append(failures, imageFailure(len(items), i, reason))
+			continue
+		}
+		if total += len(r.data); total > pasteMaxTotalBytes {
+			fail(fmt.Sprintf("tmux-og: clipboard images too large (cap %d MiB in total)", pasteMaxTotalBytes>>20))
+			return
+		}
+		good = append(good, kept{i + 1, r.data, r.ext})
+	}
+	if len(good) == 0 {
+		msg := "tmux-og: clipboard image"
+		if len(failures) > 0 {
+			msg += " " + failures[0]
+		}
+		if len(items) > 1 {
+			msg = "tmux-og: no clipboard image read; " + strings.Join(failures, "; ")
+		}
+		fail(msg + skippedSuffix("; ", probe.skipped))
 		return
 	}
-	path := h.newPath(probe.ext)
-	if !pastePathRe.MatchString(path) {
-		fail("tmux-og: refusing an unexpected paste path")
-		return
+	paths := make([]string, len(good))
+	for i, g := range good {
+		paths[i] = h.newPath(g.ext)
+		if !pastePathRe.MatchString(paths[i]) {
+			fail("tmux-og: refusing an unexpected paste path")
+			return
+		}
 	}
-	prog.set(fmt.Sprintf("uploading image (%s)", formatSize(len(x.data))))
-	ctx, cancel := context.WithTimeout(context.Background(), pasteTimeout)
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	h.done <- pasteResult{ready: true, path: path, cancel: cancel, out: out}
-	err := h.upload(ctx, path, x.data)
+	h.done <- pasteResult{ready: true, paths: paths, cancel: cancel, out: out}
+	var okPaths []string
+	var lastErr error
+	for i, g := range good {
+		prog.set(uploadLabel(i, len(good), len(g.data)))
+		if err := ctx.Err(); err != nil {
+			lastErr = err
+			failures = append(failures, imageFailure(len(items), g.n-1, "upload failed: "+err.Error()))
+			continue
+		}
+		uctx, ucancel := context.WithTimeout(ctx, pasteTimeout)
+		err := h.upload(uctx, paths[i], g.data)
+		ucancel()
+		if err != nil {
+			lastErr = err
+			failures = append(failures, imageFailure(len(items), g.n-1, "upload failed: "+err.Error()))
+			continue
+		}
+		okPaths = append(okPaths, paths[i])
+	}
 	prog.stop()
-	r := pasteResult{ok: err == nil, out: out}
-	if err != nil {
-		r.msg = "tmux-og: image upload to remote failed: " + err.Error()
+	r := pasteResult{ok: len(okPaths) == len(good), okPaths: okPaths, out: out}
+	switch {
+	case len(items) == 1 && lastErr != nil:
+		r.msg = "tmux-og: image upload to remote failed: " + lastErr.Error() + skippedSuffix("; ", probe.skipped)
+	case len(failures) > 0 && len(okPaths) == 0:
+		r.msg = "tmux-og: no images pasted; " + strings.Join(failures, "; ") + skippedSuffix("; ", probe.skipped)
+	case len(failures) > 0:
+		r.msg = fmt.Sprintf("tmux-og: %d of %d images pasted; %s%s", len(okPaths), len(items), strings.Join(failures, "; "), skippedSuffix("; ", probe.skipped))
+	case probe.skipped > 0:
+		r.msg = pasteDoneText(len(okPaths), probe.skipped)
 	}
 	h.done <- r
 }
@@ -616,6 +777,14 @@ type clipboardTool struct {
 	pick       func(listing string) (target, ext string)
 	decode     func(out []byte) ([]byte, error)
 	readLimit  int64
+	// files reads the image files a listing says were copied. Nil for a tool
+	// with no file source. filesFirst puts that source ahead of the image
+	// targets (macOS: Finder attaches the file's icon as TIFF).
+	files      func(tool clipboardTool, listing string) (paths []string, skipped int, err error)
+	filesFirst bool
+	// expand lists every image of a multi-item pasteboard; nil when the tool has
+	// no such source.
+	expand func() ([]clipboardImage, error)
 }
 
 func pickMIMETarget(listing string) (target, ext string) {
@@ -665,15 +834,16 @@ var clipboardTools = []clipboardTool{
 	{name: "xclip",
 		listArgs:   []string{"-selection", "clipboard", "-t", "TARGETS", "-o"},
 		extractArg: func(t string) []string { return []string{"-selection", "clipboard", "-t", t, "-o"} },
-		pick:       pickMIMETarget, readLimit: pasteMaxBytes + 1},
+		pick:       pickMIMETarget, readLimit: pasteMaxBytes + 1, files: uriListFiles},
 	{name: "wl-paste",
 		listArgs:   []string{"-l"},
 		extractArg: func(t string) []string { return []string{"--type", t} },
-		pick:       pickMIMETarget, readLimit: pasteMaxBytes + 1},
+		pick:       pickMIMETarget, readLimit: pasteMaxBytes + 1, files: uriListFiles},
 	{name: "osascript",
 		listArgs:   []string{"-e", "clipboard info"},
 		extractArg: func(t string) []string { return []string{"-e", "the clipboard as " + t} },
-		pick:       pickOsascriptTarget, decode: decodeOsascriptPNG, readLimit: osascriptReadLimit},
+		pick:       pickOsascriptTarget, decode: decodeOsascriptPNG, readLimit: osascriptReadLimit,
+		files: osascriptFiles, filesFirst: true, expand: osascriptItems},
 }
 
 // probeClipboardImage lists the local clipboard's TARGETS with the same tools
@@ -703,12 +873,27 @@ func probeClipboardImage() (probe clipboardProbe, ok bool, err error) {
 			continue
 		}
 		listed = true
-		targets := strings.Split(string(out), "\n")
-		if target, ext := tool.pick(string(out)); target != "" {
-			return clipboardProbe{ext: ext, extract: extractClipboardImage(tool, target)}, true, nil
+		listing := string(out)
+		if tool.filesFirst {
+			if probe, found, filesErr := probeFiles(tool, listing, true); found {
+				return probe, filesErr == nil, filesErr
+			}
 		}
+		if target, ext := tool.pick(listing); target != "" {
+			probe := clipboardProbe{items: []clipboardImage{{ext: ext, extract: extractClipboardImage(tool, target, ext)}}}
+			if !strings.Contains(listing, osascriptFileClass) {
+				probe.expand = tool.expand
+			}
+			return probe, true, nil
+		}
+		unsupportedHere := unsupportedImageTarget(strings.Split(listing, "\n"))
 		if unsupported == "" {
-			unsupported = unsupportedImageTarget(targets)
+			unsupported = unsupportedHere
+		}
+		if !tool.filesFirst {
+			if probe, found, filesErr := probeFiles(tool, listing, unsupportedHere == ""); found {
+				return probe, filesErr == nil, filesErr
+			}
 		}
 	}
 	switch {
@@ -720,6 +905,289 @@ func probeClipboardImage() (probe clipboardProbe, ok bool, err error) {
 		return clipboardProbe{}, false, errors.New(strings.Join(failures, "; "))
 	default:
 		return clipboardProbe{}, false, errors.New("no clipboard tool (xclip, wl-paste or osascript) on PATH")
+	}
+}
+
+// imagePathExt reports whether name carries an extension a paste can ship,
+// the gate before a copied file is touched.
+func imagePathExt(name string) bool {
+	return pasteExtRe.MatchString(strings.ToLower(strings.TrimPrefix(path.Ext(name), ".")))
+}
+
+// parseURIList reads a text/uri-list clipboard (CRLF or LF, # comments) into
+// the local paths of its image files, in order. skipped counts file:// entries
+// that are not usable images; a link or other scheme is text, not a file, and
+// counts for nothing.
+func parseURIList(list string) (paths []string, skipped int) {
+	for line := range strings.SplitSeq(list, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		u, err := url.Parse(line)
+		if err != nil || u.Scheme != "file" {
+			continue
+		}
+		if (u.Host != "" && u.Host != "localhost") || !imagePathExt(u.Path) {
+			skipped++
+			continue
+		}
+		paths = append(paths, u.Path)
+	}
+	return paths, skipped
+}
+
+// parseFileList reads the one-POSIX-path-per-line output of the macOS
+// pasteboard script into image paths, in order; skipped counts the other lines.
+func parseFileList(out string) (paths []string, skipped int) {
+	for line := range strings.SplitSeq(out, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		if !strings.HasPrefix(line, "/") || !imagePathExt(line) {
+			skipped++
+			continue
+		}
+		paths = append(paths, line)
+	}
+	return paths, skipped
+}
+
+// sniffedImageExt maps http.DetectContentType's image types to the extension
+// the remote path carries.
+var sniffedImageExt = map[string]string{
+	"image/png":  "png",
+	"image/jpeg": "jpg",
+	"image/gif":  "gif",
+	"image/webp": "webp",
+}
+
+// fileImage is a copied image file, read locally in the async paste goroutine.
+// The extension only gates which files are touched; the bytes decide the type,
+// so a JPEG named x.png ships as jpg and a bmp named x.png is refused.
+func fileImage(file string) clipboardImage {
+	return clipboardImage{extract: func() ([]byte, string, error) {
+		type result struct {
+			data []byte
+			ext  string
+			err  error
+		}
+		ch := make(chan result, 1)
+		go func() {
+			data, ext, err := readImageFile(file)
+			ch <- result{data, ext, err}
+		}()
+		select {
+		case r := <-ch:
+			return r.data, r.ext, r.err
+		case <-time.After(clipTimeout):
+			return nil, "", fmt.Errorf("%s: read timed out after %s", path.Base(file), clipTimeout)
+		}
+	}}
+}
+
+// readImageFile stats the path first so a device node is not opened, then
+// opens non-blocking so a FIFO swapped in after that stat cannot park the open.
+// A node swapped in after the stat is still opened, but the fstat on the
+// descriptor refuses it before anything is read.
+func readImageFile(file string) ([]byte, string, error) {
+	if pre, err := os.Stat(file); err != nil {
+		return nil, "", err
+	} else if !pre.Mode().IsRegular() {
+		return nil, "", fmt.Errorf("%s is not a regular file", path.Base(file))
+	}
+	f, err := os.OpenFile(file, os.O_RDONLY|syscall.O_NONBLOCK, 0) //nolint:gosec // a clipboard-named path, gated by image extension, regular-file check and content sniff
+	if err != nil {
+		return nil, "", err
+	}
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, "", err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, "", fmt.Errorf("%s is not a regular file", path.Base(file))
+	}
+	if info.Size() > pasteMaxBytes {
+		return nil, "", fmt.Errorf("%s exceeds the %d MiB cap", path.Base(file), pasteMaxBytes>>20)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, pasteMaxBytes+1))
+	if err != nil {
+		return nil, "", err
+	}
+	if len(data) > pasteMaxBytes {
+		return nil, "", fmt.Errorf("%s exceeds the %d MiB cap", path.Base(file), pasteMaxBytes>>20)
+	}
+	ext, ok := sniffedImageExt[http.DetectContentType(data)]
+	if !ok {
+		return nil, "", fmt.Errorf("%s is not a png, jpeg, gif or webp image", path.Base(file))
+	}
+	return data, ext, nil
+}
+
+// probeFiles turns a tool's copied files into a probe. found is false when the
+// listing names no files, so the caller carries on with the image targets. A
+// failed read, a macOS file class that lists nothing, and a file list with no
+// usable image are errors carrying the forward notice, unless refuseEmpty is
+// false (an unsupported image target is on offer and speaks for itself).
+func probeFiles(tool clipboardTool, listing string, refuseEmpty bool) (probe clipboardProbe, found bool, err error) {
+	if tool.files == nil {
+		return clipboardProbe{}, false, nil
+	}
+	paths, skipped, readErr := tool.files(tool, listing)
+	if readErr != nil {
+		return clipboardProbe{}, true, fmt.Errorf("copied file list unreadable: %w", readErr)
+	}
+	if len(paths)+skipped == 0 {
+		if tool.filesFirst && strings.Contains(listing, osascriptFileClass) {
+			return clipboardProbe{}, true, errors.New("copied file list is empty")
+		}
+		return clipboardProbe{}, false, nil
+	}
+	if len(paths) == 0 {
+		if !refuseEmpty {
+			return clipboardProbe{}, false, nil
+		}
+		return clipboardProbe{}, true, fmt.Errorf("no image among %d copied file(s)", skipped)
+	}
+	probe.skipped = skipped
+	for _, p := range paths {
+		probe.items = append(probe.items, fileImage(p))
+	}
+	return probe, true, nil
+}
+
+// pasteListLimit bounds a copied-file list read synchronously on the pump.
+const pasteListLimit = 64 << 10
+
+// runClip runs one clipboard tool under clipTimeout, reading at most limit
+// bytes of stdout.
+func runClip(name string, args []string, limit int64) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), clipTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, name, args...) //nolint:gosec // name is a fixed clipboard tool; args are built here from constants and an integer index
+	pipe, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, err
+	}
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	data, readErr := io.ReadAll(io.LimitReader(pipe, limit))
+	if waitErr := cmd.Wait(); waitErr != nil {
+		return nil, fmt.Errorf("%s: %w", name, waitErr)
+	}
+	return data, readErr
+}
+
+// uriListFiles reads the text/uri-list a Linux file manager copied, when the
+// listing offers one.
+func uriListFiles(tool clipboardTool, listing string) (paths []string, skipped int, err error) {
+	if !slices.ContainsFunc(strings.Split(listing, "\n"), func(t string) bool { return strings.TrimSpace(t) == "text/uri-list" }) {
+		return nil, 0, nil
+	}
+	out, err := runClip(tool.name, tool.extractArg("text/uri-list"), pasteListLimit)
+	if err != nil {
+		return nil, 0, err
+	}
+	paths, skipped = parseURIList(string(out))
+	return paths, skipped, nil
+}
+
+// osascriptFileClass is how `clipboard info` lists copied files.
+const osascriptFileClass = "«class furl»"
+
+// osascriptFileScript prints one POSIX path per copied file URL. File URLs
+// only, so a copied web link is not a file.
+const osascriptFileScript = `ObjC.import('AppKit');
+function run() {
+	const opts = $.NSDictionary.dictionaryWithObjectForKey($(true), $.NSPasteboardURLReadingFileURLsOnlyKey);
+	const urls = $.NSPasteboard.generalPasteboard.readObjectsForClassesOptions($.NSArray.arrayWithObject($.NSURL), opts);
+	const out = [];
+	if (urls) {
+		for (let i = 0; i < urls.count; i++) {
+			out.push(ObjC.unwrap(urls.objectAtIndex(i).path));
+		}
+	}
+	return out.join('\n');
+}`
+
+func osascriptFiles(tool clipboardTool, listing string) (paths []string, skipped int, err error) {
+	if !strings.Contains(listing, osascriptFileClass) {
+		return nil, 0, nil
+	}
+	out, err := runClip(tool.name, []string{"-l", "JavaScript", "-e", osascriptFileScript}, pasteListLimit)
+	if err != nil {
+		return nil, 0, err
+	}
+	paths, skipped = parseFileList(string(out))
+	return paths, skipped, nil
+}
+
+// osascriptItemScript works on the pasteboard's items, each of which can carry
+// one image: argv "count" prints how many do, an index prints that item as
+// base64 PNG (TIFF and JPEG are converted).
+const osascriptItemScript = `ObjC.import('AppKit');
+function run(argv) {
+	const kinds = ['public.png', 'public.tiff', 'public.jpeg'];
+	const items = $.NSPasteboard.generalPasteboard.pasteboardItems;
+	const usable = [];
+	for (let i = 0; i < items.count; i++) {
+		const item = items.objectAtIndex(i);
+		const have = ObjC.deepUnwrap(item.types);
+		const kind = kinds.find(k => have.includes(k));
+		if (kind) usable.push([item, kind]);
+	}
+	if (argv[0] === 'count') return String(usable.length);
+	const [item, kind] = usable[Number(argv[0])];
+	let data = item.dataForType($(kind));
+	if (kind !== 'public.png') {
+		const rep = $.NSBitmapImageRep.imageRepWithData(data);
+		data = rep.representationUsingTypeProperties($.NSBitmapImageFileTypePNG, $.NSDictionary.dictionary);
+	}
+	return ObjC.unwrap(data.base64EncodedStringWithOptions(0));
+}`
+
+// osascriptItemReadLimit bounds the base64 of one item: 4 chars per 3 bytes,
+// one byte past so an oversize item is detectable.
+const osascriptItemReadLimit = (pasteMaxBytes+2)/3*4 + 1 + 1
+
+func osascriptItemArgs(arg string) []string {
+	return []string{"-l", "JavaScript", "-e", osascriptItemScript, arg}
+}
+
+// osascriptItems lists every image item on the pasteboard, one extract each.
+func osascriptItems() ([]clipboardImage, error) {
+	out, err := runClip("osascript", osascriptItemArgs("count"), 32)
+	if err != nil {
+		return nil, err
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(string(out)))
+	if err != nil {
+		return nil, fmt.Errorf("osascript item count: %w", err)
+	}
+	items := make([]clipboardImage, n)
+	for i := range items {
+		items[i] = clipboardImage{ext: "png", extract: osascriptItemExtract(i)}
+	}
+	return items, nil
+}
+
+func osascriptItemExtract(i int) func() ([]byte, string, error) {
+	return func() ([]byte, string, error) {
+		out, err := runClip("osascript", osascriptItemArgs(strconv.Itoa(i)), osascriptItemReadLimit)
+		if err != nil {
+			return nil, "", fmt.Errorf("osascript extract item %d: %w", i+1, err)
+		}
+		if int64(len(out)) >= osascriptItemReadLimit {
+			return nil, "", fmt.Errorf("image exceeds the %d MiB cap", pasteMaxBytes>>20)
+		}
+		data, err := base64.StdEncoding.DecodeString(strings.TrimSpace(string(out)))
+		if err != nil {
+			return nil, "", fmt.Errorf("osascript extract item %d: %w", i+1, err)
+		}
+		return data, "png", nil
 	}
 }
 
@@ -758,32 +1226,32 @@ func unsupportedImageTarget(targets []string) string {
 // is caught without ever buffering it whole (exec.Cmd.Output's unbounded
 // bytes.Buffer was the finding-4 gap), and its own clipTimeout so a wedged
 // selection owner cannot hang the goroutine indefinitely.
-func extractClipboardImage(tool clipboardTool, target string) func() ([]byte, error) {
-	return func() ([]byte, error) {
+func extractClipboardImage(tool clipboardTool, target, ext string) func() ([]byte, string, error) {
+	return func() ([]byte, string, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), clipTimeout)
 		defer cancel()
 		cmd := exec.CommandContext(ctx, tool.name, tool.extractArg(target)...) //nolint:gosec // tool.name is from the fixed clipboardTools table; target was chosen by imageTarget from a fixed set
 		pipe, err := cmd.StdoutPipe()
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
 		if err := cmd.Start(); err != nil {
-			return nil, err
+			return nil, "", err
 		}
 		data, readErr := io.ReadAll(io.LimitReader(pipe, tool.readLimit))
 		waitErr := cmd.Wait()
 		if readErr != nil {
-			return nil, fmt.Errorf("%s extract %s: %w", tool.name, target, readErr)
+			return nil, "", fmt.Errorf("%s extract %s: %w", tool.name, target, readErr)
 		}
 		if waitErr != nil {
-			return nil, fmt.Errorf("%s extract %s: %w", tool.name, target, waitErr)
+			return nil, "", fmt.Errorf("%s extract %s: %w", tool.name, target, waitErr)
 		}
 		if tool.decode != nil {
 			if data, err = tool.decode(data); err != nil {
-				return nil, fmt.Errorf("%s extract %s: %w", tool.name, target, err)
+				return nil, "", fmt.Errorf("%s extract %s: %w", tool.name, target, err)
 			}
 		}
-		return data, nil
+		return data, ext, nil
 	}
 }
 
