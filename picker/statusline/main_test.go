@@ -20,17 +20,17 @@ func TestUnderModal(t *testing.T) {
 }
 
 func TestVolatileFieldsModalSwap(t *testing.T) {
-	if len(volatileFields) != 26 {
-		t.Fatalf("len = %d, want 26", len(volatileFields))
+	if len(volatileFields) != 24 {
+		t.Fatalf("len = %d, want 24", len(volatileFields))
 	}
 	for _, tc := range []struct {
 		idx  int
 		want string
 	}{
-		{6, underModal("#{pane_current_path}")},
-		{9, underModal("#{pane_current_command}")},
-		{20, underModal("#{@bridge_proc}")},
-		{22, "#{@og_dispatchers}"},
+		{5, underModal("#{pane_current_path}")},
+		{8, underModal("#{pane_current_command}")},
+		{18, underModal("#{@bridge_proc}")},
+		{20, "#{@og_dispatchers}"},
 	} {
 		if volatileFields[tc.idx] != tc.want {
 			t.Fatalf("volatileFields[%d] = %q, want %q", tc.idx, volatileFields[tc.idx], tc.want)
@@ -57,10 +57,10 @@ func TestSessionSegmentBranchVariant(t *testing.T) {
 	a := args{
 		session: "work", branch: "feat/x", panePath: "/repo",
 		iconSession: "S", iconBranch: "B",
-		thmRed: "#f00", thmMauve: "#c6a", thmBlue: "#89b", thmText: "#cdd", claudeFg: "",
+		thmRed: "#f00", thmMauve: "#c6a", thmBlue: "#89b", thmText: "#cdd",
 	}
-	got := sessionSegment(a, false)
-	want := "#[fg=#c6a] #[range=left]S work#[norange]  #[fg=#89b,bold]B feat/x"
+	got := sessionSegment(a)
+	want := " #[range=left]S work#[norange]  #[fg=#89b,bold]B feat/x"
 	if got != want {
 		t.Fatalf("\n got %q\nwant %q", got, want)
 	}
@@ -71,10 +71,10 @@ func TestSessionSegmentIssueVariant(t *testing.T) {
 		session: "work", branch: "feat/x",
 		issueID: "ENG-7", issueBranch: "feat/x", issueProvider: "linear", issueTitle: "Do it",
 		iconSession: "S", iconLinear: "L", iconGitHub: "G",
-		thmMauve: "#c6a", thmBlue: "#89b", thmText: "#cdd", claudeFg: "",
+		thmMauve: "#c6a", thmBlue: "#89b", thmText: "#cdd",
 	}
-	got := sessionSegment(a, false)
-	want := "#[fg=#c6a] #[range=left]S work#[norange]  #[fg=#89b,bold]L ENG-7 #[fg=#cdd,nobold]Do it"
+	got := sessionSegment(a)
+	want := " #[range=left]S work#[norange]  #[fg=#89b,bold]L ENG-7 #[fg=#cdd,nobold]Do it"
 	if got != want {
 		t.Fatalf("\n got %q\nwant %q", got, want)
 	}
@@ -87,8 +87,8 @@ func TestSessionSegmentCrewBadge(t *testing.T) {
 		iconSession: "S", iconBranch: "B",
 		thmMauve: "#c6a", thmBlue: "#89b", thmText: "#cdd",
 	}
-	got := sessionSegment(a, false)
-	want := "#[fg=#c6a] #[range=left]S work#[norange]  #[fg=colour210]coral  #[fg=#89b,bold]B feat/x"
+	got := sessionSegment(a)
+	want := " #[range=left]S work#[norange]  #[fg=colour210]coral  #[fg=#89b,bold]B feat/x"
 	if got != want {
 		t.Fatalf("\n got %q\nwant %q", got, want)
 	}
@@ -101,7 +101,7 @@ func TestSessionSegmentCrewBadgeColorFallback(t *testing.T) {
 		iconSession: "S", iconBranch: "B",
 		thmMauve: "#c6a", thmBlue: "#89b",
 	}
-	if got := sessionSegment(a, false); !strings.Contains(got, "#[fg=#c6a]coral  ") {
+	if got := sessionSegment(a); !strings.Contains(got, "#[fg=#c6a]coral  ") {
 		t.Fatalf("empty crew-color should fall back to mauve, got %q", got)
 	}
 }
@@ -113,7 +113,7 @@ func TestSessionSegmentCrewBadgeNoAgent(t *testing.T) {
 		iconSession: "S", iconBranch: "B",
 		thmMauve: "#c6a", thmBlue: "#89b", thmText: "#cdd",
 	}
-	if got := sessionSegment(a, false); strings.Contains(got, "coral") {
+	if got := sessionSegment(a); strings.Contains(got, "coral") {
 		t.Fatalf("badge should be hidden when window has no live agent, got %q", got)
 	}
 }
@@ -123,16 +123,17 @@ func TestSessionSegmentNoCrewBadge(t *testing.T) {
 		session: "work", branch: "feat/x", panePath: "/repo",
 		iconSession: "S", iconBranch: "B", thmMauve: "#c6a", thmBlue: "#89b",
 	}
-	if got := sessionSegment(a, false); strings.Contains(got, "coral") || strings.Count(got, "#[fg=") != 2 {
+	if got := sessionSegment(a); strings.Contains(got, "coral") || strings.Count(got, "#[fg=") != 1 {
 		t.Fatalf("untagged window should have no badge segment, got %q", got)
 	}
 }
 
-func TestSessionSegmentPrefixColor(t *testing.T) {
-	a := args{session: "s", iconSession: "S", thmRed: "#f00", thmMauve: "#c6a", branch: "m", iconBranch: "B", thmBlue: "#89b"}
-	got := sessionSegment(a, true)
-	if !strings.HasPrefix(got, "#[fg=#f00,bold] #[range=left]S s") {
-		t.Fatalf("prefix variant = %q", got)
+// The pill's colour is status-format[0]'s native expression, so the job's
+// output starts at the range, never with a colour of its own.
+func TestSessionSegmentLeavesPillColourToFormat(t *testing.T) {
+	a := args{session: "s", iconSession: "S", thmRed: "#f00", thmMauve: "#c6a"}
+	if got := sessionSegment(a); !strings.HasPrefix(got, " #[range=left]S s") {
+		t.Fatalf("segment = %q", got)
 	}
 }
 
@@ -145,8 +146,8 @@ func TestSessionSegmentBridgeWinStopsAtPill(t *testing.T) {
 		iconSession: "S", iconBranch: "B", iconLinear: "L",
 		thmMauve: "#c6a", thmBlue: "#89b", thmText: "#cdd",
 	}
-	want := "#[fg=#c6a] #[range=left]S work#[norange]  "
-	if got := sessionSegment(a, false); got != want {
+	want := " #[range=left]S work#[norange]  "
+	if got := sessionSegment(a); got != want {
 		t.Fatalf("\n got %q\nwant %q", got, want)
 	}
 }
@@ -166,8 +167,8 @@ func TestSessionSegmentBridgeFullIdentity(t *testing.T) {
 		iconSession: "S", iconRemote: "R",
 		thmMauve: "#c6a", thmBlue: "#89b", thmText: "#cdd", thmPeach: "#fab", thmTeal: "#tea", thmPink: "#pnk", thmYellow: "#yel", thmSky: "#sky",
 	}
-	got := sessionSegment(a, false)
-	want := "#[fg=#c6a] #[range=left]S work#[norange]  " +
+	got := sessionSegment(a)
+	want := " #[range=left]S work#[norange]  " +
 		"#[fg=" + g6Hex + "]R g6  " +
 		"#[fg=colour210]coral  " +
 		"#[fg=#89b,bold]L ENG-7#[fg=#cdd,nobold] Do it"
@@ -184,8 +185,8 @@ func TestSessionSegmentBridgeIdlessRest(t *testing.T) {
 		iconSession: "S", iconRemote: "R", iconBranch: "B",
 		thmMauve: "#c6a", thmBlue: "#89b", thmPeach: "#fab", thmTeal: "#tea", thmPink: "#pnk", thmYellow: "#yel", thmSky: "#sky",
 	}
-	got := sessionSegment(a, false)
-	want := "#[fg=#c6a] #[range=left]S work#[norange]  " +
+	got := sessionSegment(a)
+	want := " #[range=left]S work#[norange]  " +
 		"#[fg=" + g6Hex + "]R g6  " +
 		"#[fg=#89b,bold]B feat/x"
 	if got != want {
@@ -338,9 +339,9 @@ func TestRenderLineFull(t *testing.T) {
 		paneIcon: "I", paneCmd: ".nvim-wrapped",
 	}
 
-	got := renderLine(a, dir, true, "dark", false, now, nil)
+	got := renderLine(a, dir, true, "dark", now, nil)
 	want := "#[align=left,bg=#000]" +
-		"#[fg=#c6a] #[range=left]S work#[norange]  #[fg=#89b,bold]B feat/x" +
+		" #[range=left]S work#[norange]  #[fg=#89b,bold]B feat/x" +
 		"  #[fg=#9a8,nobold]D ./" +
 		"  #[fg=#777]#[fg=#94e2d5]󰪞#[fg=default] " +
 		" #[align=right]" +
@@ -365,13 +366,13 @@ func TestRenderLineDispatchers(t *testing.T) {
 	}
 	seg := dispatcherSegment("standby idle", "dark")
 	for _, trusted := range []bool{true, false} {
-		got := renderLine(a, dir, trusted, "dark", false, 9000, nil)
+		got := renderLine(a, dir, trusted, "dark", 9000, nil)
 		if !strings.Contains(got, seg+" #[align=right]") {
 			t.Fatalf("trusted=%v: %q lacks %q before align", trusted, got, seg)
 		}
 	}
 	a.dispatchers = ""
-	if got := renderLine(a, dir, false, "dark", false, 9000, nil); strings.Contains(got, "\U000F06A9") {
+	if got := renderLine(a, dir, false, "dark", 9000, nil); strings.Contains(got, "\U000F06A9") {
 		t.Fatalf("empty dispatchers rendered a segment: %q", got)
 	}
 }
@@ -393,9 +394,9 @@ func TestRenderLineUntrustedDirSuppressesAgentGlyph(t *testing.T) {
 		paneIcon: "I", paneCmd: ".nvim-wrapped",
 	}
 
-	got := renderLine(a, dir, false, "dark", false, now, nil)
+	got := renderLine(a, dir, false, "dark", now, nil)
 	want := "#[align=left,bg=#000]" +
-		"#[fg=#c6a] #[range=left]S work#[norange]  #[fg=#89b,bold]B feat/x" +
+		" #[range=left]S work#[norange]  #[fg=#89b,bold]B feat/x" +
 		"  #[fg=#9a8,nobold]D ./" +
 		"  #[fg=#777]" +
 		" #[align=right]" +
@@ -423,9 +424,9 @@ func TestRenderLineBridgeWinSuppressesDir(t *testing.T) {
 		paneIcon: "I", paneCmd: ".nvim-wrapped",
 	}
 
-	got := renderLine(a, dir, true, "dark", false, now, nil)
+	got := renderLine(a, dir, true, "dark", now, nil)
 	want := "#[align=left,bg=#000]" +
-		"#[fg=#c6a] #[range=left]S work#[norange]  " +
+		" #[range=left]S work#[norange]  " +
 		"  #[fg=#777]" +
 		" #[align=right]" +
 		"#[fg=#9a8]#{p10:#{=/9/…:#{l:I nvim}}} "
@@ -448,9 +449,9 @@ func TestRenderLineBridgeHost(t *testing.T) {
 		paneIcon: "I", paneCmd: "zsh",
 	}
 
-	got := renderLine(a, dir, true, "dark", false, 9000, nil)
+	got := renderLine(a, dir, true, "dark", 9000, nil)
 	want := "#[align=left,bg=#000]" +
-		"#[fg=#c6a] #[range=left]S g6-main#[norange]  " +
+		" #[range=left]S g6-main#[norange]  " +
 		"#[fg=" + g6Hex + "]R g6  " +
 		"  #[fg=#777]" +
 		" #[align=right]" +
@@ -476,9 +477,9 @@ func TestRenderLineBridgeStateDisconnected(t *testing.T) {
 		paneIcon: "I", paneCmd: "zsh",
 	}
 
-	got := renderLine(a, dir, true, "dark", false, 9000, nil)
+	got := renderLine(a, dir, true, "dark", 9000, nil)
 	want := "#[align=left,bg=#000]" +
-		"#[fg=#c6a] #[range=left]S g6-main#[norange]  " +
+		" #[range=left]S g6-main#[norange]  " +
 		"#[fg=" + g6Hex + "]R g6  " +
 		"#[fg=#f00]" + bridgeDisconnectedGlyph + "  " +
 		"  #[fg=#777]" +
@@ -505,9 +506,9 @@ func TestRenderLineBridgeStateParked(t *testing.T) {
 		paneIcon: "I", paneCmd: "zsh",
 	}
 
-	got := renderLine(a, dir, true, "dark", false, 9000, nil)
+	got := renderLine(a, dir, true, "dark", 9000, nil)
 	want := "#[align=left,bg=#000]" +
-		"#[fg=#c6a] #[range=left]S g6-main#[norange]  " +
+		" #[range=left]S g6-main#[norange]  " +
 		"#[fg=" + g6Hex + "]R g6  " +
 		"#[fg=#777]" + bridgeParkedGlyph + " offline — press a key  " +
 		"  #[fg=#777]" +
@@ -597,9 +598,9 @@ func TestRenderLinePaneSlotFollowsAlignRight(t *testing.T) {
 		paneIcon: "I", paneCmd: "bash",
 	}
 
-	got := renderLine(a, dir, true, "dark", false, 9000, nil)
+	got := renderLine(a, dir, true, "dark", 9000, nil)
 	want := "#[align=left,bg=#000]" +
-		"#[fg=#c6a] #[range=left]S work#[norange]  #[fg=#89b,bold]B feat/x" +
+		" #[range=left]S work#[norange]  #[fg=#89b,bold]B feat/x" +
 		"  #[fg=#9a8,nobold]D ./" +
 		"  #[fg=#777]" +
 		" #[align=right]" +
@@ -747,7 +748,7 @@ func TestSessionSegmentLocalTitleClippedToLineWidth(t *testing.T) {
 		iconSession: "S", iconBranch: "B", iconLinear: "L",
 		thmMauve: "#c6a", thmBlue: "#89b", thmText: "#cdd",
 	}
-	if got := strings.Count(sessionSegment(a, false), "é"); got != 50 {
+	if got := strings.Count(sessionSegment(a), "é"); got != 50 {
 		t.Fatalf("local title rendered %d runes, want 50", got)
 	}
 }
@@ -771,7 +772,7 @@ func TestSessionSegmentBridgeRestClips(t *testing.T) {
 				iconSession: "S", iconRemote: "R", iconBranch: "B",
 				thmMauve: "#c6a", thmBlue: "#89b", thmText: "#cdd", thmPeach: "#fab", thmTeal: "#tea", thmPink: "#pnk", thmYellow: "#yel", thmSky: "#sky",
 			}
-			got := sessionSegment(a, false)
+			got := sessionSegment(a)
 			if n := strings.Count(got, "é"); n != c.want {
 				t.Fatalf("rendered %d runes, want %d", n, c.want)
 			}
@@ -809,22 +810,22 @@ func TestSessionSegmentHostMarker(t *testing.T) {
 
 	local := base
 	local.hostMarker = marker
-	got := sessionSegment(local, false)
-	want := "#[fg=#c6a] #[range=left]S work#[norange]  #[fg=#89b,bold]B main"
+	got := sessionSegment(local)
+	want := " #[range=left]S work#[norange]  #[fg=#89b,bold]B main"
 	if got != want {
 		t.Fatalf("the marker belongs after the indicators, not the session name\n got %q\nwant %q", got, want)
 	}
 
 	placed := local
 	placed.bridgeWin, placed.bridgeHost = "1", "lab"
-	got = sessionSegment(placed, false)
+	got = sessionSegment(placed)
 	if strings.Contains(got, "R lab") || strings.Contains(got, "#[fg=#fab]") {
 		t.Fatalf("placed window must print neither marker nor a separate host badge here: %q", got)
 	}
 
 	dedicated := base
 	dedicated.bridgeWin, dedicated.bridgeHost = "1", "lab"
-	if got := sessionSegment(dedicated, false); !strings.Contains(got, "#[fg=#fab]R lab") {
+	if got := sessionSegment(dedicated); !strings.Contains(got, "#[fg=#fab]R lab") {
 		t.Fatalf("dedicated mirror keeps its name-side host badge: %q", got)
 	}
 }
@@ -844,7 +845,7 @@ func TestRenderLineHostMarkerAfterIndicators(t *testing.T) {
 	a := hostLineArgs()
 	a.hostMarker = marker
 	a.dispatchers = ""
-	got := renderLine(a, t.TempDir(), false, "dark", false, 0, nil)
+	got := renderLine(a, t.TempDir(), false, "dark", 0, nil)
 	if n := strings.Count(got, marker); n != 1 {
 		t.Fatalf("marker must render once, got %d in %q", n, got)
 	}
@@ -858,12 +859,12 @@ func TestRenderLineHostMarkerAfterIndicators(t *testing.T) {
 
 	two := "#[fg=#fab387]⇄ #[fg=#fab387]lab #[fg=#94e2d5]mbp"
 	a.hostMarker = two
-	if got := renderLine(a, t.TempDir(), false, "dark", false, 0, nil); !strings.Contains(got, "  "+two+" #[align=right]") {
+	if got := renderLine(a, t.TempDir(), false, "dark", 0, nil); !strings.Contains(got, "  "+two+" #[align=right]") {
 		t.Fatalf("two-host marker must pass through intact: %q", got)
 	}
 
 	a.hostMarker = ""
-	if got := renderLine(a, t.TempDir(), false, "dark", false, 0, nil); strings.Contains(got, "⇄") {
+	if got := renderLine(a, t.TempDir(), false, "dark", 0, nil); strings.Contains(got, "⇄") {
 		t.Fatalf("no marker must render none: %q", got)
 	}
 }
@@ -874,7 +875,7 @@ func TestRenderLineHostTopRight(t *testing.T) {
 		return r
 	}
 	render := func(a args) string {
-		return right(renderLine(a, t.TempDir(), false, "dark", false, 0, nil))
+		return right(renderLine(a, t.TempDir(), false, "dark", 0, nil))
 	}
 	slot := "#[fg=#9a8]#{p10:#{=/9/…:#{l:I zsh}}}  "
 
@@ -928,7 +929,7 @@ func TestRenderLineRightBlockOrderAndHostWidth(t *testing.T) {
 	unlisted.bridgeWin, unlisted.bridgeHost = "1", "a-mirror-not-in-the-list"
 
 	for name, a := range map[string]args{"local": local, "mirror": mirror, "unlisted mirror": unlisted} {
-		got := renderLine(a, t.TempDir(), false, "dark", false, 0, nil)
+		got := renderLine(a, t.TempDir(), false, "dark", 0, nil)
 		is, ih := strings.Index(got, "#{p10:"), strings.LastIndex(got, "#{p-5:#{=5:")
 		if is < 0 || ih < 0 || is >= ih {
 			t.Errorf("%s: want slot < host box of width 5, got %q", name, got)
