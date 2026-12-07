@@ -1148,7 +1148,7 @@
     # Line 0: Session / Branch / Dir / Claude status (left) | pane (right)
     # PR badge lives on the window list only — not duplicated here.
     # The statusline #() takes only stable args (session, theme, icons); it
-    # self-fetches the volatile fields (pane cmd, prefix, @issue_* …) via
+    # self-fetches the volatile fields (pane cmd, @issue_* …) via
     # one display-message. Passing those as args would change the expanded
     # command string every tick and reset tmux's #() output cache → a blank
     # frame that shows as a blink under load. Do not add volatile #{...} here.
