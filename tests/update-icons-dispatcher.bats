@@ -246,3 +246,91 @@ dispatchers_opt() {
 	tick
 	[ -z "$(dispatchers_opt)" ]
 }
+
+# Dispatcher role stamp (#1470): the sweep derives @window_dispatcher_role/label
+# from the panes' @crew_role (the label glyph reads back as `_` on the non-UTF-8
+# sandbox client, so only its word is asserted) and asks tmux-pin-dispatcher to run after a change.
+sweep() {
+	PIN_LOG="$TDIR/pin.log"
+	PIN_BIN="$TDIR/fake-pin"
+	# shellcheck disable=SC2016  # $1 expands in the stub, not here
+	printf '#!/bin/sh\necho "$1" >>"%s"\n' "$PIN_LOG" >"$PIN_BIN"
+	chmod +x "$PIN_BIN"
+	export PIN_BIN
+	OG_TICK_SWEEP=1 bash "$UPDATE_ICONS"
+	wait_pin_settled
+}
+
+# The pin call is backgrounded; poll until its log line lands (or a no-pin
+# case's grace period passes).
+wait_pin_settled() {
+	local deadline=$((SECONDS + 3))
+	while [ ! -s "$PIN_LOG" ] && ((SECONDS < deadline)); do sleep 0.1; done
+}
+
+role_of() { tmux show -wqv -t "$1" @window_dispatcher_role; }
+label_of() { tmux show -wqv -t "$1" @window_dispatcher_label; }
+
+pane_of() { tmux list-panes -t "$1" -F '#{pane_id}' | head -n 1; }
+
+@test "a super pane stamps the window role and label and requests a pin" {
+	mkwin S1 "" "" "" ""
+	local w="$WID"
+	tmux set -p -t "$(pane_of "$w")" @crew_role super
+	sweep
+	[ "$(role_of "$w")" = super ]
+	[[ "$(label_of "$w")" == *" super" ]]
+	[ "$(tmux display-message -p -t S1 '#{session_id}')" = "$(cat "$PIN_LOG")" ]
+}
+
+@test "a dispatcher pane stamps the dispatcher label" {
+	mkwin S1 "" "" "" ""
+	local w="$WID"
+	tmux set -p -t "$(pane_of "$w")" @crew_role dispatcher
+	sweep
+	[ "$(role_of "$w")" = dispatcher ]
+	[[ "$(label_of "$w")" == *" dispatcher" ]]
+}
+
+@test "super outranks dispatcher in one window" {
+	mkwin S1 "" "" "" ""
+	local w="$WID"
+	tmux set -p -t "$(pane_of "$w")" @crew_role dispatcher
+	tmux split-window -d -t "$w"
+	tmux set -p -t "$(tmux list-panes -t "$w" -F '#{pane_id}' | tail -n 1)" @crew_role super
+	sweep
+	[ "$(role_of "$w")" = super ]
+}
+
+@test "removing the role clears the stamp" {
+	mkwin S1 "" "" "" ""
+	local w="$WID" p
+	p="$(pane_of "$w")"
+	tmux set -p -t "$p" @crew_role overseer
+	sweep
+	[[ "$(label_of "$w")" == *" overseer" ]]
+	tmux set -pu -t "$p" @crew_role
+	sweep
+	[ -z "$(role_of "$w")" ]
+	[ -z "$(label_of "$w")" ]
+}
+
+@test "an unchanged role does not request another pin" {
+	mkwin S1 "" "" "" ""
+	tmux set -p -t "$(pane_of "$WID")" @crew_role super
+	sweep
+	[ "$(wc -l <"$PIN_LOG")" -eq 1 ]
+	sweep
+	sleep 0.5
+	[ "$(wc -l <"$PIN_LOG")" -eq 1 ]
+}
+
+@test "a bridge-mirror window is not stamped" {
+	mkwin S1 "" "" "" ""
+	local w="$WID"
+	tmux set -p -t "$(pane_of "$w")" @crew_role super
+	tmux set -w -t "$w" @bridge_win 1
+	sweep
+	[ -z "$(role_of "$w")" ]
+	[ ! -s "$PIN_LOG" ]
+}

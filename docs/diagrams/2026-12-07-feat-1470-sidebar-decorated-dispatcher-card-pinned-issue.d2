@@ -1,0 +1,13 @@
+direction: down
+
+launcher: dispatcher launcher {
+  label: "launcher: pane @crew_role=super"
+}
+stamps: "window @crew_name/@crew_color\n(lost on pane move, no model)"
+sweep: "tmux-update-icons sweep\n(reads pane options)"
+card: "generator/render/sidebar.go\nsideRow: plain card for\nunstamped window"
+order: "window order\n(only first by luck)"
+launcher -> stamps
+stamps -> card: "missing, so plain title"
+launcher -> order: "pane move leaves it behind"
+sweep -> card: "does not read @crew_role"

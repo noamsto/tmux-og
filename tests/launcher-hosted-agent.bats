@@ -66,10 +66,10 @@ pane_file() {
 	} >"$CLAUDE_STATUS_DIR/panes/$id"
 }
 
-# row PANE_ID CMD [BRIDGE] — one list-panes -a row of the 18 fields the sweep
-# reads: pane_id|cmd|piped|wid|bridge|ha|manual|birth|seen|path|float|worktree|git_root|branch|head_seen|ai|task|session.
+# row PANE_ID CMD [BRIDGE] — one list-panes -a row of the 21 fields the sweep
+# reads: pane_id|cmd|piped|wid|bridge|ha|manual|birth|seen|path|float|worktree|git_root|branch|head_seen|ai|task|session_id|dispatcher_role|crew_role|session.
 row() {
-	local f=("$1" "$2" 0 @3 "${3:-}" "" "" "" "" "" "" "" "" "" "" "ai-title" "" sess)
+	local f=("$1" "$2" 0 @3 "${3:-}" "" "" "" "" "" "" "" "" "" "" "ai-title" "" sid1 "" "" sess)
 	(
 		IFS='|'
 		printf '%s\n' "${f[*]}"
@@ -208,7 +208,7 @@ hosts() {
 
 @test "A3: a hosted pane is not birth-repainted nor birth-graced" {
 	pane_file 7 "server=$SRV" "agent_pid=$$"
-	printf '%%7|bash|0|@3||||100x30|1|||||||ai-title||sess\n' >"$ROWS"
+	printf '%%7|bash|0|@3||||100x30|1|||||||ai-title||sid1|||sess\n' >"$ROWS"
 	REPAINT_BIN=/bin/true sweep
 	run grep -Eq '^(set .*@og_birth|if |run-shell|pipe-pane)' "$TLOG"
 	[ "$status" -ne 0 ]

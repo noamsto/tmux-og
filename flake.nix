@@ -3350,6 +3350,23 @@
                 touch $out
               '';
 
+            # Live proof for #1470: the gated [50] window hooks of the real config
+            # keep the stamped dispatcher window first; the sweep supplies the stamp.
+            pin-dispatcher-tests =
+              pkgs.runCommand "pin-dispatcher-tests" {
+                nativeBuildInputs = [pkgs.bash pkgs.bats pkgs.coreutils pkgs.gnugrep];
+                TMUX_BIN = "${testTmuxConfig.tmux-wrapped}/bin/tmux";
+                LANG = "C.UTF-8";
+                LC_ALL = "C.UTF-8";
+              } ''
+                cp -r ${scriptsSrc (coreScripts ++ ["tmux-pin-dispatcher.sh"])} scripts
+                cp -r ${testsSrc ["pin-dispatcher.bats"]} tests
+                export HOME=$TMPDIR/home
+                mkdir -p "$HOME"
+                bats tests/pin-dispatcher.bats
+                touch $out
+              '';
+
             # Live proof for #1037: a second client attaching from another machine
             # must not overwrite the first client's per-machine env.
             multi-client-env-tests =

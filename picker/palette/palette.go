@@ -75,7 +75,7 @@ var (
 )
 
 // Status-bar roles. Dark halves are the @thm_* options the bar always drew.
-// The host tints have no Latte option clearing 3:1, so their light half is a
+// The host tints and the dispatcher have no Latte option clearing 3:1, so their light half is a
 // literal hex (empty LightOpt).
 var (
 	StatusDim       = rl("@thm_overlay_1", "#7f849c", "@thm_overlay_2", "#7c7f93")
@@ -89,6 +89,8 @@ var (
 	HostYellow      = rl("@thm_yellow", "#f9e2af", "", "#8f7000")
 	HostSky         = rl("@thm_sky", "#89dceb", "", "#127eae")
 	StatusFloat     = rl("@thm_teal", "#94e2d5", "@thm_teal", "#179299")
+	// Latte lavender (#7287fd) is 2.8:1 on the base, so the light half is a literal.
+	StatusDispatcher = rl("@thm_lavender", "#b4befe", "", "#5c6bd6")
 )
 
 // NamedRole labels a role for contrast reports.
@@ -104,6 +106,7 @@ var StatusRoles = []NamedRole{
 	{"pr_success", StatusPRSuccess}, {"park", StatusPark},
 	{"host_peach", HostPeach}, {"host_teal", HostTeal}, {"host_pink", HostPink},
 	{"host_yellow", HostYellow}, {"host_sky", HostSky}, {"float", StatusFloat},
+	{"dispatcher", StatusDispatcher},
 }
 
 // RowRoles lists every foreground role the session and window row builders

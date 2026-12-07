@@ -77,11 +77,13 @@ type sideRowPieces struct {
 
 func newSideRowPieces(base string) sideRowPieces {
 	b := bridgeOpts()
-	name := b["crew_name"]
-	color := b["crew_color"]
+	// A dispatcher window (@window_dispatcher_role, stamped by the sweep) names
+	// itself with its role label in its own colour instead of a codename.
+	name := "#{?#{@bridge_win},#{@bridge_crew_name},#{?@window_dispatcher_role,#{@window_dispatcher_label},#{@crew_name}}}"
+	color := "#{?#{@bridge_win},#{@bridge_crew_color},#{?@window_dispatcher_role,#{@og_c_dispatcher},#{@crew_color}}}"
 	// The bar's gate: a local @crew_name only while an agent runs, a mirror's
-	// @bridge_crew_name always.
-	nameGate := "#{?#{@bridge_win},#{@bridge_crew_name},#{&&:#{@window_has_agent},#{@crew_name}}}"
+	// @bridge_crew_name always, and a dispatcher role with or without an agent.
+	nameGate := "#{?#{@bridge_win},#{@bridge_crew_name},#{||:#{&&:#{@window_has_agent},#{@crew_name}},#{@window_dispatcher_role}}}"
 
 	// The PR chip draws reflow's stamps; the tint chains are the bar's, so both
 	// bars colour a PR the same way.
@@ -139,8 +141,8 @@ func newSideRowPieces(base string) sideRowPieces {
 // sideRow is one window's card: a framed box around its rows. A blank row follows
 // each card only when the pane holds every card at its tallest plus the gap (see
 // the gap piece); otherwise the next card follows immediately. The frame takes the window's
-// crew colour when it has one (a mirror's @bridge_crew_color, else @crew_color
-// while an agent runs), otherwise @og_c_dim. The current window draws the heavy
+// crew colour when it has one (a mirror's @bridge_crew_color, else @og_c_dispatcher
+// on a dispatcher window, else @crew_color while an agent runs), otherwise @og_c_dim. The current window draws the heavy
 // frame (┏━┓ ┃ ┗━┛) in @thm_mauve, and its leading margin cell is a ▌ instead of
 // a space: the ▌ replaces that one cell, so the box is not shifted.
 //
@@ -201,8 +203,9 @@ func sideRow(current bool, parts *rowParts) string {
 	base, idStyle, tail := sideStyleOther, "#[bold]", "#[nobold]"
 	variant := ""
 	// The frame takes the window arm of the pane-border chain: a mirror's
-	// @bridge_crew_color, else @crew_color while an agent runs.
-	frame := "#{?@bridge_crew_color,#{@bridge_crew_color},#{?@window_has_agent,#{@crew_color},}}"
+	// @bridge_crew_color, else a dispatcher's @og_c_dispatcher (beating the
+	// launcher's stale @crew_color), else @crew_color while an agent runs.
+	frame := "#{?@bridge_crew_color,#{@bridge_crew_color},#{?@window_dispatcher_role,#{@og_c_dispatcher},#{?@window_has_agent,#{@crew_color},}}}"
 	fallback := "#{@og_c_dim}"
 	side, l, r, l2, r2, dash, margin := "│", "╭", "╮", "╰", "╯", "─", " "
 	if current {
@@ -234,7 +237,7 @@ func sideRow(current bool, parts *rowParts) string {
 	statusProbe := "#{@window_icon_display}" + ageProbe + sideZoom + crew.probe
 	// A card with any crew stamp takes the crew anatomy (identity on the borders);
 	// without one it keeps the plain three rows.
-	crewAny := parts.ref("crewany", "#{!=:"+crewModelTierAny+crew.probe+crewStepOpt+crewACOpt+",}")
+	crewAny := parts.ref("crewany", "#{!=:"+crewModelTierAny+crew.probe+crewStepOpt+crewACOpt+"#{@window_dispatcher_role},}")
 	// Row-count predicates. identity and status items are disjoint: a card with
 	// both takes three rows, otherwise today's two/one rule applies (age counts as
 	// metadata, the icon and the zoom marker do not).
