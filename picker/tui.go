@@ -176,6 +176,7 @@ type tuiModel struct {
 	preview        viewport.Model
 	showPreview    bool
 	previewFor     string // target currently loaded in preview
+	previewRows    int    // line count of a session card in the preview; 0 = not a card
 	previewRaw     string // unshifted content for horizontal scroll
 	previewXOffset int    // horizontal scroll offset (in cells)
 
@@ -279,6 +280,7 @@ type previewMsg struct {
 	content   string
 	target    string
 	scrollTop bool
+	rows      int // card line count, 0 when content is not a session card
 }
 
 // wallMsg carries one batch's captures. content is merged, never swapped in:
@@ -841,6 +843,10 @@ func (m tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			sameTarget := msg.target == m.previewFor
 			m.previewRaw = msg.content
 			m.previewFor = msg.target
+			m.previewRows = msg.rows
+			if m.ready {
+				m.preview.SetHeight(m.previewHeight())
+			}
 			if sameTarget && m.previewXOffset > 0 {
 				m.applyPreviewXOffset()
 			} else {
@@ -1688,8 +1694,19 @@ func (m tuiModel) listHeight() int {
 	if !m.showPreview {
 		return bh
 	}
+	// A card shorter than the preview's share hands the rest to the list.
+	if m.previewRows > 0 {
+		return bh - min(m.previewShareHeight(), m.previewRows) - 1
+	}
 	// Preview gets the rest of the body, minus 1 for the separator.
 	return bh * m.listRatio() / 100
+}
+
+// previewShareHeight is the preview's ratio share of the body, before a short
+// card shrinks it. Cards render at this height so they never size themselves.
+func (m tuiModel) previewShareHeight() int {
+	bh := m.bodyHeight()
+	return bh - bh*m.listRatio()/100 - 1
 }
 
 func (m tuiModel) innerWidth() int {
@@ -1707,6 +1724,9 @@ func (m tuiModel) previewWidth() int {
 func (m tuiModel) previewHeight() int {
 	if !m.showPreview {
 		return m.bodyHeight()
+	}
+	if m.previewRows > 0 {
+		return min(m.previewShareHeight(), m.previewRows)
 	}
 	return m.bodyHeight() - m.listHeight() - 1 // -1 for separator
 }
@@ -3373,7 +3393,7 @@ func (m tuiModel) loadPreviewCmd() tea.Cmd {
 	t := item.target
 	previewW, previewH := m.previewWidth(), 0
 	if m.height > 0 {
-		previewH = m.previewHeight()
+		previewH = m.previewShareHeight()
 	}
 	opts, theme := m.tmuxOpts, m.theme
 	if item.isSuper {
@@ -3448,7 +3468,7 @@ func (m tuiModel) loadPreviewCmd() tea.Cmd {
 		}
 		if cardSess != "" {
 			if card, ok := loadSessionCard(cardSess, opts, theme, previewW, previewH); ok {
-				return previewMsg{content: card, target: t, scrollTop: true}
+				return previewMsg{content: card, target: t, scrollTop: true, rows: strings.Count(card, "\n") + 1}
 			}
 		}
 		// selfCaptureTarget: never capture the picker's own popup pane over
@@ -3696,10 +3716,7 @@ func buildSessionItems(tmuxOpts map[string]string, snap panesSnapshot, agentPane
 		if icons == "" {
 			icons = emptyIcons
 		}
-		shortPath := r.sess.path
-		if home != "" && strings.HasPrefix(shortPath, home) {
-			shortPath = "~" + shortPath[len(home):]
-		}
+		shortPath := shortenPath(r.sess.path, home, r.sess.bridgeHost != "")
 		cpuPad := strings.Repeat(" ", max(0, maxCPU-len(cpuStrs[i])))
 		memPad := strings.Repeat(" ", max(0, maxMem-len(memStrs[i])))
 		cCPU, cMem := sessionResourceColors(rc, cQuiet, *r.sess, withResources && !r.sess.resUnknown)
@@ -4074,10 +4091,7 @@ func renderWindowItemsWith(windows []windowData, sessActivity map[string]int64, 
 		if w.resKnown && !w.bridgeWin {
 			cpu, mem = formatCPU(w.cpuPct), formatMem(w.memMB)
 		}
-		path := w.path
-		if home != "" && (path == home || strings.HasPrefix(path, home+"/")) {
-			path = "~" + path[len(home):]
-		}
+		path := shortenPath(w.path, home, w.bridgeWin)
 		hostCol = max(hostCol, visibleWidth(w.bridgeHost))
 		maxPathDW = max(maxPathDW, probekit.IconCellWidth(path))
 		dataCPU = max(dataCPU, visibleWidth(cpu))
@@ -4797,4 +4811,33 @@ func (g *previewThrottle) admit(ticket uint64) bool {
 		g.mu.Unlock()
 		time.Sleep(wait)
 	}
+}
+
+// shortenPath abbreviates a home directory to "~". A remote path cannot be
+// checked against the local $HOME, and the daemon does not ship the remote
+// one, so it relies on the portable /home/<u>, /Users/<u> and /root layout.
+func shortenPath(path, home string, remote bool) string {
+	if remote {
+		for _, root := range []string{"/home/", "/Users/"} {
+			rest, ok := strings.CutPrefix(path, root)
+			if !ok || rest == "" || rest[0] == '/' {
+				continue
+			}
+			if _, tail, found := strings.Cut(rest, "/"); found {
+				return "~/" + tail
+			}
+			return "~"
+		}
+		if path == "/root" {
+			return "~"
+		}
+		if tail, ok := strings.CutPrefix(path, "/root/"); ok {
+			return "~/" + tail
+		}
+		return path
+	}
+	if home != "" && (path == home || strings.HasPrefix(path, home+"/")) {
+		return "~" + path[len(home):]
+	}
+	return path
 }

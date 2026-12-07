@@ -320,7 +320,7 @@ func (m tuiModel) superPreviewCmd(target string, width, height int) tea.Cmd {
 			return nil
 		}
 		if card, ok := loadSessionCard(t.sess, opts, theme, width, height); ok {
-			return previewMsg{content: card, target: target, scrollTop: true}
+			return previewMsg{content: card, target: target, scrollTop: true, rows: strings.Count(card, "\n") + 1}
 		}
 		return previewMsg{content: static, target: target, scrollTop: true}
 	}
