@@ -855,8 +855,8 @@
     # stock command verbatim, so ordinary resizes still fork nothing.
     bind -N 'Resize pane up' -r -T prefix M-Up    if-shell -F '${bridgeGate}' { run-shell "${bridgeCtl} resize #{q:@bridge_pane} U 5" } { if-shell -F '#{pane_floating_flag}' { run-shell -b "${script.tmux-float-nudge}/bin/tmux-float-nudge #{q:pane_id} U 5" } { resize-pane -U 5 } }
     bind -N 'Resize pane down' -r -T prefix M-Down  if-shell -F '${bridgeGate}' { run-shell "${bridgeCtl} resize #{q:@bridge_pane} D 5" } { if-shell -F '#{pane_floating_flag}' { run-shell -b "${script.tmux-float-nudge}/bin/tmux-float-nudge #{q:pane_id} D 5" } { resize-pane -D 5 } }
-    bind -N 'Resize pane left (or the sidebar, from its edge pane)' -r -T prefix M-Left  if-shell -F '${bridgeGate}' { run-shell "${bridgeCtl} resize #{q:@bridge_pane} L 5" } { if-shell -F '#{pane_floating_flag}' { run-shell -b "${script.tmux-float-nudge}/bin/tmux-float-nudge #{q:pane_id} L 5" } { if-shell -F '#{&&:${sidebarShownGate},#{||:#{&&:#{==:#{side-status},left},#{==:#{pane_left},0}},#{&&:#{==:#{side-status},right},#{==:#{e|+:#{pane_right},1},#{window_width}}}}}' { run-shell "${script.tmux-sidebar-resize}/bin/tmux-sidebar-resize #{q:pane_id} L 5 #{q:client_width} #{q:session_id}" } { resize-pane -L 5 } } }
-    bind -N 'Resize pane right (or the sidebar, from its edge pane)' -r -T prefix M-Right if-shell -F '${bridgeGate}' { run-shell "${bridgeCtl} resize #{q:@bridge_pane} R 5" } { if-shell -F '#{pane_floating_flag}' { run-shell -b "${script.tmux-float-nudge}/bin/tmux-float-nudge #{q:pane_id} R 5" } { if-shell -F '#{&&:${sidebarShownGate},#{||:#{&&:#{==:#{side-status},left},#{==:#{pane_left},0}},#{&&:#{==:#{side-status},right},#{==:#{e|+:#{pane_right},1},#{window_width}}}}}' { run-shell "${script.tmux-sidebar-resize}/bin/tmux-sidebar-resize #{q:pane_id} R 5 #{q:client_width} #{q:session_id}" } { resize-pane -R 5 } } }
+    bind -N 'Resize pane left (or the sidebar, from its edge pane)' -r -T prefix M-Left  if-shell -F '${bridgeGate}' { if-shell -F '#{&&:#{!:#{pane_floating_flag}},${sidebarShownGate},#{||:#{&&:#{==:#{side-status},left},#{==:#{pane_left},0}},#{&&:#{==:#{side-status},right},#{==:#{e|+:#{pane_right},1},#{window_width}}}}}' { run-shell "${script.tmux-sidebar-resize}/bin/tmux-sidebar-resize #{q:pane_id} L 5 #{q:client_width} #{q:session_id}" } { run-shell "${bridgeCtl} resize #{q:@bridge_pane} L 5" } } { if-shell -F '#{pane_floating_flag}' { run-shell -b "${script.tmux-float-nudge}/bin/tmux-float-nudge #{q:pane_id} L 5" } { if-shell -F '#{&&:${sidebarShownGate},#{||:#{&&:#{==:#{side-status},left},#{==:#{pane_left},0}},#{&&:#{==:#{side-status},right},#{==:#{e|+:#{pane_right},1},#{window_width}}}}}' { run-shell "${script.tmux-sidebar-resize}/bin/tmux-sidebar-resize #{q:pane_id} L 5 #{q:client_width} #{q:session_id}" } { resize-pane -L 5 } } }
+    bind -N 'Resize pane right (or the sidebar, from its edge pane)' -r -T prefix M-Right if-shell -F '${bridgeGate}' { if-shell -F '#{&&:#{!:#{pane_floating_flag}},${sidebarShownGate},#{||:#{&&:#{==:#{side-status},left},#{==:#{pane_left},0}},#{&&:#{==:#{side-status},right},#{==:#{e|+:#{pane_right},1},#{window_width}}}}}' { run-shell "${script.tmux-sidebar-resize}/bin/tmux-sidebar-resize #{q:pane_id} R 5 #{q:client_width} #{q:session_id}" } { run-shell "${bridgeCtl} resize #{q:@bridge_pane} R 5" } } { if-shell -F '#{pane_floating_flag}' { run-shell -b "${script.tmux-float-nudge}/bin/tmux-float-nudge #{q:pane_id} R 5" } { if-shell -F '#{&&:${sidebarShownGate},#{||:#{&&:#{==:#{side-status},left},#{==:#{pane_left},0}},#{&&:#{==:#{side-status},right},#{==:#{e|+:#{pane_right},1},#{window_width}}}}}' { run-shell "${script.tmux-sidebar-resize}/bin/tmux-sidebar-resize #{q:pane_id} R 5 #{q:client_width} #{q:session_id}" } { resize-pane -R 5 } } }
 
     # === Remote bridge: keys this config did NOT previously bind ===
     # Gating them means the config now owns them, so each else-branch reproduces
@@ -1086,6 +1086,13 @@
     # check: a resident server can predate this binary (#407) and would reject the
     # option. @og_side_status is the marker tmux-reflow-windows reads.
     ${sideStatusBlock}
+
+    # tmux's own edge drag writes side-status-width to the dragged session only;
+    # promote it to the global width, clearing every session override. %if on the
+    # live feature option so an older resident server never sees the key.
+    %if "#{side-status}"
+    bind -N 'Promote a sidebar edge drag to the global width' -n MouseDragEnd1SideStatusBorder run-shell "${script.tmux-sidebar-resize}/bin/tmux-sidebar-resize promote #{q:session_id}"
+    %endif
 
     # Read by the CC plugin's UserPromptSubmit hook to gate the window-naming
     # nudge (programs.tmux-og.aiNaming.enable).

@@ -32,6 +32,7 @@ setup() {
 
 teardown() {
 	[ -n "${HOLD_PID:-}" ] && kill "$HOLD_PID" 2>/dev/null
+	[ -n "${RECORDER_PID:-}" ] && kill "$RECORDER_PID" 2>/dev/null
 	t kill-server 2>/dev/null || true
 }
 
@@ -248,14 +249,125 @@ win_w() { t display-message -p -t s: '#{window_width}'; }
 	await width "$(base)"
 }
 
-@test "a bridge pane at the sidebar's edge is not resized as the sidebar" {
-	attach 120 40
-	pane=$(t display-message -p -t s:1 '#{pane_id}')
+# start_recorder -- a socat stub standing in for the bridge daemon on
+# @bridge_sock: it records each ctl request's payload under $REC_DIR and answers
+# the ack byte frame ctl waits for.
+start_recorder() {
+	command -v socat >/dev/null || skip "no socat for the bridge recorder"
+	SOCK="$BATS_TEST_TMPDIR/d.sock"
+	REC_DIR="$BATS_TEST_TMPDIR/rec"
+	REC_WORK="$BATS_TEST_TMPDIR/rec-work"
+	mkdir -p "$REC_DIR" "$REC_WORK"
+	local rec="$BATS_TEST_TMPDIR/recorder.sh"
+	cat >"$rec" <<-'EOF'
+		set -uo pipefail
+		w="$(mktemp -d "$REC_WORK/w.XXXXXX")"
+		dd bs=1 count=5 status=none of="$w/hdr" || exit 0
+		[[ $(stat -c %s "$w/hdr") -eq 5 ]] || exit 0
+		read -r -a b < <(od -An -tu1 -N5 "$w/hdr")
+		n=$((b[1] * 16777216 + b[2] * 65536 + b[3] * 256 + b[4]))
+		: >"$w/payload"
+		if ((n > 0)); then
+			dd bs=1 count="$n" status=none of="$w/payload" || exit 0
+		fi
+		mv "$w" "$REC_DIR/frame.${w##*/}"
+		printf '\007'
+		head -c 4 /dev/zero
+	EOF
+	export REC_DIR REC_WORK
+	socat "UNIX-LISTEN:$SOCK,fork" "EXEC:bash $rec" &
+	RECORDER_PID=$!
+	for _ in {1..50}; do
+		[ -S "$SOCK" ] && break
+		sleep 0.1
+	done
+	[ -S "$SOCK" ]
+	t set-option -t s @bridge_sock "$SOCK"
+}
+
+# frames -- every recorded ctl payload, NULs shown as spaces, one per line.
+frames() {
+	local f
+	for f in "$REC_DIR"/frame.*/payload; do
+		[ -e "$f" ] && tr '\0' ' ' <"$f" && echo
+	done
+}
+
+# await_frame <text> -- poll until some recorded payload contains <text>.
+await_frame() {
+	for _ in {1..30}; do
+		[[ $(frames) == *"$1"* ]] && return 0
+		sleep 0.2
+	done
+	[[ $(frames) == *"$1"* ]]
+}
+
+@test "a floating pane at the sidebar's edge of a mirror window forwards, not the sidebar" {
+	start_recorder
+	float=$(t new-pane -d -P -F '#{pane_id}' -t s:1 -x 50% -y 50% -X 0 -Y 0 'sleep 600') ||
+		skip "this tmux cannot create a floating pane"
 	t set-option -w -t s:1 @bridge_win 1
-	t set-option -p -t "$pane" @bridge_pane %9
+	t set-option -p -t "$float" @bridge_pane %9
+	t select-pane -t "$float"
+	attach 120 40
+	[ "$(t display-message -p -t s:1 '#{pane_id}')" = "$float" ]
+	b=$(base)
 	prefixed M-Left
-	prefixed M-Right
-	await width "$(base)"
+	await_frame "resize %9 L 5"
+	[ "$(base)" = "$b" ]
+	[ "$(width)" = "$b" ]
+}
+
+@test "a mirror window's edge pane resizes the sidebar, a non-edge pane forwards to the bridge" {
+	start_recorder
+	t split-window -d -h -t s:1
+	attach 120 40
+	t set-option -w -t s:1 @bridge_win 1
+	left=$(t list-panes -t s:1 -F '#{pane_id} #{pane_left}' | sort -k2 -n | head -n1 | cut -d' ' -f1)
+	right=$(t list-panes -t s:1 -F '#{pane_id} #{pane_left}' | sort -k2 -n | tail -n1 | cut -d' ' -f1)
+	t set-option -p -t "$left" @bridge_pane %8
+	t set-option -p -t "$right" @bridge_pane %9
+	b=$(base)
+	pw=$(t display-message -p -t "$right" '#{pane_width}')
+
+	# Non-edge (the right pane of a left sidebar): forwarded, nothing local moves.
+	t select-pane -t "$right"
+	prefixed M-Left
+	await_frame "resize %9 L 5"
+	[ "$(base)" = "$b" ]
+	[ "$(t display-message -p -t "$right" '#{pane_width}')" = "$pw" ]
+
+	# Edge pane: the sidebar moves globally, and nothing more is forwarded.
+	t select-pane -t "$left"
+	prefixed M-Left
+	await width $((b - 5))
+	[ "$(base)" = $((b - 5)) ]
+	[[ $(frames) != *"resize %8"* ]]
+}
+
+@test "a mouse edge drag's session-scoped width is promoted to the global one at drag end" {
+	t new-session -d -s other -x 100 -y 40 -c "$PWD"
+	t new-session -d -s mirror -x 100 -y 40 -c "$PWD"
+	t set-option -w -t "$(t list-windows -t mirror -F '#{window_id}' | head -n1)" @bridge_win 1
+	# Attach last: a command without a client runs in the most recently used
+	# session, as a real drag-end runs in the dragging client's.
+	attach 120 40
+	b=$(base)
+	# The shipped drag-end bind exists in the root table and runs the promoter.
+	cmd=$(t list-keys -T root MouseDragEnd1SideStatusBorder | sed -E 's/^.*MouseDragEnd1SideStatusBorder +//')
+	[[ $cmd == *'tmux-sidebar-resize'*' promote '* ]]
+	# What upstream's MouseDrag1SideStatusBorder does on every drag event.
+	new=$((b + 7))
+	t set-option -t s side-status-width "$new"
+	[ "$(t show-options -gv side-status-width)" = "$b" ]
+	[ "$(t display-message -p -t other '#{side-status-width}')" = "$b" ]
+	# The drag end.
+	t if-shell -F 1 "$cmd"
+	await base "$new"
+	[ -z "$(t show-options -v -t s side-status-width)" ]
+	[ "$(t display-message -p -t s '#{side-status-width}')" = "$new" ]
+	[ "$(t display-message -p -t other '#{side-status-width}')" = "$new" ]
+	[ "$(t display-message -p -t mirror '#{side-status-width}')" = "$new" ]
 }
 
 @test "a reflow keeps the keyboard width; a config reload returns to the default" {

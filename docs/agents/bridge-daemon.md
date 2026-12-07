@@ -814,7 +814,8 @@ and the racing close usually lands first); they extract the real hook from `TMUX
   `TestLocalParseMirrorArea`, `TestClientGeomsAndActivityRowsSidebarField` and
   `TestContentWidth`.
   **A width change needs no daemon-side nudge (#1360).** The keyboard sidebar
-  resize (`tmux-sidebar-resize`, `status-bar.md`) rewrites the global
+  resize and the mouse edge drag's drag-end promotion (`tmux-sidebar-resize`,
+  `status-bar.md`) rewrite the global
   `side-status-width` and clears session overrides (a mirror session inherits the
   same global); no hook fires for it. Producer -> consumer: `watchReveal`
   re-polls `clientViewsFormat` every tick and the sidebar field sits in the

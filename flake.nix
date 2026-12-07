@@ -3234,7 +3234,7 @@
             # reflow applies side-status to the session.
             sidebar-live-tests =
               pkgs.runCommand "sidebar-live-tests" {
-                nativeBuildInputs = [pkgs.bash pkgs.bats pkgs.coreutils pkgs.gnugrep pkgs.util-linux (mkTmux pkgs)];
+                nativeBuildInputs = [pkgs.bash pkgs.bats pkgs.coreutils pkgs.gnugrep pkgs.gnused pkgs.socat pkgs.util-linux (mkTmux pkgs)];
                 TMUX_BIN = "${tmuxConfig.tmux-wrapped}/bin/tmux";
                 LANG = "C.UTF-8";
                 LC_ALL = "C.UTF-8";
