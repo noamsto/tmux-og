@@ -137,9 +137,8 @@ func newSideRowPieces(base string) sideRowPieces {
 }
 
 // sideRow is one window's card: a framed box around its rows. A blank row follows
-// each card only when every card, at its tallest (five rows) plus the gap, fits
-// the pane with the pad row and one spare row (the list-marker header takes no row unless the list scrolls) (session_windows * 6 + 2 <= window_height);
-// otherwise the next card follows immediately. The frame takes the window's
+// each card only when the pane holds every card at its tallest plus the gap (see
+// the gap piece); otherwise the next card follows immediately. The frame takes the window's
 // crew colour when it has one (a mirror's @bridge_crew_color, else @crew_color
 // while an agent runs), otherwise @og_c_dim. The current window draws the heavy
 // frame (┏━┓ ┃ ┗━┛) in @thm_mauve, and its leading margin cell is a ▌ instead of
@@ -177,10 +176,8 @@ func newSideRowPieces(base string) sideRowPieces {
 // chip's glyphs. When width runs out model·tier drops whole before the name clips,
 // the badge is clipped (never dropped), the index never clips; on the bottom the age
 // drops first, then the repo is clipped down to a cell and an ellipsis, and the
-// host is clipped only when it alone exceeds the room. Every card is followed by a
-// blank unranged gap row when session_windows * 6 + 2 fits window_height (the +2 is
-// the pad row and one spare row). The rest
-// of this comment describes the plain card.
+// host is clipped only when it alone exceeds the room. The rest of this comment
+// describes the plain card.
 //
 // The window's index rides the top rule instead of a content row:
 // "╭──────── 3 ─╮". The rule is shortened by the index's cell width so its
@@ -386,8 +383,9 @@ func sideRow(current bool, parts *rowParts) string {
 
 	// A row gap follows each card when every card, at its tallest shape (five
 	// rows: a plain three-row card or a wrapped crew card) plus the gap, fits the
-	// pane with the pad row and one spare row (the list-marker header takes no row unless the list scrolls). It is the wrap gate's bound, so wrapping
-	// never overflows a gapped list. The gate reads window_height, but tmux sizes the
+	// pane: session_windows * 6 + 2 <= window_height, the +2 being the pad row and
+	// one spare row (the list-marker header takes no row unless the list scrolls).
+	// It is the wrap gate's bound, so wrapping never overflows a gapped list. The gate reads window_height, but tmux sizes the
 	// sidebar from the drawing client: it follows the latest client's height, so a
 	// shorter second client may scroll.
 	gap := parts.ref("gap", "#{?#{e|<=:#{e|+:#{e|*:#{session_windows},6},2},#{window_height}},#[nl],}")
