@@ -214,7 +214,7 @@ Press <kbd>prefix</kbd> then <kbd>C-Space</kbd> for the in-terminal cheatsheet.
 | <kbd>N</kbd> | New session (prompts for name) |
 | <kbd>x</kbd> | Kill pane — instant on an idle shell, confirm otherwise |
 | <kbd>&</kbd> | Kill window (confirm) |
-| <kbd>M-Up/Down/Left/Right</kbd> | Resize pane (repeatable); <kbd>M-Left</kbd>/<kbd>M-Right</kbd> from the pane touching the sidebar window list resize the sidebar by 5 columns |
+| <kbd>M-Up/Down/Left/Right</kbd> | Resize pane (repeatable); <kbd>M-Left</kbd>/<kbd>M-Right</kbd> from the pane touching the sidebar window list resize the sidebar by 5 columns, in a mirror session too; dragging the sidebar edge with the mouse sets the same global width |
 | <kbd>s</kbd> | Session picker |
 | <kbd>w</kbd> | Window picker |
 | <kbd>W</kbd> | Window wall — tiled live-preview grid of the same window list |
