@@ -532,7 +532,7 @@ func TestMultiPastePartialFailure(t *testing.T) {
 		r.refuseAt = 2
 		r.run(t)
 		msg := r.finalMsg(t).msg
-		if !strings.HasPrefix(msg, pasteDroppedMsg+"; ") || !strings.Contains(msg, "image 2 upload failed") || strings.Contains(msg, "left in the prompt") {
+		if !strings.HasPrefix(msg, pasteDroppedMsg+"; ") || !strings.Contains(msg, "image 2 upload failed") || !strings.HasSuffix(msg, " (prompt cleared; paste again)") || strings.Contains(msg, "left in the prompt") {
 			t.Errorf("message %q", msg)
 		}
 	})

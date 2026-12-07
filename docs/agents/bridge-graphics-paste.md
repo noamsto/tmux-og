@@ -545,7 +545,7 @@ carries the measured evidence.
     left in the prompt)`. When some images landed, a refused erase shows the
     dropped-input message with the failures and `(paths left in the prompt)`
     (`path` when one was inserted); a refused reinsert shows it with the
-    failures (the prompt is empty, so no suffix). When none landed, a
+    failures plus `(prompt cleared; paste again)`. When none landed, a
     refused erase keeps the failure message with the left-in-prompt suffix. Full success shows `image
     pasted` / `N images pasted`, plus `, skipped K unsupported file(s)` (shown
     as a failure-length message so it stays readable).

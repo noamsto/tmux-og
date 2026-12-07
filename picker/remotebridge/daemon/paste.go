@@ -473,7 +473,7 @@ func (h *pasteHandler) settle(remotePane string, r pasteResult, deliver func([]b
 		}
 		go out.say(pasteDroppedMsg + "; " + strings.TrimPrefix(r.msg, "tmux-og: ") + suffix)
 	case partial && reinsertRefused:
-		go out.say(pasteDroppedMsg + "; " + strings.TrimPrefix(r.msg, "tmux-og: "))
+		go out.say(pasteDroppedMsg + "; " + strings.TrimPrefix(r.msg, "tmux-og: ") + " (prompt cleared; paste again)")
 	case r.msg != "":
 		msg := r.msg
 		switch {
@@ -987,9 +987,15 @@ func fileImage(file string) clipboardImage {
 	}}
 }
 
-// readImageFile opens non-blocking so a FIFO swapped in after the extension
-// check cannot park the open, then judges the descriptor rather than the path.
+// readImageFile stats the path first so a device node is never opened, then
+// opens non-blocking so a FIFO swapped in after that stat cannot park the open;
+// the fstat on the descriptor closes the swap window.
 func readImageFile(file string) ([]byte, string, error) {
+	if pre, err := os.Stat(file); err != nil {
+		return nil, "", err
+	} else if !pre.Mode().IsRegular() {
+		return nil, "", fmt.Errorf("%s is not a regular file", path.Base(file))
+	}
 	f, err := os.OpenFile(file, os.O_RDONLY|syscall.O_NONBLOCK, 0) //nolint:gosec // a clipboard-named path, gated by image extension, regular-file check and content sniff
 	if err != nil {
 		return nil, "", err
