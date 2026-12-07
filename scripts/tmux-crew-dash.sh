@@ -65,6 +65,13 @@ SIDE_KEEP=80
 SIDE_PREF="$SIDE_PCT,$SIDE_MIN,$SIDE_MAX,$SIDE_KEEP"
 FLOAT_GROUP="${OG_FLOAT_GROUP_BIN:-@float_group@}"
 BRIDGE_CTL="${OG_BRIDGE_CTL_BIN:-@bridge_ctl@}"
+# A tmux-started pane takes its environment from the server, so the caller's CREW_SUPER
+# reaches `crew dash` only as an explicit -e. The relaunch runs in the user's shell,
+# which lacks it too; the value is pasted into that shell line, so it must be a plain name.
+super_env=()
+[[ -n ${CREW_SUPER:-} ]] && super_env=(-e "CREW_SUPER=$CREW_SUPER")
+super_relaunch=""
+[[ ${CREW_SUPER:-} =~ ^[A-Za-z0-9._-]+$ ]] && super_relaunch="env CREW_SUPER=$CREW_SUPER "
 
 detached=0
 side=0
@@ -192,6 +199,7 @@ open_side() {
 	local args=(split-window -h -l "$w" -t "$pane" -P -F '#{pane_id}')
 	((detached)) && args+=(-d)
 	[[ -z $cwd ]] || args+=(-c "${cwd//#/##}")
+	args+=("${super_env[@]}")
 	sid="$(tmux "${args[@]}" "exec crew dash$narrow" 2>/dev/null)"
 	[[ $sid == %* ]] || {
 		notify "could not open a side pane"
@@ -201,7 +209,7 @@ open_side() {
 	# The set-hook -R re-runs the window's layout hooks so the width guard re-checks the restored pane (tmux-remux restores no pane options).
 	tmux set-option -p -t "$sid" @pane_label "$SIDE_LABEL" \; \
 		set-option -p -t "$sid" @pane_pref_width "$SIDE_PREF" \; \
-		set-option -p -t "$sid" @remux_relaunch "tmux set -p @pane_label $SIDE_LABEL; tmux set -p @pane_pref_width $SIDE_PREF; tmux set-hook -R -t \"\$TMUX_PANE\" window-layout-changed; exec crew dash$narrow"
+		set-option -p -t "$sid" @remux_relaunch "tmux set -p @pane_label $SIDE_LABEL; tmux set -p @pane_pref_width $SIDE_PREF; tmux set-hook -R -t \"\$TMUX_PANE\" window-layout-changed; exec ${super_relaunch}crew dash$narrow"
 	((detached)) && tmux set-option -p -t "$sid" @pane_parent "$pane"
 	return 0
 }
@@ -275,6 +283,7 @@ args=(new-pane -t "$win" -x 96% -y 94% -X 2% -Y 3% -B heavy -P -F '#{pane_id}')
 # In a mirror window pane_current_path is the daemon renderer's cwd, not the user's.
 # -c is format-expanded, so a '#' in the path is doubled.
 [[ -n $bridge_win || -z $cwd ]] || args+=(-c "${cwd//#/##}")
+args+=("${super_env[@]}")
 
 id="$(tmux "${args[@]}" 'exec crew dash' 2>/dev/null)"
 [[ $id == %* ]] || {
