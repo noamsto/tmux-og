@@ -981,10 +981,10 @@ func TestPumpInputConnCloseMidUploadStillInjects(t *testing.T) {
 		extracted := make(chan struct{})
 		r := newPumpPasteRig(t, func(f *pasteFixture) {
 			f.h.probeClipboard = func() (clipboardProbe, bool, error) {
-				return clipboardProbe{ext: "png", extract: func() ([]byte, error) {
+				return oneImage("png", func() ([]byte, error) {
 					<-extracted
 					return []byte("png-bytes"), nil
-				}}, true, nil
+				}), true, nil
 			}
 		})
 		r.write(t, "\x16")

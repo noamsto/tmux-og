@@ -3780,8 +3780,8 @@ func pumpInput(conn net.Conn, remotePane string, send func(string), paste *paste
 				// A paste still in flight owns bytes only this goroutine may
 				// send: settle it through its ready and its final so the path,
 				// a failure's erase and the held input are not lost. This
-				// waits for the extract and the upload, so the return can
-				// block up to clipTimeout plus pasteTimeout.
+				// waits for every extract and upload, so the return can
+				// block up to N * (clipTimeout + pasteTimeout) for N images.
 				for paste != nil && paste.pumping() {
 					paste.settle(remotePane, <-paste.results(), deliver)
 				}

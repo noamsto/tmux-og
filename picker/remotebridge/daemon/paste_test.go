@@ -96,6 +96,14 @@ func TestImageTarget(t *testing.T) {
 	}
 }
 
+// oneImage is a probe offering a single image with a static ext hint.
+func oneImage(ext string, read func() ([]byte, error)) clipboardProbe {
+	return clipboardProbe{items: []clipboardImage{{ext: ext, extract: func() ([]byte, string, error) {
+		data, err := read()
+		return data, ext, err
+	}}}}
+}
+
 // pasteFixture wires a handler with fakes; every observable the async paste
 // goroutine produces arrives on a channel, so tests synchronize with it
 // instead of racing it. The test goroutine plays the pump: it alone calls
@@ -130,10 +138,7 @@ func newPasteFixture() *pasteFixture {
 			return f.uploadErr
 		},
 		probeClipboard: func() (clipboardProbe, bool, error) {
-			return clipboardProbe{
-				ext:     "png",
-				extract: func() ([]byte, error) { return []byte("png-bytes"), nil },
-			}, true, nil
+			return oneImage("png", func() ([]byte, error) { return []byte("png-bytes"), nil }), true, nil
 		},
 		procFor: func(string) (string, error) { return "claude", nil },
 		notify:  func(msg string) { f.notified <- msg },
@@ -664,17 +669,17 @@ func TestPasteFailuresNotifyAndSendNothing(t *testing.T) {
 	}{
 		{"bmp unsupported", func(f *pasteFixture) {
 			f.h.probeClipboard = func() (clipboardProbe, bool, error) {
-				return clipboardProbe{ext: "bmp", extract: func() ([]byte, error) { return []byte("b"), nil }}, true, nil
+				return oneImage("bmp", func() ([]byte, error) { return []byte("b"), nil }), true, nil
 			}
 		}, "not pasteable"},
 		{"extract error", func(f *pasteFixture) {
 			f.h.probeClipboard = func() (clipboardProbe, bool, error) {
-				return clipboardProbe{ext: "png", extract: func() ([]byte, error) { return nil, errors.New("xclip died") }}, true, nil
+				return oneImage("png", func() ([]byte, error) { return nil, errors.New("xclip died") }), true, nil
 			}
 		}, "clipboard image read failed"},
 		{"oversize", func(f *pasteFixture) {
 			f.h.probeClipboard = func() (clipboardProbe, bool, error) {
-				return clipboardProbe{ext: "png", extract: func() ([]byte, error) { return make([]byte, pasteMaxBytes+1), nil }}, true, nil
+				return oneImage("png", func() ([]byte, error) { return make([]byte, pasteMaxBytes+1), nil }), true, nil
 			}
 		}, "too large"},
 		{"generated path rejected", func(f *pasteFixture) {
@@ -987,8 +992,12 @@ func TestProbeClipboardImage(t *testing.T) {
 			}
 			t.Setenv("PATH", dir)
 			probe, ok, err := probeClipboardImage()
-			if ok != c.wantOK || probe.ext != c.wantExt {
-				t.Errorf("ok=%v ext=%q, want ok=%v ext=%q", ok, probe.ext, c.wantOK, c.wantExt)
+			gotExt := ""
+			if len(probe.items) > 0 {
+				gotExt = probe.items[0].ext
+			}
+			if ok != c.wantOK || gotExt != c.wantExt || (ok && len(probe.items) != 1) {
+				t.Errorf("ok=%v ext=%q items=%d, want ok=%v ext=%q", ok, gotExt, len(probe.items), c.wantOK, c.wantExt)
 			}
 			switch {
 			case c.wantErr == "" && err != nil:
@@ -1022,9 +1031,9 @@ func TestExtractOsascriptPNG(t *testing.T) {
 
 	t.Run("round trip", func(t *testing.T) {
 		write(t, "«data PNGf"+hex.EncodeToString(png)+"»")
-		got, err := probe(t).extract()
-		if err != nil || !bytes.Equal(got, png) {
-			t.Fatalf("extract = %x, %v; want %x", got, err, png)
+		got, ext, err := probe(t).items[0].extract()
+		if err != nil || ext != "png" || !bytes.Equal(got, png) {
+			t.Fatalf("extract = %x, %q, %v; want %x, png", got, ext, err, png)
 		}
 	})
 	t.Run("oversize rejected", func(t *testing.T) {

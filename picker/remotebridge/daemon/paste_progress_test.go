@@ -168,7 +168,7 @@ func TestPasteProgressReplacedOnFailureCancelAndRefusedSend(t *testing.T) {
 func TestPasteProgressStopsOnExtractFailure(t *testing.T) {
 	f, log, _ := progressFixture(nil)
 	f.h.probeClipboard = func() (clipboardProbe, bool, error) {
-		return clipboardProbe{ext: "png", extract: func() ([]byte, error) { return nil, errors.New("xclip died") }}, true, nil
+		return oneImage("png", func() ([]byte, error) { return nil, errors.New("xclip died") }), true, nil
 	}
 	f.h.handle("%1", []byte("\x16"))
 	awaitStatus(t, log, func(c statusCall) bool { return strings.Contains(c.msg, "read failed") })
@@ -185,11 +185,11 @@ func TestPasteClientLookupRunsAlongsideExtract(t *testing.T) {
 	})
 	extracting, finishExtract := make(chan struct{}), make(chan struct{})
 	f.h.probeClipboard = func() (clipboardProbe, bool, error) {
-		return clipboardProbe{ext: "png", extract: func() ([]byte, error) {
+		return oneImage("png", func() ([]byte, error) {
 			close(extracting)
 			<-finishExtract
 			return []byte("png-bytes"), nil
-		}}, true, nil
+		}), true, nil
 	}
 	f.h.clientFor = func() string {
 		select {

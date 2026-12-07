@@ -409,12 +409,14 @@ mechanism is in `picker/remotebridge/daemon/paste.go`; the design spec
 (`docs/superpowers/specs/2026-09-03-clipboard-image-paste-mirror-design.md`)
 carries the measured evidence.
 
-- **A paste is one byte.** `ctrl+v` delivers `0x16` on stdin and the agent
+- **A paste is one byte, however many images.** `ctrl+v` delivers `0x16` on stdin and the agent
   then reads the *system clipboard itself* — so in a mirror the byte reaches
   the remote and the remote clipboard (headless: absent) is read. The daemon
   intercepts the byte in `pumpInput`, the only component that is both local
   (can read the local clipboard) and holding the ssh `ControlMaster` (can
-  ship the bytes).
+  ship the bytes). The one byte can carry several images (see "Several
+  images" below); the agent never sees more than the paths typed into its
+  prompt.
 - **Gated and conservative, not a security boundary.** Interception fires
   only when the remote pane's `@bridge_proc` resolves (`manifest.ForCommand`,
   so `.x-wrapped` and `agent-host-*` names too) to an agent manifest whose
@@ -476,6 +478,79 @@ carries the measured evidence.
   extracted with `the clipboard as «class PNGf»` — a hex `«data PNGf…»`
   literal decoded in Go (read bounded at 2×`pasteMaxBytes`+overhead), so TIFF
   screenshots paste as `.png` with no temp file and no `pngpaste`.
+- **Several images (#1461).** One `ctrl+v` pastes every image the clipboard
+  holds: N paths, one space each, in clipboard order, in ONE insert. N=1 is the
+  old path byte for byte (`pasteInsert` is unchanged; the single image is the
+  N=1 case of the same code).
+  - *Sources and precedence.* **macOS:** when `clipboard info` lists
+    `«class furl»`, a JXA call (`osascript -l JavaScript`, `NSPasteboard` read
+    as `[NSURL]`, file URLs only) prints one POSIX path per line; image files
+    become items. Files go first because Finder can attach the file's icon as
+    TIFF, which the old probe would have pasted instead. A JXA *failure*
+    (error, timeout) falls through to the image-class probe; a JXA *success*
+    with no image file never does: the byte is forwarded with `no image among
+    N copied file(s)` (a copied PDF never pastes its icon). With no
+    `«class furl»` and an image class, several photos copied from
+    Preview/Photos are `pasteboardItems`: the probe returns today's one-item
+    probe plus an `expand` that runs in the paste goroutine (a JXA call counts
+    items carrying `public.png`/`public.tiff`/`public.jpeg`; with two or more,
+    item i is extracted as base64 PNG). A count of 1, or a JXA failure, pastes
+    the lone image exactly as before, so a text paste or a lone screenshot
+    still makes one `osascript` call. **Linux** (`xclip`, `wl-paste`): an
+    `image/*` target wins over `text/uri-list`, as before; else a
+    `text/uri-list` target is read (`xclip -t text/uri-list -o`, `wl-paste
+    --type text/uri-list`) and its `file://` entries become items (percent
+    decoded; CRLF/LF; `#` comments dropped). A uri-list with `file://` entries
+    but no image file notifies `no image among N copied file(s)`; one with no
+    `file://` entry (a copied link) is text: silent forward.
+  - *Files.* Extension (`png`/`jpg`/`jpeg`/`gif`/`webp`, case-insensitive) is
+    the gate before a file is touched; other entries are skipped and counted,
+    and only `file://` entries count on Linux. The read (async goroutine) needs
+    a regular file within `pasteMaxBytes`, and the bytes decide the type
+    (`http.DetectContentType`): a JPEG named `x.png` ships as `jpg`, a bmp/tiff/
+    heic is a per-image failure. The `«class furl»` JXA and the uri-list read
+    run in the synchronous probe on the pump, each bounded by `clipTimeout`
+    with bounded stdout (list: `pasteListLimit` 64 KiB).
+  - *Caps.* `pasteMaxImages = 10`; `pasteMaxBytes` = 8 MiB per image
+    (over it: that image fails, the rest go on); `pasteMaxTotalBytes` = 32 MiB
+    across the images read. More than 10 images, or a running total past 32
+    MiB, refuses the whole paste before any path is inserted, naming the cap.
+  - *Flow.* Reads are sequential in clipboard order (a failed or oversize image
+    is dropped and its reason collected); if none is left the reasons are shown
+    and nothing is inserted. Else one path per survivor, `ready{paths}`, ONE
+    insert (10 × ~57 bytes fits a single `send-keys` chunk), then sequential
+    uploads, each under its own `pasteTimeout` child of one cancelable parent. A
+    refused insert cancels them all. Worst case the hold lasts
+    N × (`clipTimeout` + `pasteTimeout`), about 70 s at 10 images; nothing
+    parallel, no per-image progress bar.
+  - *Partial failure.* The final names each failure
+    (`tmux-og: 3 of 4 images pasted; image 2 upload failed: …`, or `no images
+    pasted; …` when all fail) and appends `; skipped K unsupported file(s)`
+    for skipped entries. `settle` erases the whole insert (`0x7f` ×
+    `insertLen`) and, when some images landed, reinserts just those paths, on
+    the pump before the held-input replay, when nothing passed since the
+    insert. If something passed, the insert stays and the message ends `(failed
+    paths left in the prompt)` (some landed) or `(paths left in the prompt)`
+    (none, N>1); a lone failed image keeps `(path left in the prompt)`. A
+    refused erase shows the dropped-input message with `(path left in the
+    prompt)`; a refused reinsert shows it bare. Full success shows `image
+    pasted` / `N images pasted`, plus `, skipped K unsupported file(s)` (shown
+    as a failure-length message so it stays readable).
+  - *Back-to-back pastes* need no mechanism: a second `ctrl+v` during a paste is
+    held (`submitHold`, and the reading phase) and re-intercepted when the final
+    replays through `handle`, so the next paste starts after the first's insert
+    (pinned for two multi-image pastes).
+  - *Labels:* `reading clipboard image` / `reading N clipboard images`;
+    `uploading image (SIZE)` / `uploading image i/N (SIZE)`.
+  - *Unmeasured / platform notes.* The macOS JXA (file URLs, pasteboard items)
+    has not been run: this was built on a Linux host. The parse and fallback
+    logic is unit-tested with stubs; the JXA itself awaits a manual check on a
+    Mac. First use may raise a macOS TCC prompt (Files/Documents access) when a
+    copied file lives in a protected folder; a denied read is a per-image
+    failure. A Linux controller now needs the clipboard tool to offer
+    `text/uri-list` (xclip and wl-paste do; `wl-paste --list-types` /
+    `xclip -t TARGETS` show it) for copied files to paste; image data on the
+    clipboard needs nothing new.
 - **The paste scan survives frame splits.** `splitPasteDrops` matches
   `ESC[200~`/`ESC[201~` even when a marker straddles input frames: a partial
   match is carried in the handler's state, while the bytes themselves are
@@ -560,16 +635,17 @@ carries the measured evidence.
   lone ESC, incomplete escapes and `ctrl+v` are always held and every passed
   sequence leaves the scan at rest (`TestPassedInputLeavesPasteScanAtRest`).
   A conn close during a paste drains ready and final before `pumpInput`
-  returns (up to `clipTimeout` + `pasteTimeout`). Nothing is held past the
+  returns (up to N × (`clipTimeout` + `pasteTimeout`) for N images). Nothing is held past the
   upload's own bounds.
 - **A paste shows progress (#1007).** From the swallow until the upload ends, the
   paste goroutine paints `<spinner> reading clipboard image · 0.5s`, then
-  `<spinner> uploading image (1.2 MiB) · 1.5s`, as a local `display-message -c`
+  `<spinner> uploading image (1.2 MiB) · 1.5s` (for several images `reading N
+  clipboard images`, `uploading image 2/3 (1.2 MiB)`), as a local `display-message -c`
   refreshed every 250ms (`pasteTick`; one fork per tick, only while a paste
   runs). Each frame carries a ttl of four ticks, never `-d 0` (which persists
   until a keypress), so a dead daemon or a goroutine that never reports leaves a
   message that expires on its own. The ticker is joined before the terminal
-  message, so no frame paints over it: success shows `image pasted` for 1.5s,
+  message, so no frame paints over it: success shows `image pasted` (`N images pasted`) for 1.5s,
   every failure its usual message. Bytes sent are not shown: the upload is one
   `ssh` exec with no progress hook.
   **Client targeting:** the daemon cannot tell which client sent the byte, so
@@ -607,6 +683,8 @@ carries the measured evidence.
   which the agent's path regex excludes — oversize, timeout, unwritable
   remote dir, malformed reply, a dropped send while the bridge reconnects) is
   a local `display-message`, never a silent no-op and never a frozen pane.
+  With several images one bad image never sinks the others (see "Several
+  images" for the partial-failure wording); only a cap refuses the whole paste.
   Pass-through on a pane that might be an agent is visible too (see "Every
   pass-through on a possible agent pane says why"). Disabled entirely when the daemon
   has no ssh transport (`--test-local`), where `Config.PasteUpload` is nil.
