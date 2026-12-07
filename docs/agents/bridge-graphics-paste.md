@@ -487,28 +487,38 @@ carries the measured evidence.
     as `[NSURL]`, file URLs only) prints one POSIX path per line; image files
     become items. Files go first because Finder can attach the file's icon as
     TIFF, which the old probe would have pasted instead. A JXA *failure*
-    (error, timeout) falls through to the image-class probe; a JXA *success*
-    with no image file never does: the byte is forwarded with `no image among
+    (error, timeout) never falls through to the image-class probe: the byte
+    is forwarded with `copied file list unreadable: …`, and `«class furl»`
+    listed but an empty read forwards `copied file list is empty`. A JXA
+    *success* with no image file never falls through either: the byte is forwarded with `no image among
     N copied file(s)` (a copied PDF never pastes its icon). With no
     `«class furl»` and an image class, several photos copied from
     Preview/Photos are `pasteboardItems`: the probe returns today's one-item
     probe plus an `expand` that runs in the paste goroutine (a JXA call counts
     items carrying `public.png`/`public.tiff`/`public.jpeg`; with two or more,
     item i is extracted as base64 PNG). A count of 1, or a JXA failure, pastes
-    the lone image exactly as before, so a text paste or a lone screenshot
-    still makes one `osascript` call. **Linux** (`xclip`, `wl-paste`): an
+    the lone image as before. A text paste makes one `osascript` call; a lone
+    screenshot adds one JXA count call run beside its extract (three forks,
+    latency is the max, not the sum). **Linux** (`xclip`, `wl-paste`): an
     `image/*` target wins over `text/uri-list`, as before; else a
     `text/uri-list` target is read (`xclip -t text/uri-list -o`, `wl-paste
     --type text/uri-list`) and its `file://` entries become items (percent
     decoded; CRLF/LF; `#` comments dropped). A uri-list with `file://` entries
     but no image file notifies `no image among N copied file(s)`; one with no
-    `file://` entry (a copied link) is text: silent forward.
+    `file://` entry (a copied link) is text: silent forward, as is an empty
+    uri-list. A uri-list read *failure* forwards `copied file list
+    unreadable: …`.
   - *Files.* Extension (`png`/`jpg`/`jpeg`/`gif`/`webp`, case-insensitive) is
     the gate before a file is touched; other entries are skipped and counted,
     and only `file://` entries count on Linux. The read (async goroutine) needs
     a regular file within `pasteMaxBytes`, and the bytes decide the type
-    (`http.DetectContentType`): a JPEG named `x.png` ships as `jpg`, a bmp/tiff/
-    heic is a per-image failure. The `«class furl»` JXA and the uri-list read
+    (`http.DetectContentType`): a JPEG named `x.png` ships as `jpg`; bmp/tiff/
+    heic *bytes* behind an allowed extension are a per-image failure, while a
+    `.heic`/`.bmp` *name* is skipped and never read. The open is
+    `O_NONBLOCK` and the regular-file check runs on the descriptor, and the
+    whole open+read is raced against `clipTimeout` (a FIFO swapped in, a
+    stalled sshfs/NFS): a timeout is the per-image failure `NAME: read timed
+    out after 2s`. The `«class furl»` JXA and the uri-list read
     run in the synchronous probe on the pump, each bounded by `clipTimeout`
     with bounded stdout (list: `pasteListLimit` 64 KiB).
   - *Caps.* `pasteMaxImages = 10`; `pasteMaxBytes` = 8 MiB per image
@@ -531,9 +541,12 @@ carries the measured evidence.
     the pump before the held-input replay, when nothing passed since the
     insert. If something passed, the insert stays and the message ends `(failed
     paths left in the prompt)` (some landed) or `(paths left in the prompt)`
-    (none, N>1); a lone failed image keeps `(path left in the prompt)`. A
-    refused erase shows the dropped-input message with `(path left in the
-    prompt)`; a refused reinsert shows it bare. Full success shows `image
+    (none, more than one path inserted); a lone failed image keeps `(path
+    left in the prompt)`. When some images landed, a refused erase shows the
+    dropped-input message with the failures and `(paths left in the prompt)`
+    (`path` when one was inserted); a refused reinsert shows it with the
+    failures (the prompt is empty, so no suffix). When none landed, a
+    refused erase keeps the failure message with the left-in-prompt suffix. Full success shows `image
     pasted` / `N images pasted`, plus `, skipped K unsupported file(s)` (shown
     as a failure-length message so it stays readable).
   - *Back-to-back pastes* need no mechanism: a second `ctrl+v` during a paste is
@@ -561,8 +574,11 @@ carries the measured evidence.
   Before #938 a split `ESC[201~` left the scan stuck "inside a paste" and
   silently forwarded every later `ctrl+v` on that pane until the next text
   paste.
-- **Only the TARGETS probe runs on the input pump.** It has to — it decides
-  forward-vs-swallow — and it is bounded (`clipTimeout`, one fork per tool).
+- **Only the clipboard probe runs on the input pump:** the TARGETS listing
+  plus, when offered, the copied-file list read (`«class furl»` JXA /
+  `text/uri-list`), each a fork bounded by `clipTimeout` (so a Linux host
+  with both tools can block the pump up to 4 × `clipTimeout` on a wedged
+  owner; known, deferred). It has to — it decides forward-vs-swallow.
   Everything after a swallow (extracting the bytes, capping at 8 MiB,
   uploading over the daemon's ControlMaster with a 5s timeout) runs async in a
   goroutine, so a slow transfer or a wedged clipboard owner never freezes the
@@ -595,9 +611,9 @@ carries the measured evidence.
 - **The path goes in as soon as the bytes are read; only submission waits for
   the upload (#1158).** The paste goroutine never holds an input lock, and the
   hold has two phases, both on the pane's pump goroutine:
-  - *Reading* (swallow until both the clipboard extract and the client lookup
-    have returned — run side by side, each bounded by `clipTimeout`; a few ms in
-    practice): plain
+  - *Reading* (swallow until every image is read and the client lookup has
+    returned, the lookup run beside the reads; each clipboard read is bounded
+    by `clipTimeout`, and so is a copied file read; a few ms in practice): plain
     text (printable ASCII and UTF-8) is forwarded at once, and the first byte
     that is not plain text and everything after it is held. This keeps the
     insertion point where the user pressed `ctrl+v`.

@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/noamsto/tmux-og/controlmode"
@@ -466,9 +467,13 @@ func (h *pasteHandler) settle(remotePane string, r pasteResult, deliver func([]b
 	case r.ok:
 		go out.say(r.msg)
 	case partial && eraseRefused:
-		go out.say(pasteDroppedMsg + " (path left in the prompt)")
+		suffix := " (paths left in the prompt)"
+		if len(h.paths) == 1 {
+			suffix = " (path left in the prompt)"
+		}
+		go out.say(pasteDroppedMsg + "; " + strings.TrimPrefix(r.msg, "tmux-og: ") + suffix)
 	case partial && reinsertRefused:
-		go out.say(pasteDroppedMsg)
+		go out.say(pasteDroppedMsg + "; " + strings.TrimPrefix(r.msg, "tmux-og: "))
 	case r.msg != "":
 		msg := r.msg
 		switch {
@@ -963,48 +968,75 @@ var sniffedImageExt = map[string]string{
 // so a JPEG named x.png ships as jpg and a bmp named x.png is refused.
 func fileImage(file string) clipboardImage {
 	return clipboardImage{extract: func() ([]byte, string, error) {
-		info, err := os.Stat(file)
-		if err != nil {
-			return nil, "", err
+		type result struct {
+			data []byte
+			ext  string
+			err  error
 		}
-		if !info.Mode().IsRegular() {
-			return nil, "", fmt.Errorf("%s is not a regular file", path.Base(file))
+		ch := make(chan result, 1)
+		go func() {
+			data, ext, err := readImageFile(file)
+			ch <- result{data, ext, err}
+		}()
+		select {
+		case r := <-ch:
+			return r.data, r.ext, r.err
+		case <-time.After(clipTimeout):
+			return nil, "", fmt.Errorf("%s: read timed out after %s", path.Base(file), clipTimeout)
 		}
-		if info.Size() > pasteMaxBytes {
-			return nil, "", fmt.Errorf("%s exceeds the %d MiB cap", path.Base(file), pasteMaxBytes>>20)
-		}
-		f, err := os.Open(file) //nolint:gosec // a clipboard-named path, gated by image extension, regular-file check and content sniff
-		if err != nil {
-			return nil, "", err
-		}
-		defer func() { _ = f.Close() }()
-		data, err := io.ReadAll(io.LimitReader(f, pasteMaxBytes+1))
-		if err != nil {
-			return nil, "", err
-		}
-		if len(data) > pasteMaxBytes {
-			return nil, "", fmt.Errorf("%s exceeds the %d MiB cap", path.Base(file), pasteMaxBytes>>20)
-		}
-		ext, ok := sniffedImageExt[http.DetectContentType(data)]
-		if !ok {
-			return nil, "", fmt.Errorf("%s is not a png, jpeg, gif or webp image", path.Base(file))
-		}
-		return data, ext, nil
 	}}
 }
 
+// readImageFile opens non-blocking so a FIFO swapped in after the extension
+// check cannot park the open, then judges the descriptor rather than the path.
+func readImageFile(file string) ([]byte, string, error) {
+	f, err := os.OpenFile(file, os.O_RDONLY|syscall.O_NONBLOCK, 0) //nolint:gosec // a clipboard-named path, gated by image extension, regular-file check and content sniff
+	if err != nil {
+		return nil, "", err
+	}
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, "", err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, "", fmt.Errorf("%s is not a regular file", path.Base(file))
+	}
+	if info.Size() > pasteMaxBytes {
+		return nil, "", fmt.Errorf("%s exceeds the %d MiB cap", path.Base(file), pasteMaxBytes>>20)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, pasteMaxBytes+1))
+	if err != nil {
+		return nil, "", err
+	}
+	if len(data) > pasteMaxBytes {
+		return nil, "", fmt.Errorf("%s exceeds the %d MiB cap", path.Base(file), pasteMaxBytes>>20)
+	}
+	ext, ok := sniffedImageExt[http.DetectContentType(data)]
+	if !ok {
+		return nil, "", fmt.Errorf("%s is not a png, jpeg, gif or webp image", path.Base(file))
+	}
+	return data, ext, nil
+}
+
 // probeFiles turns a tool's copied files into a probe. found is false when the
-// listing names no files or the read failed, so the caller carries on with the
-// image targets. A file list with no usable image is an error carrying the
-// forward notice, unless refuseEmpty is false (an unsupported image target is
+// listing names no files, so the caller carries on with the image targets. A
+// failed read, a macOS file class that lists nothing, and a file list with no
+// usable image are errors carrying the forward notice, unless refuseEmpty is false (an unsupported image target is
 // on offer and speaks for itself).
 func probeFiles(tool clipboardTool, listing string, refuseEmpty bool) (probe clipboardProbe, found bool, err error) {
 	if tool.files == nil {
 		return clipboardProbe{}, false, nil
 	}
 	paths, skipped, readErr := tool.files(tool, listing)
-	if readErr != nil || len(paths)+skipped == 0 {
-		return clipboardProbe{}, false, nil //nolint:nilerr // a failed file read falls through to the image targets
+	if readErr != nil {
+		return clipboardProbe{}, true, fmt.Errorf("copied file list unreadable: %w", readErr)
+	}
+	if len(paths)+skipped == 0 {
+		if tool.filesFirst && strings.Contains(listing, osascriptFileClass) {
+			return clipboardProbe{}, true, errors.New("copied file list is empty")
+		}
+		return clipboardProbe{}, false, nil
 	}
 	if len(paths) == 0 {
 		if !refuseEmpty {

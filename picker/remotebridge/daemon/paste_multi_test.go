@@ -12,7 +12,9 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
+	"time"
 )
 
 func TestParseURIList(t *testing.T) {
@@ -253,13 +255,19 @@ func TestProbeClipboardFiles(t *testing.T) {
 			t.Fatalf("ok=%v err=%v, want a silent forward", ok, err)
 		}
 	})
-	t.Run("uri-list read failure falls back to the listing verdict", func(t *testing.T) {
+	t.Run("uri-list read failure forwards with a notice", func(t *testing.T) {
 		_, ok, _, err := probe(t, map[string][]argvRule{"xclip": {
 			{glob: "*TARGETS*", body: "text/uri-list\n"},
 			{glob: "*text/uri-list*", fail: true},
 		}})
+		if ok || err == nil || !strings.HasPrefix(err.Error(), "copied file list unreadable: ") {
+			t.Fatalf("ok=%v err=%v, want the unreadable-list notice", ok, err)
+		}
+	})
+	t.Run("empty uri-list stays a silent text forward", func(t *testing.T) {
+		_, ok, _, err := probe(t, xclip("text/uri-list\n", ""))
 		if ok || err != nil {
-			t.Fatalf("ok=%v err=%v, want ok=false and no error as for any listing that offered no image", ok, err)
+			t.Fatalf("ok=%v err=%v", ok, err)
 		}
 	})
 	t.Run("unsupported image target outranks a file-less uri-list verdict", func(t *testing.T) {
@@ -283,11 +291,18 @@ func TestProbeClipboardFiles(t *testing.T) {
 			t.Fatalf("ok=%v err=%v items=%d", ok, err, len(p.items))
 		}
 	})
-	t.Run("osascript file script failure falls back to the image class", func(t *testing.T) {
+	t.Run("osascript file script failure never falls to the image class", func(t *testing.T) {
 		p, ok, _, err := probe(t, osa("«class furl», 10, «class PNGf», 5",
 			argvRule{glob: "*NSURL*", fail: true}))
-		if !ok || err != nil || len(p.items) != 1 || p.items[0].ext != "png" || p.expand != nil {
-			t.Fatalf("ok=%v err=%v items=%d expand=%v", ok, err, len(p.items), p.expand != nil)
+		if ok || err == nil || !strings.HasPrefix(err.Error(), "copied file list unreadable: ") || len(p.items) != 0 {
+			t.Fatalf("ok=%v err=%v items=%d", ok, err, len(p.items))
+		}
+	})
+	t.Run("osascript empty file list is an error", func(t *testing.T) {
+		p, ok, _, err := probe(t, osa("«class furl», 10, «class PNGf», 5",
+			argvRule{glob: "*NSURL*", body: ""}))
+		if ok || err == nil || err.Error() != "copied file list is empty" || len(p.items) != 0 {
+			t.Fatalf("ok=%v err=%v items=%d", ok, err, len(p.items))
 		}
 	})
 
@@ -506,10 +521,41 @@ func TestMultiPastePartialFailure(t *testing.T) {
 		r.failData["img2"] = true
 		r.refuseAt = 1
 		r.run(t)
-		if msg := r.finalMsg(t).msg; msg != pasteDroppedMsg+" (path left in the prompt)" {
+		msg := r.finalMsg(t).msg
+		if !strings.HasPrefix(msg, pasteDroppedMsg+"; ") || !strings.Contains(msg, "image 2 upload failed") || !strings.HasSuffix(msg, " (paths left in the prompt)") {
 			t.Errorf("message %q", msg)
 		}
 	})
+	t.Run("a refused reinsert names the failures", func(t *testing.T) {
+		r := newMultiRig(t, pngProbe("img1", "img2", "img3"))
+		r.failData["img2"] = true
+		r.refuseAt = 2
+		r.run(t)
+		msg := r.finalMsg(t).msg
+		if !strings.HasPrefix(msg, pasteDroppedMsg+"; ") || !strings.Contains(msg, "image 2 upload failed") || strings.Contains(msg, "left in the prompt") {
+			t.Errorf("message %q", msg)
+		}
+	})
+}
+
+func TestFileImageFIFOIsRefusedPromptly(t *testing.T) {
+	fifo := filepath.Join(t.TempDir(), "x.png")
+	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, _, err := fileImage(fifo).extract()
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err == nil || !strings.Contains(err.Error(), "not a regular file") {
+			t.Fatalf("err = %v", err)
+		}
+	case <-time.After(clipTimeout / 2):
+		t.Fatal("extract hung on a FIFO")
+	}
 }
 
 func TestMultiPasteReadFailureKeepsTheRest(t *testing.T) {
