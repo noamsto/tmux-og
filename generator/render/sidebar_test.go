@@ -22,6 +22,8 @@ const (
 	prIcon = ""
 	// nerd: nf-md-ruler (zoom marker as drawn by the bar)
 	cfgWidth = 40
+	// fixtureHeight is the window height of the default fixture.
+	fixtureHeight = 10
 	// innerWidth is the content width a card's box holds at cfgWidth.
 	innerWidth = cfgWidth - 6
 )
@@ -44,7 +46,10 @@ func newSideFixture(t *testing.T) *sideFixture {
 	if err := os.Mkdir(sessDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	run("new-session", "-d", "-s", "side", "-c", sessDir, "-n", "SENTINELNAME")
+	// A short pane keeps the gap row and the title wrap off (they need
+	// session_windows * 6 + 2 rows; the +2 is the pad row and one spare); tests of those set a height.
+	run("new-session", "-d", "-x", "80", "-y", strconv.Itoa(fixtureHeight), "-s", "side", "-c", sessDir, "-n", "SENTINELNAME")
+	run("set-option", "-g", "default-size", "80x"+strconv.Itoa(fixtureHeight))
 	run("new-window", "-d", "-t", "side:", "-n", "SENTINELNAME")
 	run("new-window", "-d", "-t", "side:", "-n", "SENTINELNAME")
 	if !strings.Contains(run("show-options", "-g"), "side-status-width") {
@@ -96,6 +101,7 @@ func newSideFixture(t *testing.T) *sideFixture {
 // frame stripped (their #[…] styles kept).
 type sideEntry struct {
 	idx  int
+	gap  int // blank unranged rows right after the card
 	raw  []string
 	rows []string
 }
@@ -157,6 +163,10 @@ func (f *sideFixture) entries(t *testing.T) []sideEntry {
 	out := make([]sideEntry, 0, len(parts))
 	for _, row := range parts[:len(parts)-1] {
 		m := rangeRe.FindStringSubmatch(row)
+		if m == nil && row == "" && len(out) > 0 {
+			out[len(out)-1].gap++
+			continue
+		}
 		if m == nil {
 			t.Fatalf("row carries no window range: %q", row)
 		}
@@ -179,6 +189,9 @@ func (f *sideFixture) entries(t *testing.T) []sideEntry {
 		}
 	}
 	for _, e := range out {
+		if e.gap > 1 {
+			t.Fatalf("window %d is followed by %d gap rows, want at most 1", e.idx, e.gap)
+		}
 		if len(e.rows) < 1 || len(e.rows) > 3 || len(e.raw) != len(e.rows)+2 {
 			t.Fatalf("window %d draws %d rows (%d content), want top, 1 to 3 content, bottom: %q", e.idx, len(e.raw), len(e.rows), e.raw)
 		}
@@ -230,6 +243,15 @@ func (f *sideFixture) titles(t *testing.T) []string {
 		out = append(out, l[len(l)-1])
 	}
 	return out
+}
+
+// height resizes every window to n rows, so the format's #{window_height} (the
+// gap and wrap gate) is n.
+func (f *sideFixture) height(n int) {
+	f.run("set-option", "-g", "default-size", "80x"+strconv.Itoa(n))
+	for id := range strings.FieldsSeq(f.run("list-windows", "-a", "-F", "#{window_id}")) {
+		f.run("resize-window", "-t", id, "-y", strconv.Itoa(n))
+	}
 }
 
 // plainWindow strips window idx of every line-1 segment the fixture stamps.
@@ -1701,23 +1723,43 @@ func TestSideStatusRowIndexOnTopBorder(t *testing.T) {
 	}
 }
 
-// Bytes and calls of format expansion tmux may do for the row on the crew
-// fixture. tmux abandons an expansion past 100 ms (FORMAT_TIME_LIMIT) and the
-// rest of the row expands to nothing; time is not deterministic, so bytes and
-// the number of expansions (about 0.5-1 us each) stand in for it. main at
-// 68b1955c was 418 KB, 1301 expansions and ~2.3 ms per expansion of the row
-// (Linux, raw tmux); this is 159 KB, 821 and ~1.07 ms. Pieces behind #{E:}
-// stop each ancestor re-scanning its whole text; never #{w:} a content row.
+// Bytes and calls of format expansion tmux may do for the row on the worst-case
+// fixture: every window a crew card (a local worker with a chip and a long title,
+// a placed mirror with host and chip, a second local worker), on a pane tall
+// enough for the gap and the title wrap. tmux abandons an expansion past 100 ms
+// (FORMAT_TIME_LIMIT) and the rest of the row expands to nothing; time is not
+// deterministic, so bytes and the number of expansions (about 0.5-1 us each)
+// stand in for it. main at 68b1955c was 418 KB, 1301 expansions and ~2.3 ms per
+// expansion of the row (Linux, raw tmux) on a three-window fixture of plain
+// cards (about 309 expansions a card); a crew card costs about 1280 (the borders
+// measure the badge, repo and host widths, and the wrapped title adds rows), so
+// this worst case is 366 KB and 3832 expansions. Pieces behind #{E:} stop each
+// ancestor re-scanning its whole text; never #{w:} a content row.
 const (
-	sideRowExpansionBudget = 200_000
-	sideRowExpansionCalls  = 1_050
+	sideRowExpansionBudget = 385_000
+	sideRowExpansionCalls  = 4_050
 )
 
 // tmux -v logs every format it expands ("#  expanding format: <template>") on
 // stdout ahead of the result, so summing the templates counts the work done.
 func TestSideStatusRowExpansionBudget(t *testing.T) {
 	f := newSideFixture(t)
+	// Every window is a crew card: 0 a local worker with a chip and a long title, 1
+	// the placed mirror (host) with a chip, 2 a second local worker.
 	f.crewWorker()
+	f.crewMirror()
+	for _, idx := range []string{"0", "1", "2"} {
+		f.stampChip(idx, "123")
+		f.setW(idx, "@window_label_rest_long", " "+strings.Repeat("title ", 10))
+	}
+	for k, v := range map[string]string{
+		"@crew_phase": "review", "@crew_phase_step": "5/6", "@crew_ac": "7/7",
+		"@crew_model_short": "neon", "@crew_tier": "std",
+		"@window_icon_display": "X", "@window_claude_ago": "3m",
+	} {
+		f.setW("2", k, v)
+	}
+	f.height(40)
 	got, calls := 0, 0
 	for line := range strings.SplitSeq(f.run("display-message", "-v", "-p", "-t", "side:", f.row), "\n") {
 		if !strings.HasPrefix(line, "#") {

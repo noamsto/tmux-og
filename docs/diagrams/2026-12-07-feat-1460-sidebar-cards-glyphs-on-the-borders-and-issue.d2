@@ -1,0 +1,15 @@
+direction: down
+crew: dispatcher stamps {
+  s: "@crew_phase / _step / _alert / _summary\n@crew_model_short / @crew_tier\n@window_claude_ago"
+}
+row: "generator/render/sidebar.go sideRow" {
+  trule: "top rule: index only"
+  l1: "line 1: codename, model·tier, repo, host, id, chip"
+  l2: "line 2: icons, age, gauge, phase"
+  l3: "line 3: title (clipped)"
+  brule: "bottom rule: plain"
+}
+crew.s -> row.l2
+row.trule -> row.l1 -> row.l2 -> row.l3 -> row.brule
+gap: "no gap between cards; 5 rows per card" {style.stroke: red}
+row.brule -> gap
