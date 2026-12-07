@@ -523,8 +523,16 @@
       text = "#{&&:#{e|<=:#{e|+:#{e|*:#{session_windows},6},2},#{window_height}},#{&&:#{e|>:#{e|-:#{side-status-width},7},1},#{e|>:#{w:#{E:@og_side_row_ttl}},#{e|-:#{side-status-width},7}}}}";
     }
     {
+      name = "tprobe";
+      text = "#{=/#{e|+:#{e|-:#{side-status-width},7},1}:#{E:@og_side_row_ttl}}";
+    }
+    {
+      name = "tcut";
+      text = "#{s/§//:#{s/ [^ §]*§//:#{E:@og_side_row_tprobe}§}}";
+    }
+    {
       name = "ta";
-      text = "#{=/#{e|-:#{side-status-width},7}:#{E:@og_side_row_ttl}}";
+      text = "#{?#{&&:#{e|<=:#{w:#{E:@og_side_row_tcut}},#{e|-:#{side-status-width},7}},#{!:#{m/r:[^ ]{#{e|+:#{e|-:#{side-status-width},7},1}#},#{E:@og_side_row_ttl}}}},#{E:@og_side_row_tcut},#{=/#{e|-:#{side-status-width},7}:#{E:@og_side_row_tprobe}}}";
     }
     {
       name = "tk";
@@ -536,7 +544,7 @@
     }
     {
       name = "trowb";
-      text = "#[fg=#{@thm_subtext_0}#,bg=#{@thm_bg}]#{=/-#{E:@og_side_row_tk}:#{E:@og_side_row_ttl}}";
+      text = "#[fg=#{@thm_subtext_0}#,bg=#{@thm_bg}]#{s/^ +//:#{=/-#{E:@og_side_row_tk}:#{E:@og_side_row_ttl}}}";
     }
     {
       name = "line1n";
@@ -612,7 +620,7 @@
     }
     {
       name = "trowb_cur";
-      text = "#[fg=#{@thm_mauve}#,bg=#{@thm_bg}#,bold]#{=/-#{E:@og_side_row_tk}:#{E:@og_side_row_ttl}}";
+      text = "#[fg=#{@thm_mauve}#,bg=#{@thm_bg}#,bold]#{s/^ +//:#{=/-#{E:@og_side_row_tk}:#{E:@og_side_row_ttl}}}";
     }
     {
       name = "line1n_cur";

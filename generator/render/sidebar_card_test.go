@@ -341,3 +341,56 @@ func TestSideStatusCardTwoRowMirrorUnchanged(t *testing.T) {
 		t.Errorf("two-row card top rule carries identity: %q", top)
 	}
 }
+
+// A wrapped title breaks at a word boundary: the first row ends on the last
+// whole word that fits and the second starts at the next, so "prdash" and
+// "window" are not split across rows. A word longer than a row is still cut hard,
+// and a wide glyph or emoji never pushes a row past the card.
+func TestSideStatusCardTitleWrapsAtWords(t *testing.T) {
+	f := newSideFixture(t)
+	f.crewWorker()
+	f.setWidth(41)
+	f.height(40)
+	long := strings.Repeat("x", 40)
+	for _, c := range []struct {
+		title, a, b string
+	}{
+		{"crew-dash: polish Budget tab to prdash standard, show harness icons", "crew-dash: polish Budget tab to", "prdash standard, show harness icon…"},
+		{"picker: fix mirrored-session window names and paths, drop noisy actions", "picker: fix mirrored-session", "window names and paths, drop noisy…"},
+		{"alpha beta gamma delta epsilon zeta eta theta", "alpha beta gamma delta epsilon", "zeta eta theta"},
+		{"alpha beta gamma delta epsilon  zeta", "alpha beta gamma delta epsilon", "zeta"},
+		{"alpha beta gamma delta epsilon zeta", "alpha beta gamma delta epsilon", "zeta"},
+		{"alpha beta gamma delta epsilon zetaeta", "alpha beta gamma delta epsilon", "zetaeta"},
+		{"ab " + long + " tail", "ab " + strings.Repeat("x", 31), strings.Repeat("x", 9) + " tail"},
+		{"界界界界界界界界界界 界界界界界界界界界界 界界界界界", "界界界界界界界界界界", "界界界界界界界界界界 界界界界界"},
+	} {
+		f.setW("0", "@window_label_rest_long", " "+c.title)
+		rows := f.entry(t, 0)
+		if len(rows) != 3 {
+			t.Fatalf("title %q draws %d rows: %q", c.title, len(rows), rows)
+		}
+		if got := strings.TrimRight(plain(rows[1]), " "); got != c.a {
+			t.Errorf("title %q row 1 = %q, want %q", c.title, got, c.a)
+		}
+		if got := strings.TrimRight(plain(rows[2]), " "); got != c.b {
+			t.Errorf("title %q row 2 = %q, want %q", c.title, got, c.b)
+		}
+		for _, raw := range f.entryOf(t, 0).raw {
+			if n := cells(plain(raw)); n != 40 {
+				t.Errorf("title %q: row is %d cells, want 40: %q", c.title, n, plain(raw))
+			}
+		}
+	}
+}
+
+// cells is the display width of s, counting East Asian wide glyphs as two.
+func cells(s string) int {
+	n := 0
+	for _, r := range s {
+		n++
+		if r >= 0x2E80 && r <= 0xD7FF {
+			n++
+		}
+	}
+	return n
+}
