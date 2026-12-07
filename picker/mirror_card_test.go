@@ -164,7 +164,7 @@ func TestCardDoesNotShrinkAcrossReloads(t *testing.T) {
 	}
 	m := sessionPreviewModel("proj")
 	m.height = 60
-	var counts []int
+	counts := make([]int, 0, 2)
 	var last previewMsg
 	for _, k := range []int{2, 8} {
 		n = k
