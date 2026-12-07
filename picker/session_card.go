@@ -249,9 +249,7 @@ func cardAge(now, ts int64) string {
 	return strconv.Itoa(int(d/(24*time.Hour))) + "d"
 }
 
-// renderSessionCard draws the 3-band session preview card at width×height cells.
-// Every untrusted string passes probekit.SanitizeStatusText or stripStringEscapes
-// before it is sized or coloured, and every emitted line is clamped to width.
+// renderSessionCard draws the session preview card (header + window roster) at width×height cells; height is a cap, never padded to. Every untrusted string passes probekit.SanitizeStatusText before it is sized or coloured, and every emitted line is clamped to width.
 func renderSessionCard(c sessionCard, opts map[string]string, theme string, width, height int, now int64) string {
 	if width <= 0 {
 		return ""

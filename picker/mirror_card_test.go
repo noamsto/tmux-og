@@ -157,23 +157,30 @@ func TestCardDoesNotShrinkAcrossReloads(t *testing.T) {
 	}
 	orig := cardRun
 	t.Cleanup(func() { cardRun = orig })
+	n := 2
 	cardRun = func(argv []string) ([]byte, error) {
 		sep := argv[slices.IndexFunc(argv, func(a string) bool { return strings.HasPrefix(a, "@@og-card-") })]
-		return []byte(strings.Join(rows, "\n") + "\n" + sep + "\n/p"), nil
+		return []byte(strings.Join(rows[:n], "\n") + "\n" + sep + "\n/p"), nil
 	}
 	m := sessionPreviewModel("proj")
 	m.height = 60
 	var counts []int
-	for range 2 {
+	var last previewMsg
+	for _, k := range []int{2, 8} {
+		n = k
 		pm, ok := m.loadPreviewCmd()().(previewMsg)
 		if !ok {
 			t.Fatal("not a previewMsg")
 		}
 		counts = append(counts, pm.rows)
+		last = pm
 		mm, _ := m.Update(pm)
 		m = mm.(tuiModel)
 	}
-	if counts[0] != counts[1] || counts[0] < 8 {
-		t.Errorf("card rows changed across reloads: %v", counts)
+	if counts[1] <= counts[0] {
+		t.Errorf("card must grow when windows are added: %v", counts)
+	}
+	if strings.Contains(last.content, "more window") {
+		t.Errorf("grown card still truncates the roster:\n%s", last.content)
 	}
 }
