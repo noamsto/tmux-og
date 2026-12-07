@@ -1,0 +1,13 @@
+direction: down
+rows: "tmux list-panes -F windowsFormat\n(session_card.go sessionCardArgv)"
+parse: "parseSessionCard / windowsFromRows\nw.name = local #{window_name}\nw.bridgeName = @window_bridge_name"
+card: "renderSessionCard (session_card.go)" {
+  win: "Window column <- w.name\n(automatic-rename: local cwd 'nix-config')"
+  br: "Remote column <- bridgeName"
+  pane: "Band 3: Active pane\nraw capture-pane tail"
+}
+paths: "tui.go session/window list\nshortPath ~ only vs LOCAL HOME"
+load: "loadPreviewCmd\nheight = previewHeight() (ratio split, fixed)"
+rows -> parse -> card
+paths -> parse: "remote path /home/.. stays absolute"
+load -> card
