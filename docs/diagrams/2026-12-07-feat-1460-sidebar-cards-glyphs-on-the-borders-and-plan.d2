@@ -3,13 +3,13 @@ crew: dispatcher stamps {
   s: "@crew_* and @window_claude_ago"
 }
 row: "sideRow crewAny arm (sidebar.go, sidebar_crew.go)" {
-  top: "top rule: codename · model·tier | #id chip | index (NEW)" {style.stroke: green}
+  trule: "top rule: codename · model·tier | #id chip | index (NEW)" {style.stroke: green}
   l1: "line 1: live state only (NEW)" {style.stroke: green}
   l2: "line 2: title, wraps on a tall pane (NEW)" {style.stroke: green}
-  bot: "bottom rule: repo@host | age (NEW)" {style.stroke: green}
+  brule: "bottom rule: repo@host | age (NEW)" {style.stroke: green}
 }
 gate: "gap/wrap gate: session_windows*6+2 <= window_height (NEW)" {style.stroke: green}
 crew.s -> row.l1
-row.top -> row.l1 -> row.l2 -> row.bot
+row.trule -> row.l1 -> row.l2 -> row.brule
 gate -> row.l2: wrap
-gate -> row.bot: gap row
+gate -> row.brule: gap row
