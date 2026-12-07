@@ -1028,8 +1028,8 @@ func readImageFile(file string) ([]byte, string, error) {
 // probeFiles turns a tool's copied files into a probe. found is false when the
 // listing names no files, so the caller carries on with the image targets. A
 // failed read, a macOS file class that lists nothing, and a file list with no
-// usable image are errors carrying the forward notice, unless refuseEmpty is false (an unsupported image target is
-// on offer and speaks for itself).
+// usable image are errors carrying the forward notice, unless refuseEmpty is
+// false (an unsupported image target is on offer and speaks for itself).
 func probeFiles(tool clipboardTool, listing string, refuseEmpty bool) (probe clipboardProbe, found bool, err error) {
 	if tool.files == nil {
 		return clipboardProbe{}, false, nil
