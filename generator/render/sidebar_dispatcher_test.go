@@ -22,6 +22,7 @@ func (f *sideFixture) dispatcherCard(role, label string) {
 	f.setW("0", "@window_icon_display", "X")
 	f.setW("0", "@window_claude_ago", "3m")
 	f.run("set-option", "-g", "@og_c_dispatcher", "dispcol")
+	f.run("set-option", "-g", "@thm_bg", "#1e1e2e")
 }
 
 func TestSideStatusRowDispatcherCard(t *testing.T) {
