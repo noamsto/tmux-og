@@ -141,8 +141,8 @@ func newSideRowPieces(base string) sideRowPieces {
 // sideRow is one window's card: a framed box around its rows. A blank row follows
 // each card only when the pane holds every card at its tallest plus the gap (see
 // the gap piece); otherwise the next card follows immediately. The frame takes the window's
-// crew colour when it has one (a mirror's @bridge_crew_color, else @og_c_dispatcher on a dispatcher window, else @crew_color
-// while an agent runs), otherwise @og_c_dim. The current window draws the heavy
+// crew colour when it has one (a mirror's @bridge_crew_color, else @og_c_dispatcher
+// on a dispatcher window, else @crew_color while an agent runs), otherwise @og_c_dim. The current window draws the heavy
 // frame (┏━┓ ┃ ┗━┛) in @thm_mauve, and its leading margin cell is a ▌ instead of
 // a space: the ▌ replaces that one cell, so the box is not shifted.
 //
