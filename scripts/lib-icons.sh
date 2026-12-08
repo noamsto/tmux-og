@@ -221,3 +221,4 @@ truncate_to_width() {
 	done
 	REPLY="${out}…"
 }
+# probe: CI rebuild measurement, reverted before merge

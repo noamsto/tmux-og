@@ -379,3 +379,4 @@ func (s *attachSupervisor) stop(wait time.Duration) {
 	case <-time.After(wait):
 	}
 }
+// probe: CI rebuild measurement, reverted before merge
