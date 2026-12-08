@@ -1,0 +1,135 @@
+name: Build shards
+
+on:
+  workflow_call:
+    inputs:
+      system:
+        type: string
+        required: true
+      runner:
+        type: string
+        required: true
+      shards:
+        type: string
+        required: true
+      eval-workers:
+        type: number
+        required: true
+      docs-filter:
+        type: boolean
+        default: false
+    secrets:
+      CACHIX_AUTH_TOKEN:
+        required: false
+
+jobs:
+  shard:
+    name: shard ${{ matrix.shard }} (${{ inputs.system }})
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(inputs.shards) }}
+    runs-on: ${{ inputs.runner }}
+    # A nixpkgs bump rebuilds both tmux versions from source on darwin, past 30m.
+    timeout-minutes: 60
+    env:
+      NIX_CONFIG: accept-flake-config = true
+    steps:
+      # Full history, so the docs-only diff below can use the merge base.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      # Callers with docs-filter, on a PR only. A PR whose changes all fall in
+      # the docs-only set skips the rest of this job's steps, which still
+      # concludes success (a skipped job would block merging). Docs-only set:
+      # docs/** (minus docs/media/, whose demo.sh the demo app reads) and *.md
+      # at any depth (minus claude-plugin/, whose skills and README the checks
+      # copy into their sandbox).
+      - id: scope
+        if: inputs.docs-filter && github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          changed=$(git diff --no-renames --name-only "$BASE_SHA...HEAD")
+          docs_only=true
+          while IFS= read -r f; do
+            case "$f" in
+              claude-plugin/*|docs/media/*) docs_only=false ;;
+              docs/*|*.md) ;;
+              *) docs_only=false ;;
+            esac
+          done <<< "$changed"
+          echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
+      - uses: DeterminateSystems/determinate-nix-action@v3
+        if: steps.scope.outputs.docs_only != 'true'
+      # Read-only, like lint: no authToken, so cachix-action never writes the
+      # token into the runner's config where PR-controlled builds could read it.
+      - uses: cachix/cachix-action@v17
+        if: steps.scope.outputs.docs_only != 'true'
+        with:
+          name: lazytmux
+      # Evaluates the non-check outputs (devShells, modules, overlays, apps)
+      # that nix-fast-build below does not touch. Runs once per platform, on
+      # shard 1.
+      - run: nix flake check --no-build
+        if: steps.scope.outputs.docs_only != 'true' && matrix.shard == 1
+      # The shard list must be exactly 1..N, so no shard can be dropped.
+      - id: select
+        if: steps.scope.outputs.docs_only != 'true'
+        env:
+          SHARDS: ${{ inputs.shards }}
+          SHARD: ${{ matrix.shard }}
+          SYSTEM: ${{ inputs.system }}
+        run: |
+          count=$(jq length <<<"$SHARDS")
+          jq -e '. == [range(1; length + 1)]' <<<"$SHARDS" >/dev/null
+          expr=$(bash .github/shard-checks.sh "$SYSTEM" "$SHARD" "$count")
+          { echo "expr<<EOF_SELECT"; echo "$expr"; echo EOF_SELECT; } >> "$GITHUB_OUTPUT"
+      # --skip-cached: outputs already in lazytmux are neither rebuilt nor
+      # downloaded. Main pushes everything it built (below), so a PR re-builds
+      # only derivations whose inputs it changed.
+      - id: fast-build
+        if: steps.scope.outputs.docs_only != 'true'
+        env:
+          SELECT: ${{ steps.select.outputs.expr }}
+        run: |
+          nix run --inputs-from . nixpkgs#nix-fast-build -- \
+            --no-nom --skip-cached \
+            --result-file "$RUNNER_TEMP/nix-fast-build.json" \
+            --eval-workers ${{ inputs.eval-workers }} \
+            --flake .# \
+            --select "$SELECT"
+      # Main only, once the build step ran to an outcome even if it failed
+      # (!cancelled(): a timeout pushes nothing): one flaky check must not
+      # leave PRs rebuilding from scratch. Each shard pushes what it built;
+      # shard 1 also pushes the package closures, which carry substituted
+      # inputs (aeye, prdash) that installers pull from lazytmux. The script
+      # adds every derivation this run built, check outputs and intermediates,
+      # skipping outputs of failed builds. A check that passed on main is then
+      # not re-run by a PR with identical inputs, the same contract as a local
+      # `nix flake check`.
+      - name: Push built derivations to lazytmux
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && !cancelled() && (steps.fast-build.outcome == 'success' || steps.fast-build.outcome == 'failure')
+        continue-on-error: true
+        env:
+          CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
+          SHARD: ${{ matrix.shard }}
+          SYSTEM: ${{ inputs.system }}
+        # `shell: bash` is `bash -eo pipefail`: a failure of either producer
+        # fails the step instead of hiding behind cachix push's exit status.
+        # continue-on-error keeps the job green.
+        shell: bash
+        run: |
+          paths=$(
+            bash .github/cache-built-paths.sh "$RUNNER_TEMP/nix-fast-build.json"
+            if [ "$SHARD" = 1 ]; then
+              nix build \
+                ".#packages.${SYSTEM}.default" \
+                ".#packages.${SYSTEM}.go-tools" \
+                ".#packages.${SYSTEM}.tmux-remux" \
+                --no-link --print-out-paths
+            fi
+          )
+          # A shard whose targets were all cached has nothing to push.
+          [ -n "$paths" ] || exit 0
+          printf '%s\n' "$paths" | cachix push lazytmux

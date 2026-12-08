@@ -26,99 +26,49 @@ jobs:
           name: lazytmux
       - run: nix build .#lint --accept-flake-config
 
-  build:
-    # Matches the ruleset's required check names.
-    name: build (${{ matrix.system }}, ${{ matrix.runner }})
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - system: x86_64-linux
-            runner: ubuntu-latest
-            eval-workers: 4
-          - system: aarch64-darwin
-            runner: macos-15
-            eval-workers: 2
-    runs-on: ${{ matrix.runner }}
-    # A nixpkgs bump rebuilds both tmux versions from source on darwin, past 30m.
-    timeout-minutes: 60
-    env:
-      NIX_CONFIG: accept-flake-config = true
+  # The docs-only rule for darwin PRs lives in build-shards.yml.
+  linux:
+    uses: ./.github/workflows/build-shards.yml
+    with:
+      system: x86_64-linux
+      runner: ubuntu-latest
+      shards: '[1,2]'
+      eval-workers: 4
+    secrets:
+      CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
+
+  darwin:
+    uses: ./.github/workflows/build-shards.yml
+    with:
+      system: aarch64-darwin
+      runner: macos-15
+      shards: '[1,2,3]'
+      eval-workers: 2
+      docs-filter: true
+    secrets:
+      CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
+
+  # Gate names match the ruleset's required checks. The darwin gate runs on
+  # ubuntu because it only reads the shard result. A failed or skipped caller
+  # fails its gate.
+  linux-gate:
+    name: build (x86_64-linux, ubuntu-latest)
+    needs: linux
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
-      # Full history, so the darwin docs-only diff below can use the merge base.
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-      # Darwin on a PR only. A PR whose changes all fall in the docs-only set
-      # skips the rest of this job's steps, which still concludes success
-      # (a skipped job would block merging). Docs-only set: docs/** (minus
-      # docs/media/, whose demo.sh the demo app reads) and *.md at any depth
-      # (minus claude-plugin/, whose skills and README the checks copy into
-      # their sandbox).
-      - id: scope
-        if: matrix.system == 'aarch64-darwin' && github.event_name == 'pull_request'
+      - run: test "$RESULT" = success
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: |
-          changed=$(git diff --no-renames --name-only "$BASE_SHA...HEAD")
-          docs_only=true
-          while IFS= read -r f; do
-            case "$f" in
-              claude-plugin/*|docs/media/*) docs_only=false ;;
-              docs/*|*.md) ;;
-              *) docs_only=false ;;
-            esac
-          done <<< "$changed"
-          echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
-      - uses: DeterminateSystems/determinate-nix-action@v3
-        if: steps.scope.outputs.docs_only != 'true'
-      # Read-only, like lint: no authToken, so cachix-action never writes the
-      # token into the runner's config where PR-controlled builds could read it.
-      - uses: cachix/cachix-action@v17
-        if: steps.scope.outputs.docs_only != 'true'
-        with:
-          name: lazytmux
-      # Evaluates the non-check outputs (devShells, modules, overlays, apps)
-      # that nix-fast-build below does not touch.
-      - run: nix flake check --no-build
-        if: steps.scope.outputs.docs_only != 'true'
-      # --skip-cached: outputs already in lazytmux are neither rebuilt nor
-      # downloaded. Main pushes everything it built (below), so a PR re-builds
-      # only derivations whose inputs it changed.
-      - id: fast-build
-        if: steps.scope.outputs.docs_only != 'true'
-        run: >-
-          nix run --inputs-from . nixpkgs#nix-fast-build --
-          --no-nom --skip-cached
-          --result-file "$RUNNER_TEMP/nix-fast-build.json"
-          --eval-workers ${{ matrix.eval-workers }}
-          --flake .#
-          --select 'f: f.checks.${{ matrix.system }} // {
-          pkg-default = f.packages.${{ matrix.system }}.default;
-          pkg-go-tools = f.packages.${{ matrix.system }}.go-tools;
-          pkg-tmux-remux = f.packages.${{ matrix.system }}.tmux-remux; }'
-      # Main only, once the build step ran to an outcome even if it failed
-      # (!cancelled(): a timeout pushes nothing): one flaky check must not
-      # leave PRs rebuilding from scratch. The package closures carry substituted inputs (aeye, prdash)
-      # that installers pull from lazytmux; the script adds every derivation
-      # this run built, check outputs and intermediates, skipping outputs of
-      # failed builds. A check that passed on main is then not re-run by a PR
-      # with identical inputs, the same contract as a local `nix flake check`.
-      - name: Push built derivations to lazytmux
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && !cancelled() && (steps.fast-build.outcome == 'success' || steps.fast-build.outcome == 'failure')
-        continue-on-error: true
+          RESULT: ${{ needs.linux.result }}
+
+  darwin-gate:
+    name: build (aarch64-darwin, macos-15)
+    needs: darwin
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: test "$RESULT" = success
         env:
-          CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
-        # `shell: bash` is `bash -eo pipefail`: a failure of either producer
-        # fails the step instead of hiding behind cachix push's exit status.
-        # continue-on-error keeps the job green.
-        shell: bash
-        run: |
-          {
-            bash .github/cache-built-paths.sh "$RUNNER_TEMP/nix-fast-build.json"
-            nix build \
-              .#packages.${{ matrix.system }}.default \
-              .#packages.${{ matrix.system }}.go-tools \
-              .#packages.${{ matrix.system }}.tmux-remux \
-              --no-link --print-out-paths
-          } | cachix push lazytmux
+          RESULT: ${{ needs.darwin.result }}
