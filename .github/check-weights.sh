@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # Print per-check build durations as JSON {system: {attr: seconds}}, the lower
-# median over the given CI runs. Reads each run's aarch64-darwin / x86_64-linux
-# job logs and parses the `✔ attr (1m29s)` group lines nix-fast-build prints.
+# median over the given CI runs that built it. Reads each run's
+# aarch64-darwin / x86_64-linux job logs and parses the `✔ attr (1m29s)`
+# group lines nix-fast-build prints.
 # Rerun: .github/check-weights.sh RUN_ID... > .github/check-weights.json
 # The CI shard planner .github/shard-checks.sh consumes the output.
 set -euo pipefail
 
-# stdin: one job log. stdout: `attr<TAB>seconds` per built check; nothing when
-# the log has no result lines (gate job, or every target was cached).
+# stdin: one job log. stdout: `attr<TAB>seconds` per result line (0 for a
+# substituted check); nothing for a log with no result lines (gate job).
 parse_log() {
 	sed 's/\x1b\[[0-9;]*[a-zA-Z]//g' |
 		{ grep -oE '\[group\](✔|✘) +[^ ]+ \(([0-9]+m)?[0-9]+s\)' || true; } |
