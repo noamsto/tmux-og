@@ -49,8 +49,7 @@ jobs:
       CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
 
   # Gate names match the ruleset's required checks. The darwin gate runs on
-  # ubuntu because it only reads the shard result. A failed or skipped caller
-  # fails its gate.
+  # ubuntu because it only reads the shard result.
   linux-gate:
     name: build (x86_64-linux, ubuntu-latest)
     needs: linux
