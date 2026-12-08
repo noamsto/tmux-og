@@ -1,10 +1,11 @@
 {
   pkgs,
   lib,
-  # tmux package to wrap. Defaults to pkgs.tmux; pinned to a 3.6a nixpkgs by the
-  # flake because tmux 3.7 no longer freezes background panes under a popup
-  # (tmux/tmux#4920), which repaints/flickers every popup while a Claude pane is
-  # redrawing behind it. See the flake input comment for the unpin condition.
+  # tmux package to wrap. Defaults to pkgs.tmux; the flake passes tmux-og's own
+  # patched build of the pinned tmux-upstream input (next-3.9), so overriding
+  # this drops tmux-og's patches — for example, a popup a remote shell opens
+  # inside a bridged session stops appearing, since stock tmux still refuses
+  # `display-popup` for a control client.
   tmuxPkg ? pkgs.tmux,
   extraProcessIcons ? {},
   # TERM string of the outer terminal emulator (e.g. "xterm-ghostty", "xterm-kitty").
