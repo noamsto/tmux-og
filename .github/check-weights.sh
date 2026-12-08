@@ -48,8 +48,10 @@ for id in "$@"; do
 		done
 done >"$tmp"
 
+# A 0s line is a substituted check, not a build: it would drag the median to 0.
 jq -Rn '
 	[inputs | select(length > 0) | split("\t") | {system: .[0], attr: .[1], secs: (.[2] | tonumber)}]
+	| map(select(.secs > 0))
 	| group_by(.system)
 	| map({
 		key: .[0].system,
