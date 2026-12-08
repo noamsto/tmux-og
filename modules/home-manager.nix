@@ -313,13 +313,14 @@ in {
     tmuxPackage = lib.mkOption {
       type = lib.types.package;
       default = tmux-pkg;
-      defaultText = lib.literalExpression "inputs.nixpkgs-tmux36.legacyPackages.\${system}.tmux";
+      defaultText = lib.literalMD "tmux-og's patched build of the flake's pinned `tmux-upstream` input";
       description = ''
-        The tmux package tmux-og wraps and installs. Defaults to the flake's
-        pinned tmux 3.6a: tmux 3.7 no longer freezes background panes under a
-        popup (tmux/tmux#4920), so a popup flickers whenever a full-screen TUI
-        redraws behind it. Override with pkgs.tmux to track unstable once
-        tmux/tmux#5336 is resolved, or point at a custom build.
+        The tmux package tmux-og wraps and installs. Defaults to tmux-og's own
+        patched build of the flake's pinned `tmux-upstream` input (version
+        `next-3.9`). Overriding with pkgs.tmux or a custom build drops
+        tmux-og's patches — for example, a popup a remote shell opens inside a
+        bridged session stops appearing, since stock tmux still refuses
+        `display-popup` for a control client.
       '';
     };
 

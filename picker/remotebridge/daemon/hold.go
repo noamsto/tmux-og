@@ -218,10 +218,11 @@ func holdReshaped(cfg Config, w *mirrorWindow, L controlmode.Layout, remote, new
 	reads := parseHoldRead(out, locals, ids)
 	// A structural pass holds every candidate, even one already at its target
 	// dims: a local kill-pane can give the freed space to a different neighbour
-	// than the remote did (tmux next-3.9 gives a closed pane's space to the next
-	// cell, stock releases such as 3.6a and 3.7c to the previous), so a survivor
-	// whose final size matches its target may still have grown and then shrunk
-	// back.
+	// than the remote did — a remote still on a tmux older than upstream
+	// 0a3b2a1a gives a closed pane's space to the next cell, while the pinned
+	// build and stock releases such as 3.6a and 3.7c give it to the previous
+	// one — so a survivor whose final size matches its target may still have
+	// grown and then shrunk back.
 	force := structural
 	var held []*outputSink
 	var heldLocals, parked []string

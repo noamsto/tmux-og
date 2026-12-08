@@ -30,7 +30,9 @@ possibly-different target client used for placement) determines whether to
 wait: return CMD_RETURN_NORMAL without setting wait_item when it is a control
 client, and wait as before otherwise.
 
-Submitted upstream; drop this file once it lands.
+Not submitted upstream: tmux/tmux#5551 only made popups a no-op for control
+clients and left this bail in place, so drop this file only if upstream removes
+the bail itself.
 
 --- a/cmd-display-menu.c
 +++ b/cmd-display-menu.c
