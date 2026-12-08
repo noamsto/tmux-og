@@ -31,22 +31,22 @@ parse_log() {
 
 repo=$(gh repo view --json nameWithOwner -q .nameWithOwner)
 
-rows=$(
-	for id in "$@"; do
-		gh api "repos/$repo/actions/runs/$id/jobs" --paginate \
-			--jq '.jobs[] | select(.conclusion != "skipped" and .conclusion != "cancelled") | [.id, .name] | @tsv' |
-			while IFS=$'\t' read -r jid name; do
-				case $name in
-				*aarch64-darwin*) system=aarch64-darwin ;;
-				*x86_64-linux*) system=x86_64-linux ;;
-				*) continue ;;
-				esac
-				gh api --allow-escape-sequences "repos/$repo/actions/jobs/$jid/logs" |
-					parse_log |
-					awk -v s="$system" '{ print s "\t" $0 }'
-			done
-	done
-)
+tmp=$(mktemp)
+trap 'rm -f "$tmp"' EXIT
+for id in "$@"; do
+	gh api "repos/$repo/actions/runs/$id/jobs" --paginate \
+		--jq '.jobs[] | select(.conclusion != "skipped" and .conclusion != "cancelled") | [.id, .name] | @tsv' |
+		while IFS=$'\t' read -r jid name; do
+			case $name in
+			*aarch64-darwin*) system=aarch64-darwin ;;
+			*x86_64-linux*) system=x86_64-linux ;;
+			*) continue ;;
+			esac
+			gh api --allow-escape-sequences "repos/$repo/actions/jobs/$jid/logs" |
+				parse_log |
+				awk -v s="$system" '{ print s "\t" $0 }'
+		done
+done >"$tmp"
 
 jq -Rn '
 	[inputs | select(length > 0) | split("\t") | {system: .[0], attr: .[1], secs: (.[2] | tonumber)}]
@@ -63,4 +63,4 @@ jq -Rn '
 		)
 	})
 	| from_entries
-' <<<"$rows"
+' <"$tmp"

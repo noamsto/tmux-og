@@ -120,7 +120,7 @@ jobs:
         # continue-on-error keeps the job green.
         shell: bash
         run: |
-          paths=$(
+          {
             bash .github/cache-built-paths.sh "$RUNNER_TEMP/nix-fast-build.json"
             if [ "$SHARD" = 1 ]; then
               nix build \
@@ -129,7 +129,7 @@ jobs:
                 ".#packages.${SYSTEM}.tmux-remux" \
                 --no-link --print-out-paths
             fi
-          )
+          } >"$RUNNER_TEMP/push-paths"
           # A shard whose targets were all cached has nothing to push.
-          [ -n "$paths" ] || exit 0
-          printf '%s\n' "$paths" | cachix push lazytmux
+          [ -s "$RUNNER_TEMP/push-paths" ] || exit 0
+          cachix push lazytmux <"$RUNNER_TEMP/push-paths"

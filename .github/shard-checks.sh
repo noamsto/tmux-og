@@ -33,7 +33,7 @@ out=$(jq -n -r \
 	--argjson count "$count" \
 	--argjson shard "$shard" '
 	($names + ["pkg-default", "pkg-go-tools", "pkg-tmux-remux"]) as $targets
-	| if ($targets | all(test("^[A-Za-z0-9_-]+$"))) then . else error("unsafe target name") end
+	| if ($targets | all(test("\\A[A-Za-z0-9_-]+\\z"))) then . else error("unsafe target name") end
 	| ($w[0][$sys] // {}) as $ws
 	| ($ws | [.[]] | sort) as $vals
 	| (if ($vals | length) == 0 then 1 else $vals[($vals | length - 1) / 2 | floor] end) as $median
