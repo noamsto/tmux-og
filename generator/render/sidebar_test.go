@@ -1735,11 +1735,12 @@ func TestSideStatusRowIndexOnTopBorder(t *testing.T) {
 // measure the badge, repo and host widths, and the wrapped title adds rows), so
 // this worst case was 408 KB and 3974 expansions before the word-boundary
 // wrap (#1473), whose cut piece (about 140 expansions a wrapped card) brings it to
-// 427 KB and 4733. Pieces behind #{E:} stop each
+// 427 KB and 4733, and the S / shifted-number index label (#1486; a piece of its
+// own, expanded per #{E:} use) to 434 KB and 4858. Pieces behind #{E:} stop each
 // ancestor re-scanning its whole text; never #{w:} a content row.
 const (
-	sideRowExpansionBudget = 430_000
-	sideRowExpansionCalls  = 4_800
+	sideRowExpansionBudget = 440_000
+	sideRowExpansionCalls  = 4_900
 )
 
 // tmux -v logs every format it expands ("#  expanding format: <template>") on

@@ -331,6 +331,7 @@
     "tmux-smart-nav"
     "tmux-reconcile-window"
     "tmux-pin-dispatcher"
+    "tmux-group-windows"
     "tmux-float-refit"
     "tmux-float-nudge"
     "tmux-float-group"
@@ -390,7 +391,7 @@
   mkScriptIcons = name:
     pkgs.writeShellScriptBin name
     (builtins.replaceStrings
-      (iconSubstFrom ++ ["@reflow@" "@agent_detect_bin@" "@AGENT_COMMANDS@" "@issue_stamp@" "@carousel_restore@" "@reconcile@" "@agent_repaint@" "@pin_dispatcher@"])
+      (iconSubstFrom ++ ["@reflow@" "@agent_detect_bin@" "@AGENT_COMMANDS@" "@issue_stamp@" "@carousel_restore@" "@reconcile@" "@agent_repaint@" "@pin_dispatcher@" "@group_windows@"])
       (iconSubstTo
         ++ [
           "${script.tmux-reflow-windows}/bin/tmux-reflow-windows"
@@ -405,6 +406,7 @@
           "${script.tmux-reconcile-window}/bin/tmux-reconcile-window"
           "${script.tmux-agent-repaint}/bin/tmux-agent-repaint"
           "${script.tmux-pin-dispatcher}/bin/tmux-pin-dispatcher"
+          "${script.tmux-group-windows}/bin/tmux-group-windows"
         ])
       (builtins.readFile ../scripts/${name}.sh));
 
@@ -900,6 +902,7 @@
     "tmux-fingers-prune"
     "tmux-reconcile-window"
     "tmux-pin-dispatcher"
+    "tmux-group-windows"
     "tmux-reflow-windows"
     "tmux-scratchpad"
     "tmux-shell-prompt"

@@ -23,6 +23,12 @@ const sideStatusStyle = "fg=#{@thm_mauve},bg=#{@thm_bg}"
 // declares the scroll markers after the first list=on, as the folded bar does.
 const sideStatusHeader = "#[list=on]#[list=left-marker]#[acs]-#[noacs]#[nl]#[list=right-marker]#[acs].#[noacs]#[nl]"
 
+// windowIndexLabel is the displayed window index: "S" on a dispatcher window and
+// base-index-shifted numbers while its session holds one (@og_disp_session), so
+// the dispatcher stands outside the 1..n numbering. Click targets keep the real
+// index. Byte-identical to status-format[1] and tmux-reflow-windows' IDX_LABEL.
+const windowIndexLabel = "#{?@window_dispatcher_role,S,#{?@og_disp_session,#{e|-:#{window_index},#{base-index}},#{window_index}}}"
+
 // The tab colours of status-format[1]; '#,' because they sit inside the #{W:}
 // template, where a bare comma in a style list would split its two arguments.
 const (
@@ -254,7 +260,7 @@ func sideRow(current bool, parts *rowParts) string {
 	otherMeta3 := p.codenamePlain + p.hostPlain + id + p.chipPlain
 	// The index rides the top rule, never a content row, so no budget, pad or
 	// probe charges it.
-	idxSeg := " #{window_index} "
+	idxSeg := " " + parts.ref("idx", windowIndexLabel) + " "
 	idxW := "#{w:" + idxSeg + "}"
 	// The active card's index is a reverse-video chip in the border's colour
 	// (the crew colour when the card has one, else mauve): the same three cells,

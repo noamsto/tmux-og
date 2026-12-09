@@ -324,3 +324,22 @@ grid_windows() {
 	[ "$(tmux show -v -t S @window_split)" != 999 ]
 	[ -z "$(tmux show -wv -t S:0 @window_repo_disp)" ]
 }
+
+@test "the index shows S for a dispatcher window and base-index-shifted numbers, padded to the widest (#1486)" {
+	local i
+	for i in 1 2 3 4 5 6 7 8 9 10; do tmux new-window -d; done
+	tmux set -wq -t S:0 @window_dispatcher_role super
+	tmux set -q -t S @og_disp_session 1
+
+	bash "$REFLOW" S 200 --force >/dev/null 2>&1
+
+	local row="" n
+	for n in 1 2 3 4; do
+		row+="$(tmux display-message -t S:0 -p "$(tmux show -v -t S "status-format[$n]")" | sed 's/#\[[^]]*\]//g')"
+	done
+	# "S" and single digits pad to the two-digit "10"; the dispatcher is not window 1.
+	[[ $row == *' S : '* ]]
+	[[ $row == *' 1 : '* ]]
+	[[ $row == *'10: '* ]]
+	[[ $row != *'11: '* ]]
+}
