@@ -52,7 +52,7 @@ jobs:
       - uses: DeterminateSystems/determinate-nix-action@v3
         if: steps.revs.outputs.up_to_date == 'false'
 
-      - uses: cachix/cachix-action@v17
+      - uses: cachix/cachix-action@v18
         if: steps.revs.outputs.up_to_date == 'false'
         with:
           name: lazytmux
