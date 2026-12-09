@@ -59,6 +59,19 @@ wait_for() {
 	done
 }
 
+# settle -- the hook and sweep jobs the server already started have exited. The
+# foreground run-shell queues behind the hooks' run-shell -b items, so every
+# earlier job is spawned (and visible to ps) before the poll starts.
+settle() {
+	local pid
+	pid="$(tm display-message -p '#{pid}')"
+	tm run-shell true
+	wait_for 10 jobs_done "$pid"
+}
+jobs_done() {
+	! ps -A -o ppid= -o args= | awk -v pid="$1" '$1 == pid && /tmux-(pin-dispatcher|group-windows|update-icons)/ { found = 1 } END { exit !found }'
+}
+
 # first_is WINDOW-ID -- the window at the session's base-index is WINDOW-ID.
 first_is() {
 	[ "$(tm list-windows -t main -F '#{window_id}' | head -n 1)" = "$1" ]
@@ -103,8 +116,9 @@ start() {
 	tm set-option -g @og_pin_dispatcher off
 	w="$(tm new-window -d -b -P -F '#{window_id}' -t "$DISP")"
 	other="$(tm new-window -d -P -F '#{window_id}' -t main)"
-	tm set-option -gu @og_pin_dispatcher
+	settle
 	first_is "$w"
+	tm set-option -gu @og_pin_dispatcher
 	tm kill-window -t "$other"
 	wait_for 10 first_is "$DISP"
 	first_is "$DISP"

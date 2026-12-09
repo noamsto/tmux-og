@@ -3357,7 +3357,7 @@
             # keep the stamped dispatcher window first; the sweep supplies the stamp.
             pin-dispatcher-tests =
               pkgs.runCommand "pin-dispatcher-tests" {
-                nativeBuildInputs = [pkgs.bash pkgs.bats pkgs.coreutils pkgs.gnugrep];
+                nativeBuildInputs = [pkgs.bash pkgs.bats pkgs.coreutils pkgs.gnugrep pkgs.procps];
                 TMUX_BIN = "${testTmuxConfig.tmux-wrapped}/bin/tmux";
                 LANG = "C.UTF-8";
                 LC_ALL = "C.UTF-8";
