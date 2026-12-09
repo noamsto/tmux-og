@@ -8346,7 +8346,7 @@ into_statusline() {
 	[ -d "$cache" ] || mkdir -m 700 "$cache"
 	rm -f "$cache/host"
 	TMUX="$TMUX_TMPDIR/tmux-$(id -u)/m2dst,0,0" \
-	CLAUDE_STATUS_DIR="$BATS_TEST_TMPDIR/claude-status" OG_STATUSLINE_CACHE_DIR="$cache" \
+		CLAUDE_STATUS_DIR="$BATS_TEST_TMPDIR/claude-status" OG_STATUSLINE_CACHE_DIR="$cache" \
 		"$STATUSLINE" --session host \
 		--thm-bg '#1e1e2e' --thm-red '#f38ba8' --thm-mauve '#cba6f7' --thm-blue '#89b4fa' \
 		--thm-text '#cdd6f4' --thm-subtext0 '#a6adc8' --thm-overlay1 '#7f849c' \
