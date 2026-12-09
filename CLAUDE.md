@@ -39,7 +39,7 @@ nix build .#lint      # pre-commit hooks: alejandra, statix, deadnix, shellcheck
 
 `nix flake check` also gates both Go modules with `golangci-lint` (`.golangci.yml`), `nilaway` and `go test -race ./...` (`picker-go-lint`, `generator-go-lint` — which also races the generator tests — and `picker-go-tests`); the devShell ships both tools for running them by hand. A suppression is a per-line `//nolint:<linter> // <why>` — never a path or linter exclusion (the sole exception, `gosec` off for `_test.go`, is in the config).
 
-`nix flake check` runs no formatter — a formatting failure reaches CI only by skipping `nix build .#lint` (#327). CI mirrors the split: a `lint` job, and a `build` job on `x86_64-linux` + `aarch64-darwin`.
+`nix flake check` runs no formatter — a formatting failure reaches CI only by skipping `nix build .#lint` (#327). CI mirrors the split: a `lint` job, and per-system build shards — `ci.yml` sets the counts (Linux 2, darwin 2) and holds the gate jobs carrying the required `build (…)` names, `build-shards.yml` runs one shard, balanced by `.github/check-weights.json` (`.github/check-weights.sh <run-id>… > .github/check-weights.json` regenerates it).
 
 Reload a running tmux with `prefix + r`. `./tests/test-display.sh` is a manual display test, outside `nix flake check`.
 

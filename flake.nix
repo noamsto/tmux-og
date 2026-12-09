@@ -115,6 +115,11 @@
           }
           // testConfArgs);
 
+        # The plain picker build, the same derivation tmux.conf.nix embeds as
+        # goTools, so checks that only run its binaries don't wait on
+        # pickerChecked's test suite.
+        pickerBin = import ./picker {inherit pkgs lib;};
+
         # buildGoModule's checkPhase only runs `go test ./<pkg>` per subPackage
         # (non-recursive), so the default `picker` derivation never exercises the
         # nested packages under agentdetect/ (debounce/manifest/screen/statefile)
@@ -125,14 +130,12 @@
         # run. -race across the whole module (~20s): the mirror engine touches
         # mirror state from a second goroutine (M2.3), and a per-package list
         # let new goroutine-spawning packages slip past it.
-        # Reused (not just for its checkPhase) by the remote bridge integration
-        # checks below, which need its binaries prebuilt and offline.
-        pickerChecked = (import ./picker {inherit pkgs lib;}).overrideAttrs (old: {
+        pickerChecked = pickerBin.overrideAttrs (old: {
           doCheck = true;
           # tmux: TestReflowRunShellArgsSurvivesFormatInjection (#368) drives a
           # real run-shell call, same private config-less pattern as
           # reflow-fanout-tests. Kept here rather than picker/default.nix so it's
-          # scoped to this check alone — the package itself is reused for
+          # scoped to this check alone — pickerBin is reused for
           # prebuilt binaries by the remote bridge integration checks, which
           # don't need a test-only dependency.
           #
@@ -278,7 +281,7 @@
           # "remote" tmux -L server plus an isolated "local" tmux -L
           # server, wired together by the M2.1 daemon's --test-local seam
           # (no ssh). Both binaries are prebuilt via the vendored
-          # buildGoModule (pickerChecked) so this check never invokes
+          # buildGoModule (pickerBin) so this check never invokes
           # `go build` — a non-FOD sandbox has no network.
           #
           # Uses the pinned next-3.9 tmux (mkTmux), not pkgs.tmux (3.7c):
@@ -295,15 +298,15 @@
           # unixtools' shim — ps/sysctl/top/watch, no pgrep — which is why
           # transport_child reads the process table rather than pgrepping.
           nativeBuildInputs = [pkgs.bats pkgs.coreutils pkgs.gnused pkgs.gnugrep pkgs.procps pkgs.jq pkgs.git (mkTmux pkgs)];
-          DAEMON = "${pickerChecked}/bin/og-remote-bridge-daemon";
-          RENDERER = "${pickerChecked}/bin/og-remote-bridge-renderer";
+          DAEMON = "${pickerBin}/bin/og-remote-bridge-daemon";
+          RENDERER = "${pickerBin}/bin/og-remote-bridge-renderer";
           # M2.3 structural input: the tests drive ctl straight at the
           # daemon's socket, since these vanilla -L servers carry no
           # tmux-og keybindings for a gate to intercept.
-          CTL = "${pickerChecked}/bin/og-remote-bridge-ctl";
+          CTL = "${pickerBin}/bin/og-remote-bridge-ctl";
           # The integration tests run the real statusline against DST's
           # mirror session, same prebuilt-binary pattern.
-          STATUSLINE = "${pickerChecked}/bin/tmux-statusline";
+          STATUSLINE = "${pickerBin}/bin/tmux-statusline";
           # Only tests/ is copied in, so a ../scripts path would not resolve.
           # The raw source file is what ships: this script carries no
           # build-time placeholder substitution.
@@ -2992,7 +2995,7 @@
             # unrelated event. Loads the REAL conf (the wrapped tmux): the hooks
             # under test live there, and a config-less server carries none of
             # them. The daemon's --test-local seam supplies the mirror — no ssh,
-            # no network — with DAEMON/RENDERER the prebuilt pickerChecked
+            # no network — with DAEMON/RENDERER the prebuilt pickerBin
             # binaries.
             #
             # The CONF greps are the static half: the generated conf must carry
@@ -3002,8 +3005,8 @@
             reflow-mirror-attach-tests =
               pkgs.runCommand "reflow-mirror-attach-tests" {
                 nativeBuildInputs = [pkgs.bats pkgs.coreutils pkgs.gnused pkgs.gnugrep pkgs.procps pkgs.jq (mkTmux pkgs)];
-                DAEMON = "${pickerChecked}/bin/og-remote-bridge-daemon";
-                RENDERER = "${pickerChecked}/bin/og-remote-bridge-renderer";
+                DAEMON = "${pickerBin}/bin/og-remote-bridge-daemon";
+                RENDERER = "${pickerBin}/bin/og-remote-bridge-renderer";
                 TMUX_BIN = "${testTmuxConfig.tmux-wrapped}/bin/tmux";
                 REFLOW = "${testTmuxConfig.wrapperBinDir}/bin/tmux-reflow-windows";
                 CONF = testTmuxConfig.tmuxConf;
@@ -3478,7 +3481,7 @@
                   ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isDarwin [pkgs.ps];
                 # bats runs the shim unsubstituted; the nohup-fallback case's PATH holds
                 # only fakes and a few coreutils, so the launcher is named by path.
-                OG_REMOTE_LAUNCHER = "${pickerChecked}/bin/og-remote-launcher";
+                OG_REMOTE_LAUNCHER = "${pickerBin}/bin/og-remote-launcher";
               } ''
                 cp -r ${scriptsSrc (coreScripts ++ ["lib-remote.sh" "og-remote-auth.sh" "og-remote-loading.sh" "og-remote-open.sh" "og-remote-picker.sh" "og-remote-theme.sh"])} scripts
                 cp -r ${testsSrc ["remote-auth.bats" "remote-cold-start.bats" "remote-picker.bats" "remote-theme.bats"]} tests
@@ -3492,7 +3495,7 @@
             og-project-tests =
               pkgs.runCommand "og-project-tests" {
                 nativeBuildInputs = [pkgs.bats pkgs.coreutils pkgs.gnugrep pkgs.bash pkgs.git];
-                OG_PROJECT_BIN = "${pickerChecked}/bin/og-project-bin";
+                OG_PROJECT_BIN = "${pickerBin}/bin/og-project-bin";
               } ''
                 cp -r ${scriptsSrc ["og-project.sh"]} scripts
                 cp -r ${testsSrc ["og-project.bats"]} tests
@@ -3508,8 +3511,8 @@
             og-project-open-tests =
               pkgs.runCommand "og-project-open-tests" {
                 nativeBuildInputs = [pkgs.bats pkgs.coreutils pkgs.gnugrep pkgs.gnused pkgs.bash pkgs.git pkgs.util-linux (mkTmux pkgs)];
-                OG_PROJECT_BIN = "${pickerChecked}/bin/og-project-bin";
-                OG_REMOTE_LAUNCHER = "${pickerChecked}/bin/og-remote-launcher";
+                OG_PROJECT_BIN = "${pickerBin}/bin/og-project-bin";
+                OG_REMOTE_LAUNCHER = "${pickerBin}/bin/og-remote-launcher";
               } ''
                 cp -r ${scriptsSrc ["og-project.sh" "og-remote-open.sh"]} scripts
                 cp -r ${testsSrc ["og-project-open.bats"]} tests
@@ -3526,8 +3529,8 @@
             og-project-new-tests =
               pkgs.runCommand "og-project-new-tests" {
                 nativeBuildInputs = [pkgs.bats pkgs.coreutils pkgs.gnugrep pkgs.gnused pkgs.bash pkgs.git pkgs.util-linux (mkTmux pkgs)];
-                OG_PROJECT_BIN = "${pickerChecked}/bin/og-project-bin";
-                OG_REMOTE_LAUNCHER = "${pickerChecked}/bin/og-remote-launcher";
+                OG_PROJECT_BIN = "${pickerBin}/bin/og-project-bin";
+                OG_REMOTE_LAUNCHER = "${pickerBin}/bin/og-remote-launcher";
               } ''
                 cp -r ${scriptsSrc ["og-project.sh" "og-remote-open.sh"]} scripts
                 cp -r ${testsSrc ["og-project-new.bats"]} tests
@@ -3541,12 +3544,12 @@
               pkgs.runCommand "remote-bridge-integration-tests" {
                 # tmux: same private, config-less server pattern as the other
                 # integration tests. The bridge binary is prebuilt via the
-                # vendored buildGoModule (pickerChecked) so this check never
+                # vendored buildGoModule (pickerBin) so this check never
                 # invokes `go build` — a non-FOD sandbox has no network.
                 # util-linux provides `script`, which the real-tty case uses to
                 # give the bridge a pty (so refresh-client + real cursor fire).
                 nativeBuildInputs = [pkgs.bats pkgs.coreutils pkgs.gnused pkgs.gnugrep pkgs.tmux pkgs.util-linux pkgs.procps];
-                BRIDGE = "${pickerChecked}/bin/og-remote-bridge";
+                BRIDGE = "${pickerBin}/bin/og-remote-bridge";
               } ''
                 cp -r ${testsSrc ["remote-bridge-integration.bats"]} tests
                 export HOME=$TMPDIR
@@ -3585,7 +3588,7 @@
               pkgs.runCommand "rename-bind-integration-tests" {
                 nativeBuildInputs = [pkgs.bash pkgs.bats pkgs.coreutils pkgs.diffutils pkgs.gnugrep pkgs.socat];
                 TMUX_BIN = "${renameBindTmuxConfig.tmux-wrapped}/bin/tmux";
-                CTL = "${pickerChecked}/bin/og-remote-bridge-ctl";
+                CTL = "${pickerBin}/bin/og-remote-bridge-ctl";
                 # A window name fixture is UTF-8, and so is the status line it is
                 # read back from.
                 LANG = "C.UTF-8";
@@ -3692,7 +3695,7 @@
                 nativeBuildInputs = [pkgs.bash pkgs.bats pkgs.coreutils pkgs.diffutils pkgs.findutils pkgs.gnugrep pkgs.gnused pkgs.gawk pkgs.socat];
                 TMUX_BIN = "${menuBindTmuxConfig.tmux-wrapped}/bin/tmux";
                 TMUX_RAW = "${mkTmux pkgs}/bin/tmux";
-                CTL = "${pickerChecked}/bin/og-remote-bridge-ctl";
+                CTL = "${pickerBin}/bin/og-remote-bridge-ctl";
                 CONF = "${menuBindTmuxConfig.tmuxConf}";
                 STOCK_MENUS = ./generator/render/stockmenus.txt;
                 STOCK_DRAGS = ./generator/render/stockdrags.txt;
@@ -3744,9 +3747,9 @@
                 nativeBuildInputs = [pkgs.bash pkgs.bats pkgs.coreutils pkgs.gawk];
                 TMUX_BIN = "${floatDragTmuxConfig.tmux-wrapped}/bin/tmux";
                 TMUX_RAW = "${mkTmux pkgs}/bin/tmux";
-                DAEMON = "${pickerChecked}/bin/og-remote-bridge-daemon";
-                RENDERER = "${pickerChecked}/bin/og-remote-bridge-renderer";
-                CTL = "${pickerChecked}/bin/og-remote-bridge-ctl";
+                DAEMON = "${pickerBin}/bin/og-remote-bridge-daemon";
+                RENDERER = "${pickerBin}/bin/og-remote-bridge-renderer";
+                CTL = "${pickerBin}/bin/og-remote-bridge-ctl";
                 LANG = "C.UTF-8";
                 LC_ALL = "C.UTF-8";
               } ''
@@ -3781,7 +3784,7 @@
                 nativeBuildInputs = [pkgs.bash pkgs.bats pkgs.coreutils pkgs.gnugrep pkgs.gnused pkgs.util-linux];
                 TMUX_BIN = "${mirrorNameTmuxConfig.tmux-wrapped}/bin/tmux";
                 # The shim runs unsubstituted under bats; name the Go launcher by path.
-                OG_REMOTE_LAUNCHER = "${pickerChecked}/bin/og-remote-launcher";
+                OG_REMOTE_LAUNCHER = "${pickerBin}/bin/og-remote-launcher";
                 LANG = "C.UTF-8";
                 LC_ALL = "C.UTF-8";
               } ''
@@ -4092,7 +4095,7 @@
             og-focus-place-tests =
               pkgs.runCommand "og-focus-place-tests" {
                 nativeBuildInputs = [pkgs.bats pkgs.coreutils pkgs.gnugrep pkgs.bash pkgs.tmux pkgs.util-linux pkgs.procps];
-                OG_FOCUS_BIN = "${pickerChecked}/bin/og-focus-bin";
+                OG_FOCUS_BIN = "${pickerBin}/bin/og-focus-bin";
               } ''
                 cp -r ${testsSrc ["og-focus-place.bats"]} tests
                 bats tests/og-focus-place.bats
