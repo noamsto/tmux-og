@@ -56,10 +56,10 @@ load_report
 for r in $(seq 1 "$rounds"); do
 	hyperfine -N --warmup 5 --runs "$per_round" --export-json "$work/hf.$r.json" --style basic \
 		"${cmds[@]}" >/dev/null 2>"$work/hf.err" || {
-		echo "hyperfine failed:" >&2
-		cat "$work/hf.err" >&2
-		exit 1
-	}
+			echo "hyperfine failed:" >&2
+			cat "$work/hf.err" >&2
+			exit 1
+		}
 done
 load_report
 jq -s '{results: [range(0; (.[0].results | length)) as $i | {times: [.[].results[$i].times[]]}]}' \
