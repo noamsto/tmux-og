@@ -45,7 +45,7 @@ else
 	# would be worse than a crash — it would swallow the call and leave the
 	# producer's own tests green against a capture fake never invoked. Body
 	# copied from lib-log.sh.
-	detach() { (nohup "$@" >/dev/null 2>&1 &) }
+	detach() { (nohup "$@" >/dev/null 2>&1 &); }
 fi
 
 # Notification seam. A value still starting with '@' means the placeholder was
