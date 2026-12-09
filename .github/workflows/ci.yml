@@ -21,7 +21,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: DeterminateSystems/determinate-nix-action@v3
       # Read-only: no authToken, so nothing this job builds is pushed.
-      - uses: cachix/cachix-action@v17
+      - uses: cachix/cachix-action@v18
         with:
           name: lazytmux
       - run: nix build .#lint --accept-flake-config
@@ -74,7 +74,7 @@ jobs:
         if: steps.scope.outputs.docs_only != 'true'
       # Read-only, like lint: no authToken, so cachix-action never writes the
       # token into the runner's config where PR-controlled builds could read it.
-      - uses: cachix/cachix-action@v17
+      - uses: cachix/cachix-action@v18
         if: steps.scope.outputs.docs_only != 'true'
         with:
           name: lazytmux
