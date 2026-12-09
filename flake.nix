@@ -3362,7 +3362,7 @@
                 LANG = "C.UTF-8";
                 LC_ALL = "C.UTF-8";
               } ''
-                cp -r ${scriptsSrc (coreScripts ++ ["tmux-pin-dispatcher.sh"])} scripts
+                cp -r ${scriptsSrc (coreScripts ++ ["tmux-pin-dispatcher.sh" "tmux-group-windows.sh"])} scripts
                 cp -r ${testsSrc ["pin-dispatcher.bats"]} tests
                 export HOME=$TMPDIR/home
                 mkdir -p "$HOME"

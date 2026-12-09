@@ -3,7 +3,9 @@
 # keep the stamped dispatcher window first. The test writes what the crew
 # launcher writes (pane option @crew_role) and waits for the client-independent
 # tmux-update-icons sweep to stamp @window_dispatcher_role; every move after
-# that is the hooks' doing.
+# that is the hooks' doing. #1486 adds tmux-group-windows (grouping by repo) and
+# the @og_disp_session stamp; the script runs here both from the sweep (the real
+# config substitutes it) and directly through a tmux shim on PATH.
 
 setup() {
 	TMUX_BIN="${TMUX_BIN:?set TMUX_BIN to the built wrapper}"
@@ -29,6 +31,12 @@ setup() {
 
 	TMPDIR_PD="$(mktemp -d /tmp/ogpd.XXXXXX)"
 	export TMPDIR="$TMPDIR_PD"
+
+	# The scripts call a bare tmux; point it at the scratch server.
+	SHIM="$BATS_TEST_TMPDIR/shim"
+	mkdir -p "$SHIM"
+	printf '#!/bin/sh\nTMUX_TMPDIR="%s" exec "%s" -L pd "$@"\n' "$TMPDIR_PD" "$TMUX_BIN" >"$SHIM/tmux"
+	chmod +x "$SHIM/tmux"
 }
 
 teardown() {
@@ -135,4 +143,218 @@ start() {
 	sleep 2
 	first_is "$w"
 	tm set-option -gu @og_pin_dispatcher
+}
+
+# group -- run tmux-group-windows by hand against the scratch server.
+group() {
+	PATH="$SHIM:$PATH" bash "$BATS_TEST_DIRNAME/../scripts/tmux-group-windows.sh" "$(tm display-message -p -t main '#{session_id}')"
+}
+order() { tm list-windows -t main -F '#{window_id}' | paste -sd ' ' -; }
+# order_is IDS -- the session's windows are IDS (space separated), in order.
+order_is() { [ "$(order)" = "$1" ]; }
+# mkw REPO -- append a window with @crew_repo REPO (none when empty); sets W.
+mkw() {
+	W="$(tm new-window -d -P -F '#{window_id}' -t main)"
+	[ -z "$1" ] || tm set-option -w -t "$W" @crew_repo "$1"
+}
+# mkmirror KEY VALUE REPO -- append a window carrying mirror option KEY.
+mkmirror() {
+	W="$(tm new-window -d -P -F '#{window_id}' -t main)"
+	tm set-option -w -t "$W" "$1" "$2"
+	tm set-option -w -t "$W" @bridge_repo "$3"
+}
+disp_session_set() { [ -n "$(tm show-options -qv -t main @og_disp_session)" ]; }
+disp_session_unset() { [ -z "$(tm show-options -qv -t main @og_disp_session)" ]; }
+# count_swaps -- log every swap-window on the scratch server to $SWAPS.
+count_swaps() {
+	SWAPS="$BATS_TEST_TMPDIR/swaps"
+	: >"$SWAPS"
+	tm set-hook -g 'after-swap-window[90]' "run-shell \"echo x >>'$SWAPS'\""
+}
+
+@test "windows are grouped by @crew_repo in first-seen order" {
+	start
+	wait_for 10 disp_session_set
+	local w1 w2 w3 w4 w5
+	mkw a && w1=$W
+	mkw b && w2=$W
+	mkw a && w3=$W
+	mkw c && w4=$W
+	mkw b && w5=$W
+	group
+	wait_for 10 order_is "$DISP $w1 $w3 $w2 $w5 $w4"
+}
+
+@test "repo-less windows keep their place as their own group" {
+	start
+	wait_for 10 disp_session_set
+	local w1 w2 w3 w4 w5
+	mkw a && w1=$W
+	mkw "" && w2=$W
+	mkw b && w3=$W
+	mkw a && w4=$W
+	mkw "" && w5=$W
+	group
+	wait_for 10 order_is "$DISP $w1 $w4 $w2 $w3 $w5"
+}
+
+@test "mirror windows group with local ones by the @bridge_repo basename" {
+	start
+	wait_for 10 disp_session_set
+	local w1 w2 w3 w4
+	mkw foo && w1=$W
+	mkw bar && w2=$W
+	mkmirror @bridge_win 1 /home/x/foo && w3=$W
+	mkmirror @bridge_placed 1 /srv/y/bar && w4=$W
+	group
+	wait_for 10 order_is "$DISP $w1 $w3 $w2 $w4"
+}
+
+@test "a grouped session is left alone by a second run" {
+	start
+	wait_for 10 disp_session_set
+	local w1 w2 w3
+	mkw a && w1=$W
+	mkw b && w2=$W
+	mkw a && w3=$W
+	group
+	wait_for 10 order_is "$DISP $w1 $w3 $w2"
+	count_swaps
+	group
+	group
+	sleep 0.5
+	[ ! -s "$SWAPS" ]
+	order_is "$DISP $w1 $w3 $w2"
+}
+
+@test "the sweep alone groups a dispatcher session" {
+	start
+	wait_for 10 disp_session_set
+	local w1 w2 w3 w4
+	mkw a && w1=$W
+	mkw b && w2=$W
+	mkw a && w3=$W
+	mkw b && w4=$W
+	wait_for 20 order_is "$DISP $w1 $w3 $w2 $w4"
+	order_is "$DISP $w1 $w3 $w2 $w4"
+}
+
+@test "a missing @og_disp_session stamp is set for a dispatcher already first" {
+	start
+	wait_for 10 disp_session_set
+	tm set-option -u -t main @og_disp_session
+	group
+	wait_for 10 disp_session_set
+	disp_session_set
+}
+
+@test "a stamped, grouped dispatcher session is not re-stamped" {
+	start
+	wait_for 10 disp_session_set
+	local w1 w2 w3
+	mkw a && w1=$W
+	mkw b && w2=$W
+	mkw a && w3=$W
+	group
+	wait_for 10 order_is "$DISP $w1 $w3 $w2"
+	local log="$BATS_TEST_TMPDIR/setopt" real="$SHIM/tmux"
+	mkdir -p "$BATS_TEST_TMPDIR/logshim"
+	# shellcheck disable=SC2016  # $1 and $@ expand in the generated shim
+	printf '#!/bin/sh\n[ "$1" = set-option ] && echo "$*" >>"%s"\nexec "%s" "$@"\n' "$log" "$real" >"$BATS_TEST_TMPDIR/logshim/tmux"
+	chmod +x "$BATS_TEST_TMPDIR/logshim/tmux"
+	: >"$log"
+	PATH="$BATS_TEST_TMPDIR/logshim:$PATH" bash "$BATS_TEST_DIRNAME/../scripts/tmux-group-windows.sh" "$(tm display-message -p -t main '#{session_id}')"
+	[ ! -s "$log" ]
+}
+
+@test "grouping keeps the client on its window" {
+	start
+	wait_for 10 disp_session_set
+	local w1 w2 w3
+	mkw a && w1=$W
+	mkw b && w2=$W
+	mkw a && w3=$W
+	tm select-window -t "$w2"
+	group
+	wait_for 10 order_is "$DISP $w1 $w3 $w2"
+	[ "$(cur_id)" = "$w2" ]
+}
+
+@test "@og_pin_dispatcher off opts out of grouping" {
+	start
+	wait_for 10 disp_session_set
+	tm set-option -g @og_pin_dispatcher off
+	local w1 w2 w3
+	mkw a && w1=$W
+	mkw b && w2=$W
+	mkw a && w3=$W
+	group
+	sleep 1
+	[ "$(order)" = "$DISP $w1 $w2 $w3" ]
+	tm set-option -gu @og_pin_dispatcher
+}
+
+@test "no dispatcher window means no grouping and no stamp" {
+	tm new-session -d -s main -x 80 -y 24
+	local w0 w1 w2 w3
+	w0="$(cur_id)"
+	mkw a && w1=$W
+	mkw b && w2=$W
+	mkw a && w3=$W
+	group
+	sleep 1
+	[ "$(order)" = "$w0 $w1 $w2 $w3" ]
+	disp_session_unset
+}
+
+@test "@og_disp_session is stamped with a dispatcher window and cleared when it dies" {
+	start
+	wait_for 10 disp_session_set
+	local w
+	w="$(tm new-window -d -P -F '#{window_id}' -t main)"
+	tm kill-window -t "$DISP"
+	wait_for 10 disp_session_unset
+	disp_session_unset
+	[ -n "$w" ]
+}
+
+@test "@og_disp_session is cleared on window-unlinked under the pin opt-out" {
+	start
+	wait_for 10 disp_session_set
+	tm set-option -g @og_pin_dispatcher off
+	tm new-window -d -P -F '#{window_id}' -t main >/dev/null
+	tm kill-window -t "$DISP"
+	wait_for 10 disp_session_unset
+	disp_session_unset
+	tm set-option -gu @og_pin_dispatcher
+}
+
+# labels -- the status-format[1] tab indices of main, styles stripped.
+labels() {
+	tm display-message -p -t main "$(tm show-options -gv 'status-format[1]')" |
+		sed 's/#\[[^]]*\]//g' | grep -oE '(^| )[S0-9]+: ' | tr -d ' :' | paste -sd ' ' -
+}
+
+@test "the status line labels the dispatcher S and the workers 1..n" {
+	start
+	wait_for 10 disp_session_set
+	local i
+	for i in 1 2 3; do mkw "" >/dev/null; done
+	[ "$(labels)" = "S 1 2 3" ]
+}
+
+@test "a session without a dispatcher keeps the raw indices" {
+	tm new-session -d -s main -x 80 -y 24
+	local i
+	for i in 1 2 3; do tm new-window -d -t main; done
+	[ "$(labels)" = "1 2 3 4" ]
+}
+
+@test "digit keys select the displayed window, shifted while a dispatcher holds the first slot" {
+	tm new-session -d -s main -x 80 -y 24
+	local keys n
+	keys="$(tm list-keys -T prefix)"
+	for n in 1 5 9; do
+		grep -qE "prefix +$n +if-shell -F \"#\{@og_disp_session\}\" \{ select-window -t :=$((n + 1)) \} \{ select-window -t :=$n \}" <<<"$keys"
+	done
 }

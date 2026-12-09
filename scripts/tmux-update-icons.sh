@@ -47,6 +47,11 @@ REPAINT_BIN="${REPAINT_BIN:-@agent_repaint@}"
 # hooks alone miss it). Same test-seam shape as REFLOW_BIN; unsubstituted
 # disables the call.
 PIN_BIN="${PIN_BIN:-@pin_dispatcher@}"
+# Store path to tmux-group-windows (#1486), run every sweep for each session
+# holding a stamped dispatcher window: @crew_repo lands after new-window, so
+# only a timer sees the repo in time. Kept apart from PIN_BIN, which runs only
+# on a role change. Same test-seam shape; unsubstituted disables the call.
+GROUP_BIN="${GROUP_BIN:-@group_windows@}"
 # Sweeps (5 s apart, so ~60 s) a stamped pane may run a non-agent command before
 # the sweep drops its @og_birth_size. Generous on purpose: dispatch types its
 # launch line into a fresh shell, and a slow shell startup (a direnv devshell)
@@ -365,6 +370,15 @@ arm_agent_detect() {
 		for s in "${!sess_pin[@]}"; do
 			[[ -n $s && $PIN_BIN != @* ]] || continue
 			"$PIN_BIN" "$s" >/dev/null 2>&1 &
+			disown 2>/dev/null || true
+		done
+		local -A sess_group=()
+		for wid in "${!win_role_cur[@]}"; do
+			[[ -n ${win_role_cur[$wid]} ]] && sess_group[${win_sid[$wid]:-}]=1
+		done
+		for s in "${!sess_group[@]}"; do
+			[[ -n $s && $GROUP_BIN != @* ]] || continue
+			"$GROUP_BIN" "$s" >/dev/null 2>&1 &
 			disown 2>/dev/null || true
 		done
 		# A session name (not a window id) so reflow's own scratch-* skip still

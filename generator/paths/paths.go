@@ -65,6 +65,7 @@ var RequiredScripts = []string{
 	"tmux-fingers-prune",
 	"tmux-reap-pane",
 	"tmux-pin-dispatcher",
+	"tmux-group-windows",
 	"tmux-reconcile-window",
 	"tmux-reflow-windows",
 	"tmux-scratchpad",

@@ -894,7 +894,11 @@ ICON='#{@window_icon_padded}'
 # (issue stamp, PR arrival) re-enter via the providers' forced reflow calls.
 NAME="#[bold]#{@window_label_id_disp}#{?window_active,,#[nobold]}#{@window_label_disp}"
 LABEL_Z="${NAME}#{?window_zoomed_flag, 󰁌,}"
-IDX="#{p${idx_width}:window_index}"
+# Displayed index: "S" for a dispatcher window, base-index-shifted numbers while
+# the session holds one (@og_disp_session), the raw index otherwise. Click
+# targets (range=window|...) keep the real index.
+IDX_LABEL='#{?@window_dispatcher_role,S,#{?@og_disp_session,#{e|-:#{window_index},#{base-index}},#{window_index}}}'
+IDX="#{p${idx_width}:${IDX_LABEL}}"
 # Base tab color: the active window's "index: label" text takes bold mauve
 # (Catppuccin's accent); the rest dim on the default bg. Text-only — no fill, no
 # underline — so colored process glyphs and the PR badge keep their own colors.
@@ -960,8 +964,8 @@ ENTRY="#[range=window|#{window_index}]#[nobold]${BASE}${IDXC}: ${HOST}${REPO}${C
 # is gated in-format on everything fitting: #{w:} ignores #[..] styles.
 FOLD_MIRROR='#{||:#{@bridge_win},#{@bridge_placed}}'
 FOLD_HC='#{?#{@window_host_color},#{E:@window_host_color},#{@og_c_host_peach}}'
-FOLD_IDX="#{?${FOLD_MIRROR},#[fg=${FOLD_HC}],#[fg=#{@thm_subtext_0}]}#{window_index}"
-FOLD_CUR="#[list=focus] #[bold]#{?${FOLD_MIRROR},#[fg=${FOLD_HC}],#[fg=#{@thm_mauve}]}#{window_index}#[fg=#{@thm_mauve}]: #{?${FOLD_MIRROR},#[fg=${FOLD_HC}]#{@icon_remote} #{@bridge_host} #[fg=#{@thm_mauve}],}#{=/40/…:#{@window_label_id}#{@window_label_rest_long}}#[nobold]#[list=on]"
+FOLD_IDX="#{?${FOLD_MIRROR},#[fg=${FOLD_HC}],#[fg=#{@thm_subtext_0}]}${IDX_LABEL}"
+FOLD_CUR="#[list=focus] #[bold]#{?${FOLD_MIRROR},#[fg=${FOLD_HC}],#[fg=#{@thm_mauve}]}${IDX_LABEL}#[fg=#{@thm_mauve}]: #{?${FOLD_MIRROR},#[fg=${FOLD_HC}]#{@icon_remote} #{@bridge_host} #[fg=#{@thm_mauve}],}#{=/40/…:#{@window_label_id}#{@window_label_rest_long}}#[nobold]#[list=on]"
 FOLD_OTH="#[nobold] ${FOLD_IDX}#{?${FOLD_MIRROR},#[fg=${FOLD_HC}]#{@icon_remote},} #{@window_icon_display}"
 FOLD_ITEMS="#{W:#{?window_active,${FOLD_CUR},${FOLD_OTH}}}"
 FOLD_RTXT="#{?${FOLD_MIRROR},#{@bridge_host},#{host_short}}"
