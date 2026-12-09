@@ -26,7 +26,7 @@ func TestRunHelp(t *testing.T) {
 			t.Errorf("%q: code %d, stdout %q, stderr %q", args, code, out, errOut)
 		}
 	}
-	if !strings.Contains(project.Usage, "Usage: og project <subcommand>") || !strings.Contains(project.Usage, "status [<project>]") {
+	if !strings.Contains(project.Usage, "Usage: og project <subcommand>") || !strings.Contains(project.Usage, "status [<project>]") || !strings.Contains(project.Usage, "view [") {
 		t.Errorf("usage text drifted:\n%s", project.Usage)
 	}
 }

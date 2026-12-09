@@ -1,0 +1,12 @@
+direction: down
+
+view: "view.go\nplanHide / planShow\nView, EnsureHostVisible"
+state: "hub options\n@og_view_hosts\n@og_active_host"
+hold: "holdCreateArgv\nog-hold-<hash>"
+cli: "main.go view verb\nHostVisible closure"
+fake: "view_test.go\nfakeTmux, no server"
+
+cli -> view: "toggle only all\ncycle <index>"
+view -> state: "write the marked set\nonly after the moves land"
+view -> hold: "first hide creates\nthe target session"
+fake -> view: "B2 B3 B4a D13\nreplan at most 3"

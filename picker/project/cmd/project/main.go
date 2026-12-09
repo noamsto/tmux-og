@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	"github.com/noamsto/tmux-og/picker/project"
 )
@@ -40,6 +41,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 0
 	case "status":
 		return status(args[1:], opts, stdout, stderr)
+	case "view":
+		return view(args[1:], stdout, stderr)
 	case "refresh":
 		return refresh(args[1:], opts, stdout, stderr)
 	case "open":
@@ -74,6 +77,32 @@ func status(args []string, _ options, stdout, stderr io.Writer) int {
 		opt.Query = args[0]
 	}
 	return project.Status(context.Background(), stdout, stderr, cfg, project.ExecRunner{}, opt)
+}
+
+func view(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
+		_, _ = fmt.Fprint(stdout, project.Usage)
+		return 0
+	}
+	if len(args) != 1 {
+		_, _ = fmt.Fprint(stderr, project.Usage)
+		return 2
+	}
+	return project.View(context.Background(), stdout, stderr, project.ExecRunner{}, os.Getenv, args[0])
+}
+
+func hostVisible(stderr io.Writer) func(string) {
+	return func(host string) {
+		err := project.EnsureHostVisible(context.Background(), project.ExecRunner{}, os.Getenv, host)
+		if err == nil {
+			return
+		}
+		msg := err.Error()
+		if !strings.HasPrefix(msg, "og project:") {
+			msg = "og project: " + msg
+		}
+		_, _ = fmt.Fprintln(stderr, msg)
+	}
 }
 
 // parseInterspersed parses fs over args with flags and positionals in any order: flag.FlagSet stops at the first positional.
@@ -129,6 +158,7 @@ func open(args []string, opts options, stdout, stderr io.Writer) int {
 	}
 	return project.Open(context.Background(), stdout, stderr, cfg, project.ExecRunner{}, project.OpenOptions{
 		Branch: branch, Project: projectQuery, Host: host, RemoteOpen: opts.remoteOpen,
+		HostVisible: hostVisible(stderr),
 	})
 }
 
@@ -159,6 +189,7 @@ func newBranch(args []string, opts options, stdout, stderr io.Writer) int {
 	}
 	return project.New(context.Background(), stdout, stderr, cfg, project.ExecRunner{}, project.NewOptions{
 		Branch: branch, Project: projectQuery, Host: host, Force: force, RemoteOpen: opts.remoteOpen,
+		HostVisible: hostVisible(stderr),
 	})
 }
 
