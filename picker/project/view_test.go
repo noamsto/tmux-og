@@ -166,7 +166,6 @@ func (v *viewFix) relocate(m winMove) {
 func (v *viewFix) applyMove(argv []string) (string, string, error) {
 	v.moveN++
 	moves := parseMoves(argv)
-	// First chain: the second window stays behind so the next pass replans.
 	if v.moveFail == "replan" && v.moveN == 1 && len(moves) >= 2 {
 		v.relocate(moves[0])
 		return "", "move failed", errors.New("exit status 1")

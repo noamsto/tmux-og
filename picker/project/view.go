@@ -15,8 +15,6 @@ const (
 	viewRowFormat = "#{session_id}|#{window_id}|#{@bridge_host}|#{@bridge_scope}|#{@og_omni}|#{@og_hold_anchor}"
 )
 
-// viewRow is one list-windows -a row:
-// session id, window id, @bridge_host, @bridge_scope, @og_omni, @og_hold_anchor.
 type viewRow struct {
 	SessionID   string
 	WindowID    string
@@ -27,16 +25,15 @@ type viewRow struct {
 }
 
 type viewState struct {
-	ctx    context.Context
-	r      ScriptRunner
-	hub    string
-	key    string
-	active string
-	hold   string
-	hosts  []string
-	marked map[string]bool
-	rows   []viewRow
-	// holdChecked is set once a hide has confirmed or created the hold session.
+	ctx         context.Context
+	r           ScriptRunner
+	hub         string
+	key         string
+	active      string
+	hold        string
+	hosts       []string
+	marked      map[string]bool
+	rows        []viewRow
 	holdChecked bool
 }
 
@@ -107,7 +104,6 @@ func planShow(host, target string, rows []viewRow) ([]string, error) {
 	return moveArgv(target, selectedRows(host, target, rows)), nil
 }
 
-// hostPredates refuses a host whose non-omni windows were placed before bridge scope stamps.
 // Rows already in the destination count: the daemon, not one window, is old.
 func hostPredates(host string, rows []viewRow) error {
 	for _, r := range rows {
@@ -132,8 +128,7 @@ func selectedRows(host, target string, rows []viewRow) []viewRow {
 	return sel
 }
 
-// hidesEveryShown is true when the hub has windows and every one of them is in
-// the move set. Windows in other sessions do not count; an empty hub matches none.
+// Windows in other sessions do not count; an empty hub matches none.
 func hidesEveryShown(hub string, rows, sel []viewRow) bool {
 	if hub == "" {
 		return false
