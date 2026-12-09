@@ -22,3 +22,7 @@ Goal: in a session holding a dispatcher window (`@window_dispatcher_role`, pinne
 Also: record picker/menus index displays as out of scope (they show raw tmux indexes); reflow IDX needs the nested `#{p${idx_width}:#{?…}}` form, asserted in a bats line.
 7. PR body: before/after `list-windows` from a scratch server reproducing the task table, and a captured expanded status line showing `S` + 1..n.
 8. Gate: `nix build .#default`, `nix flake check`, `nix build .#lint --accept-flake-config`.
+
+## Relation to multi-host P3
+
+`docs/superpowers/plans/2026-11-18-multi-host-projects.md` P3 (host-grouped tab ordering, opt-in) is not built. `tmux-group-windows` is the single ordering pass: P3 should add its host key (local first, then `configuredHosts` order, gated by `@og_project_group_hosts`) as an outer key ahead of the repo key in `scan()`, not a second reorderer. The `if -F` gate and the first-seen group order carry over unchanged.

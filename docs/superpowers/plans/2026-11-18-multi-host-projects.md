@@ -230,6 +230,8 @@ twins one for that reason): `hostFileName` (`remote.go`), `readOwnerOnlyJSON`,
 
 ## P3 (post-v1, opt-in): Host-grouped tab ordering
 
+NOTE (#1486): `tmux-group-windows` already owns window ordering for dispatcher sessions; implement this as an extra outer key in that one pass (see `2026-12-09-crew-window-grouping.md`), not a second reorderer.
+
 `tmux-project-order` script driven by `window-linked`/`window-unlinked` for
 sessions with `@og_project_group_hosts`, debounced, ordering local first then
 `configuredHosts` order. **Acceptance:** off by default; no fork added to any
