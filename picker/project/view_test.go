@@ -269,7 +269,7 @@ func TestPlanHostOrder(t *testing.T) {
 }
 
 func TestPlanHideLocalAndEmptyHost(t *testing.T) {
-	_, err := planHide(LocalHost, viewHold, nil)
+	_, err := planHide(LocalHost, viewHub, viewHold, nil)
 	if err == nil || !strings.Contains(err.Error(), "local windows are never hidden") {
 		t.Fatalf("planHide(local) = %v, want local windows are never hidden", err)
 	}
@@ -278,7 +278,7 @@ func TestPlanHideLocalAndEmptyHost(t *testing.T) {
 		{SessionID: viewHub, WindowID: "@2", BridgeHost: "lab", BridgeScope: "stamp"},
 		{SessionID: viewHub, WindowID: "@1", BridgeHost: LocalHost},
 	}
-	argv, err := planHide("lab", viewHold, rows)
+	argv, err := planHide("lab", viewHub, viewHold, rows)
 	if err != nil {
 		t.Fatalf("planHide(lab) = %v", err)
 	}
@@ -296,7 +296,7 @@ func TestPlanHideOmni(t *testing.T) {
 		{SessionID: viewHub, WindowID: "@2", BridgeHost: "lab", BridgeScope: "stamp"},
 		{SessionID: viewHub, WindowID: "@1", BridgeHost: LocalHost},
 	}
-	argv, err := planHide("lab", viewHold, rows)
+	argv, err := planHide("lab", viewHub, viewHold, rows)
 	if err != nil {
 		t.Fatalf("planHide = %v", err)
 	}
@@ -313,7 +313,7 @@ func TestPlanHideIdempotent(t *testing.T) {
 		{SessionID: viewHub, WindowID: "@2", BridgeHost: "lab", BridgeScope: "stamp"},
 		{SessionID: viewHub, WindowID: "@1", BridgeHost: LocalHost},
 	}
-	argv, err := planHide("lab", viewHold, rows)
+	argv, err := planHide("lab", viewHub, viewHold, rows)
 	if err != nil {
 		t.Fatalf("planHide = %v", err)
 	}
@@ -321,7 +321,7 @@ func TestPlanHideIdempotent(t *testing.T) {
 		t.Fatalf("argv = %q", argv)
 	}
 	rows[0].SessionID = viewHold
-	argv, err = planHide("lab", viewHold, rows)
+	argv, err = planHide("lab", viewHub, viewHold, rows)
 	if err != nil {
 		t.Fatalf("second planHide = %v", err)
 	}
@@ -359,7 +359,21 @@ func TestPlanShowIdempotent(t *testing.T) {
 
 func TestPlanHideB2(t *testing.T) {
 	rows := []viewRow{{SessionID: viewHub, WindowID: "@2", BridgeHost: "lab", BridgeScope: "stamp"}}
-	argv, err := planHide("lab", viewHold, rows)
+	argv, err := planHide("lab", viewHub, viewHold, rows)
+	if err == nil || !strings.Contains(err.Error(), "nothing would be left to show") {
+		t.Fatalf("planHide = %v, want nothing would be left to show", err)
+	}
+	if slices.Contains(argv, "move-window") {
+		t.Errorf("argv = %q", argv)
+	}
+}
+
+func TestPlanHideB2OtherSession(t *testing.T) {
+	rows := []viewRow{
+		{SessionID: viewHub, WindowID: "@2", BridgeHost: "lab", BridgeScope: "stamp"},
+		{SessionID: "$3", WindowID: "@9"},
+	}
+	argv, err := planHide("lab", viewHub, viewHold, rows)
 	if err == nil || !strings.Contains(err.Error(), "nothing would be left to show") {
 		t.Fatalf("planHide = %v, want nothing would be left to show", err)
 	}
@@ -374,7 +388,7 @@ func TestPlanHideB3(t *testing.T) {
 		{SessionID: viewHub, WindowID: "@5", BridgeHost: "lab"},
 		{SessionID: viewHub, WindowID: "@1", BridgeHost: LocalHost},
 	}
-	argv, err := planHide("lab", viewHold, rows)
+	argv, err := planHide("lab", viewHub, viewHold, rows)
 	if err == nil || !strings.Contains(err.Error(), "predates host views") {
 		t.Fatalf("planHide = %v, want predates host views", err)
 	}
@@ -385,7 +399,7 @@ func TestPlanHideB3(t *testing.T) {
 
 func TestPlanHideInvalidHost(t *testing.T) {
 	f := newFakeTmux(t)
-	_, err := planHide("bad host", viewHold, nil)
+	_, err := planHide("bad host", viewHub, viewHold, nil)
 	if !errors.Is(err, ErrInvalidHost) {
 		t.Fatalf("planHide = %v, want ErrInvalidHost", err)
 	}

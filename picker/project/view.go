@@ -77,7 +77,7 @@ func HostOrder(configured []string, rows []viewRow) []string {
 	return append(out, extra...)
 }
 
-func planHide(host, target string, rows []viewRow) ([]string, error) {
+func planHide(host, hub, target string, rows []viewRow) ([]string, error) {
 	if !validHostAlias(host) {
 		return nil, fmt.Errorf("%w %q", ErrInvalidHost, host)
 	}
@@ -88,7 +88,7 @@ func planHide(host, target string, rows []viewRow) ([]string, error) {
 		return nil, err
 	}
 	sel := selectedRows(host, target, rows)
-	if len(sel) > 0 && hidesEveryShown(target, rows, sel) {
+	if len(sel) > 0 && hidesEveryShown(hub, rows, sel) {
 		return nil, errors.New("can't hide every host: nothing would be left to show")
 	}
 	return moveArgv(target, sel), nil
@@ -132,20 +132,27 @@ func selectedRows(host, target string, rows []viewRow) []viewRow {
 	return sel
 }
 
-func hidesEveryShown(target string, rows, sel []viewRow) bool {
+// hidesEveryShown is true when the hub has windows and every one of them is in
+// the move set. Windows in other sessions do not count; an empty hub matches none.
+func hidesEveryShown(hub string, rows, sel []viewRow) bool {
+	if hub == "" {
+		return false
+	}
 	ids := make(map[string]bool, len(sel))
 	for _, r := range sel {
 		ids[r.WindowID] = true
 	}
+	n := 0
 	for _, r := range rows {
-		if r.SessionID == "" || r.SessionID == target {
+		if r.SessionID != hub {
 			continue
 		}
+		n++
 		if !ids[r.WindowID] {
 			return false
 		}
 	}
-	return true
+	return n > 0
 }
 
 func moveArgv(target string, sel []viewRow) []string {
@@ -500,7 +507,7 @@ func (s *viewState) plan(hide bool, host string) ([]string, error) {
 		if target == "" {
 			target = "\x00"
 		}
-		return planHide(host, target, s.rows)
+		return planHide(host, s.hub, target, s.rows)
 	}
 	return planShow(host, s.hub, s.rows)
 }
