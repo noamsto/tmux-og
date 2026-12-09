@@ -150,6 +150,8 @@ group() {
 	PATH="$SHIM:$PATH" bash "$BATS_TEST_DIRNAME/../scripts/tmux-group-windows.sh" "$(tm display-message -p -t main '#{session_id}')"
 }
 order() { tm list-windows -t main -F '#{window_id}' | paste -sd ' ' -; }
+# order_is IDS -- the session's windows are IDS (space separated), in order.
+order_is() { [ "$(order)" = "$1" ]; }
 # mkw REPO -- append a window with @crew_repo REPO (none when empty); sets W.
 mkw() {
 	W="$(tm new-window -d -P -F '#{window_id}' -t main)"
@@ -180,7 +182,7 @@ count_swaps() {
 	mkw c && w4=$W
 	mkw b && w5=$W
 	group
-	[ "$(order)" = "$DISP $w1 $w3 $w2 $w5 $w4" ]
+	wait_for 10 order_is "$DISP $w1 $w3 $w2 $w5 $w4"
 }
 
 @test "repo-less windows keep their place as their own group" {
@@ -193,7 +195,7 @@ count_swaps() {
 	mkw a && w4=$W
 	mkw "" && w5=$W
 	group
-	[ "$(order)" = "$DISP $w1 $w4 $w2 $w3 $w5" ]
+	wait_for 10 order_is "$DISP $w1 $w4 $w2 $w3 $w5"
 }
 
 @test "mirror windows group with local ones by the @bridge_repo basename" {
@@ -205,7 +207,7 @@ count_swaps() {
 	mkmirror @bridge_win 1 /home/x/foo && w3=$W
 	mkmirror @bridge_placed 1 /srv/y/bar && w4=$W
 	group
-	[ "$(order)" = "$DISP $w1 $w3 $w2 $w4" ]
+	wait_for 10 order_is "$DISP $w1 $w3 $w2 $w4"
 }
 
 @test "a grouped session is left alone by a second run" {
@@ -216,13 +218,34 @@ count_swaps() {
 	mkw b && w2=$W
 	mkw a && w3=$W
 	group
-	[ "$(order)" = "$DISP $w1 $w3 $w2" ]
+	wait_for 10 order_is "$DISP $w1 $w3 $w2"
 	count_swaps
 	group
 	group
 	sleep 0.5
 	[ ! -s "$SWAPS" ]
-	[ "$(order)" = "$DISP $w1 $w3 $w2" ]
+	order_is "$DISP $w1 $w3 $w2"
+}
+
+@test "the sweep alone groups a dispatcher session" {
+	start
+	wait_for 10 disp_session_set
+	local w1 w2 w3 w4
+	mkw a && w1=$W
+	mkw b && w2=$W
+	mkw a && w3=$W
+	mkw b && w4=$W
+	wait_for 20 order_is "$DISP $w1 $w3 $w2 $w4"
+	order_is "$DISP $w1 $w3 $w2 $w4"
+}
+
+@test "a missing @og_disp_session stamp is set for a dispatcher already first" {
+	start
+	wait_for 10 disp_session_set
+	tm set-option -u -t main @og_disp_session
+	group
+	wait_for 10 disp_session_set
+	disp_session_set
 }
 
 @test "grouping keeps the client on its window" {
@@ -234,8 +257,8 @@ count_swaps() {
 	mkw a && w3=$W
 	tm select-window -t "$w2"
 	group
+	wait_for 10 order_is "$DISP $w1 $w3 $w2"
 	[ "$(cur_id)" = "$w2" ]
-	[ "$(order)" = "$DISP $w1 $w3 $w2" ]
 }
 
 @test "@og_pin_dispatcher off opts out of grouping" {
@@ -313,6 +336,6 @@ labels() {
 	local keys n
 	keys="$(tm list-keys -T prefix)"
 	for n in 1 5 9; do
-		grep -qE "prefix +$n +if-shell -F \"#\{@og_disp_session\}\" \{ select-window -t :$((n + 1)) \} \{ select-window -t :=$n \}" <<<"$keys"
+		grep -qE "prefix +$n +if-shell -F \"#\{@og_disp_session\}\" \{ select-window -t :=$((n + 1)) \} \{ select-window -t :=$n \}" <<<"$keys"
 	done
 }

@@ -103,3 +103,23 @@ func TestSideStatusRowDispatcherGolden(t *testing.T) {
 		t.Errorf("card changed\n got:\n%s\nwant:\n%s", b.String(), want)
 	}
 }
+
+// With a dispatcher in the session the workers are numbered from 1 below it, so
+// the top rule shows the index shifted down by base-index; without one it shows
+// the real index.
+func TestSideStatusIndexShiftsWithDispatcherSession(t *testing.T) {
+	f := newSideFixture(t)
+	f.run("set-option", "-g", "base-index", "1")
+	f.run("move-window", "-r", "-t", "side:")
+	f.plainWindow("3")
+	f.setW("3", "@crew_name", "")
+	f.setW("3", "@window_has_agent", "")
+	top := func() string { return plain(f.entryOf(t, 3).raw[0]) }
+	if got := top(); !strings.Contains(got, " 3 ") {
+		t.Errorf("no @og_disp_session: top rule %q lacks the real index 3", got)
+	}
+	f.run("set-option", "-t", "side", "@og_disp_session", "1")
+	if got := top(); !strings.Contains(got, " 2 ") || strings.Contains(got, " 3 ") {
+		t.Errorf("@og_disp_session set: top rule %q should show the shifted index 2", got)
+	}
+}

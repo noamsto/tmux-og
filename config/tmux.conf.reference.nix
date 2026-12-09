@@ -1059,15 +1059,16 @@
     # Digit keys follow the displayed window number: while the session holds a
     # dispatcher window (@og_disp_session) the labels run S,1,2,..., so N selects
     # the window at index base-index+N (stock :=N otherwise). 0 and S keep stock.
-    bind-key -N 'Select window 1 (+1 when a dispatcher window holds the first slot)' 1 if -F '#{@og_disp_session}' { select-window -t :2 } { select-window -t :=1 }
-    bind-key -N 'Select window 2 (+1 when a dispatcher window holds the first slot)' 2 if -F '#{@og_disp_session}' { select-window -t :3 } { select-window -t :=2 }
-    bind-key -N 'Select window 3 (+1 when a dispatcher window holds the first slot)' 3 if -F '#{@og_disp_session}' { select-window -t :4 } { select-window -t :=3 }
-    bind-key -N 'Select window 4 (+1 when a dispatcher window holds the first slot)' 4 if -F '#{@og_disp_session}' { select-window -t :5 } { select-window -t :=4 }
-    bind-key -N 'Select window 5 (+1 when a dispatcher window holds the first slot)' 5 if -F '#{@og_disp_session}' { select-window -t :6 } { select-window -t :=5 }
-    bind-key -N 'Select window 6 (+1 when a dispatcher window holds the first slot)' 6 if -F '#{@og_disp_session}' { select-window -t :7 } { select-window -t :=6 }
-    bind-key -N 'Select window 7 (+1 when a dispatcher window holds the first slot)' 7 if -F '#{@og_disp_session}' { select-window -t :8 } { select-window -t :=7 }
-    bind-key -N 'Select window 8 (+1 when a dispatcher window holds the first slot)' 8 if -F '#{@og_disp_session}' { select-window -t :9 } { select-window -t :=8 }
-    bind-key -N 'Select window 9 (+1 when a dispatcher window holds the first slot)' 9 if -F '#{@og_disp_session}' { select-window -t :10 } { select-window -t :=9 }
+    # Assumes base-index 1 (set at the top of this config): :=N+1 is displayed N.
+    bind-key -N 'Select window 1 (+1 when a dispatcher window holds the first slot)' 1 if -F '#{@og_disp_session}' { select-window -t :=2 } { select-window -t :=1 }
+    bind-key -N 'Select window 2 (+1 when a dispatcher window holds the first slot)' 2 if -F '#{@og_disp_session}' { select-window -t :=3 } { select-window -t :=2 }
+    bind-key -N 'Select window 3 (+1 when a dispatcher window holds the first slot)' 3 if -F '#{@og_disp_session}' { select-window -t :=4 } { select-window -t :=3 }
+    bind-key -N 'Select window 4 (+1 when a dispatcher window holds the first slot)' 4 if -F '#{@og_disp_session}' { select-window -t :=5 } { select-window -t :=4 }
+    bind-key -N 'Select window 5 (+1 when a dispatcher window holds the first slot)' 5 if -F '#{@og_disp_session}' { select-window -t :=6 } { select-window -t :=5 }
+    bind-key -N 'Select window 6 (+1 when a dispatcher window holds the first slot)' 6 if -F '#{@og_disp_session}' { select-window -t :=7 } { select-window -t :=6 }
+    bind-key -N 'Select window 7 (+1 when a dispatcher window holds the first slot)' 7 if -F '#{@og_disp_session}' { select-window -t :=8 } { select-window -t :=7 }
+    bind-key -N 'Select window 8 (+1 when a dispatcher window holds the first slot)' 8 if -F '#{@og_disp_session}' { select-window -t :=9 } { select-window -t :=8 }
+    bind-key -N 'Select window 9 (+1 when a dispatcher window holds the first slot)' 9 if -F '#{@og_disp_session}' { select-window -t :=10 } { select-window -t :=9 }
 
     # Breaking a pane out creates a new remote window and makes it active, so in a
     # mirror window it runs on the remote through ctl: the mirror gains the new
