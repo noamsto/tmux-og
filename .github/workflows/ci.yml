@@ -42,7 +42,7 @@ jobs:
     with:
       system: aarch64-darwin
       runner: macos-15
-      shards: '[1,2]'
+      shards: '[1]'
       eval-workers: 2
       docs-filter: true
     secrets:
