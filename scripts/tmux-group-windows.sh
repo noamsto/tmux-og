@@ -21,11 +21,12 @@ sid="${1:-}"
 # Also sets disp (the dispatcher window id, if any), disp_first and stamp (its
 # session's @og_disp_session).
 scan() {
-	local wid bridge placed role crepo brepo key
+	local wid bridge placed role s crepo brepo key
 	local -A members=()
 	local -a groups=()
 	cur=() want=() disp="" disp_first=0 stamp=""
-	while IFS='|' read -r wid bridge placed role stamp crepo brepo; do
+	while IFS='|' read -r wid bridge placed role s crepo brepo; do
+		[[ -n $s ]] && stamp=$s
 		[[ $wid =~ ^@[0-9]+$ ]] || continue
 		cur+=("$wid")
 		if [[ -z $disp && -z $bridge && -n $role ]]; then

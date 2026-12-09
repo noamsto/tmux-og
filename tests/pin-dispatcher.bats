@@ -248,6 +248,25 @@ count_swaps() {
 	disp_session_set
 }
 
+@test "a stamped, grouped dispatcher session is not re-stamped" {
+	start
+	wait_for 10 disp_session_set
+	local w1 w2 w3
+	mkw a && w1=$W
+	mkw b && w2=$W
+	mkw a && w3=$W
+	group
+	wait_for 10 order_is "$DISP $w1 $w3 $w2"
+	local log="$BATS_TEST_TMPDIR/setopt" real="$SHIM/tmux"
+	mkdir -p "$BATS_TEST_TMPDIR/logshim"
+	# shellcheck disable=SC2016  # $1 and $@ expand in the generated shim
+	printf '#!/bin/sh\n[ "$1" = set-option ] && echo "$*" >>"%s"\nexec "%s" "$@"\n' "$log" "$real" >"$BATS_TEST_TMPDIR/logshim/tmux"
+	chmod +x "$BATS_TEST_TMPDIR/logshim/tmux"
+	: >"$log"
+	PATH="$BATS_TEST_TMPDIR/logshim:$PATH" bash "$BATS_TEST_DIRNAME/../scripts/tmux-group-windows.sh" "$(tm display-message -p -t main '#{session_id}')"
+	[ ! -s "$log" ]
+}
+
 @test "grouping keeps the client on its window" {
 	start
 	wait_for 10 disp_session_set
