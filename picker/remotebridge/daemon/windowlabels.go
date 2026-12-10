@@ -175,7 +175,9 @@ var (
 	// regex would silently drop an uppercase colour to the mauve fallback.
 	crewColorRe = regexp.MustCompile(`^(#[0-9A-Fa-f]{6}|colour([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])|[a-z]+)$`)
 
-	issueIDRe = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+	// issueIDRe admits a GitHub id ("#3106", the form tmux-issue-stamp stamps
+	// locally) as '#' plus digits only, so no '#{', '#(', '#[' or '##' can pass.
+	issueIDRe = regexp.MustCompile(`^(#[0-9]+|[A-Za-z0-9_-]+)$`)
 	urlRe     = regexp.MustCompile(`^https?://\S+$`)
 	prDraftRe = regexp.MustCompile(`^1$`)
 	branchRe  = regexp.MustCompile(`^\S+$`)
