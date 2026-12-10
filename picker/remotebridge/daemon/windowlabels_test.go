@@ -150,6 +150,9 @@ func TestWindowLabelValidation(t *testing.T) {
 		}},
 		{"issueID", 9, []struct{ in, want string }{
 			{"LZT-123", "LZT-123"}, {"460", "460"}, {"a_b-C9", "a_b-C9"},
+			{"#3106", "#3106"}, {"eng-7", "eng-7"},
+			{"#", ""}, {"##5", ""}, {"#12a", ""}, {"#{pane_id}", ""},
+			{"#(id)", ""}, {"#[fg=red]3", ""}, {"3#3", ""},
 			{"has space", ""}, {"has/slash", ""},
 			{"LZT#[x]-123", ""}, // strips to a valid "LZT-123"
 			{strings.Repeat("a", issueIDMaxRunes+1), ""},
@@ -399,6 +402,21 @@ func TestLabelShipperApply(t *testing.T) {
 	s.apply(cfg, reg, nil)
 	if len(s.written) != 0 {
 		t.Errorf("written = %v, want the departed window forgotten", s.written)
+	}
+}
+
+// A GitHub "#N" and a Linear "TEAM-N" id both reach the @bridge_issue_id stamp.
+func TestLabelShipperStampsIssueIDs(t *testing.T) {
+	for _, id := range []string{"#3106", "LZT-123"} {
+		reg := newRegistry()
+		reg.add("@1", "@101")
+		var calls [][]string
+		cfg := mirrorCfg(&calls)
+		rows := parseWindowLabels("@1|" + strings.Repeat("|", 8) + id + strings.Repeat("|", windowLabelFields-10))
+		newLabelShipper().apply(cfg, reg, rows)
+		if got := strings.Join(calls[0], " "); !strings.Contains(got, "set-option -w -t @101 @bridge_issue_id "+id+" ") && !strings.HasSuffix(got, "@bridge_issue_id "+id) {
+			t.Errorf("issue id %q not stamped: %q", id, got)
+		}
 	}
 }
 

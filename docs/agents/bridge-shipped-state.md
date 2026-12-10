@@ -783,6 +783,10 @@ ships the remote window's own label state across instead.
   still-valid-looking URL that passes the regex. Every consumer renders absent
   correctly, so absent beats plausibly-wrong. The drop set is therefore wider
   than "over cap": markup, control bytes and a leading `-` all drop too.
+  `_issue_id` admits `[A-Za-z0-9_-]+` (Linear) or `#` plus digits only (GitHub,
+  stamped `#N` locally too, #1501); the digits-only tail keeps `#{`, `#(`, `#[`
+  and `##` out, and every reader takes it as data (`show-options` stdout, a
+  `list-windows -F` value, `set-option` without `-F`).
 - **Crew branch and id cross as `@bridge_crew_branch`/`@bridge_crew_id`** (#985).
   The format gains the remote's `@crew_branch` and `@crew_id` (stamped by the
   dispatcher; tmux-og stamps neither, and an older dispatcher's mirror carries

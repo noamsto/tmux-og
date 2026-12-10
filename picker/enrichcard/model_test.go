@@ -940,6 +940,20 @@ func TestPRMeta(t *testing.T) {
 	}
 }
 
+// A mirror's GitHub issue ("#77", as tmux show-options prints it, quoted) must
+// render the same issue head as a local window stamped with the same id.
+func TestMirrorGitHubIssueMatchesLocal(t *testing.T) {
+	var lo, mo winOpts
+	parseWindowOptions("@issue_provider github\n@issue_id \"#77\"\n@issue_title \"Widget overflow\"\n@issue_url https://github.com/acme/widgets/issues/77\n", &lo)
+	parseWindowOptions("@bridge_win 1\n@bridge_issue_provider github\n@bridge_issue_id \"#77\"\n@bridge_issue_title \"Widget overflow\"\n@bridge_issue_url https://github.com/acme/widgets/issues/77\n", &mo)
+	local := model{cfg: testCfg(), width: 64, height: 12, win: lo.local}
+	mirror := model{cfg: bridgedCfg(), width: 64, height: 14, mirror: true, bridgeHost: "devbox"}.rebuild(mo)
+	lb, mb := stripANSI(local.issueBlock()), stripANSI(mirror.issueBlock())
+	if !strings.Contains(mb, "#77") || mb != lb {
+		t.Errorf("mirror issue block %q, want the local %q", mb, lb)
+	}
+}
+
 func TestCardFooterNeverClipped(t *testing.T) {
 	t.Setenv("HOME", "/home/noams")
 	const raw = `@bridge_win 1
