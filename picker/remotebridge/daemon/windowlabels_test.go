@@ -414,6 +414,9 @@ func TestLabelShipperStampsIssueIDs(t *testing.T) {
 		cfg := mirrorCfg(&calls)
 		rows := parseWindowLabels("@1|" + strings.Repeat("|", 8) + id + strings.Repeat("|", windowLabelFields-10))
 		newLabelShipper().apply(cfg, reg, rows)
+		if len(calls) == 0 {
+			t.Fatalf("issue id %q: no tmux calls issued", id)
+		}
 		if got := strings.Join(calls[0], " "); !strings.Contains(got, "set-option -w -t @101 @bridge_issue_id "+id) {
 			t.Errorf("issue id %q not stamped: %q", id, got)
 		}
