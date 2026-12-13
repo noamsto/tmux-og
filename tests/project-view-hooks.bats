@@ -234,10 +234,11 @@ PARK
 # A bare name given to a pane-target command (display-message -t, set -t) is
 # looked up in the job's current session (the one holding TMUX_PANE, else the
 # most recently active) first, as a pane, then as a window index, exact name,
-# unique prefix or glob, and only then as a session name. The window-unlinked reflow passes the session that lost the
-# window, so a background session "1" resolved to window 1 of the current
-# session, and "dev" to its window "dev-tools" (#1510). The script appends ":".
-# TMUX_PANE only makes the current session deterministic for the test.
+# unique prefix or glob, and only then as a session name. The window-unlinked
+# reflow passes the session that lost the window, so a background session "1"
+# resolved to window 1 of the current session, and "dev" to its window
+# "dev-tools" (#1510). The script appends ":". TMUX_PANE only makes the current
+# session deterministic for the test.
 @test "the reflow targets the named session, not a window of the job's current session" {
 	start_server
 	local reflow pane name form sid
