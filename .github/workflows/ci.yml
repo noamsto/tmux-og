@@ -71,3 +71,61 @@ jobs:
       - run: test "$RESULT" = success
         env:
           RESULT: ${{ needs.darwin.result }}
+
+  # Darwin is advisory on PRs (not a required check); a failure on main opens
+  # or updates a `darwin-ci` issue, and the next green main run closes it.
+  # Skipped and cancelled runs prove nothing, so they change nothing.
+  darwin-alert:
+    needs: darwin
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RESULT: ${{ needs.darwin.result }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      RUN_ID: ${{ github.run_id }}
+      SHA: ${{ github.sha }}
+    steps:
+      - name: Open, update or close the darwin-ci issue
+        run: |
+          set -euo pipefail
+          label=darwin-ci
+          open=$(gh issue list --label "$label" --state open --json number --jq '.[0].number // empty')
+          body=$(mktemp)
+          case "$RESULT" in
+          failure)
+            # A job that hits timeout-minutes can report `cancelled`, so list that too.
+            failed=$(gh api --paginate "repos/$GH_REPO/actions/runs/$RUN_ID/jobs" \
+              --jq '.jobs[] | select(.name | test("aarch64-darwin")) | select(.conclusion | IN("failure", "timed_out", "cancelled")) | "- " + .name')
+            [ -n "$failed" ] || failed="- (no failed job listed; see the run)"
+            {
+              echo "Darwin build failed on main."
+              echo
+              echo "- Run: $RUN_URL"
+              echo "- Commit: $GH_REPO@$SHA"
+              echo
+              echo "Failed checks:"
+              echo "$failed"
+            } >"$body"
+            if [ -n "$open" ]; then
+              gh issue comment "$open" --body-file "$body"
+            else
+              gh label create "$label" --force --color B60205 \
+                --description "Darwin build failing on main"
+              gh issue create --label "$label" \
+                --title "darwin CI failing on main" --body-file "$body"
+            fi
+            ;;
+          success)
+            if [ -n "$open" ]; then
+              echo "Darwin build is green again: $RUN_URL ($SHA)" >"$body"
+              gh issue close "$open" --comment "$(cat "$body")"
+            fi
+            ;;
+          esac
