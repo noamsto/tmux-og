@@ -198,13 +198,13 @@ func TestRealProbeFallbackSkipsHoldingSession(t *testing.T) {
 	}
 }
 
-func TestRealProbeOnlyHoldingSessionYieldsNoSession(t *testing.T) {
+func TestRealProbeOnlyHoldingSessionIsLastResort(t *testing.T) {
 	pr := runRealProbe(t, func(tmux func(args ...string)) {
 		tmux("new-session", "-d", "-s", "aaa")
 		tmux("set-option", "-t", "aaa", "@og_project_hold", "1")
 	})
-	if pr.Sess != "" {
-		t.Fatalf("sess=%q want empty", pr.Sess)
+	if pr.Sess != "aaa" {
+		t.Fatalf("sess=%q want aaa", pr.Sess)
 	}
 }
 

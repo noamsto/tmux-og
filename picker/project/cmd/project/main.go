@@ -115,9 +115,9 @@ func view(args []string, opts options, stdout, stderr io.Writer) int {
 
 func hostVisible(opts options, stderr io.Writer) func(string) {
 	return func(host string) {
-		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP)
-		defer stop()
-		err := project.EnsureHostVisible(ctx,project.ExecRunner{}, os.Getenv, opts.reflow, host)
+		err := withSignalCancel(func(ctx context.Context) error {
+			return project.EnsureHostVisible(ctx, project.ExecRunner{}, os.Getenv, opts.reflow, host)
+		}, killSelf)
 		if err == nil {
 			return
 		}
@@ -127,6 +127,43 @@ func hostVisible(opts options, stderr io.Writer) func(string) {
 		}
 		_, _ = fmt.Fprintln(stderr, msg)
 	}
+}
+
+// withSignalCancel runs fn with a context cancelled by SIGTERM, SIGINT or SIGHUP, then hands a received signal to die so the process still ends by it once fn's cleanup has run.
+func withSignalCancel(fn func(context.Context) error, die func(syscall.Signal)) error {
+	sig := make(chan os.Signal, 1)
+	signal.Notify(sig, syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP)
+	ctx, cancel := context.WithCancel(context.Background())
+	got := make(chan os.Signal, 1)
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		select {
+		case s := <-sig:
+			got <- s
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	err := fn(ctx)
+	cancel()
+	<-stopped
+	signal.Stop(sig)
+	select {
+	case s := <-got:
+		if ss, ok := s.(syscall.Signal); ok {
+			die(ss)
+		}
+	default:
+	}
+	return err
+}
+
+// killSelf re-raises sig under its default disposition so the exit status reflects the signal.
+func killSelf(sig syscall.Signal) {
+	signal.Reset(sig)
+	_ = syscall.Kill(os.Getpid(), sig)
+	os.Exit(128 + int(sig))
 }
 
 // parseInterspersed parses fs over args with flags and positionals in any order: flag.FlagSet stops at the first positional.

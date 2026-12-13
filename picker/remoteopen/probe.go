@@ -27,7 +27,7 @@ else
 fi`
 
 const probeSessLatest = `
-sess=$(env TMUX_TMPDIR="$tmpdir" "$tmux_bin" list-sessions -F '#{?#{@og_project_hold},h,#{?#{@og_project_leaf},p,#{?#{@og_project},p,s}}}|#{session_name}' | awk '{n=substr($0,index($0,"|")+1)} substr($0,1,2)!="h|" && first==""{first=n} substr($0,1,2)=="s|"{print n; done=1; exit} END{if(!done && NR>0) print first}')`
+sess=$(env TMUX_TMPDIR="$tmpdir" "$tmux_bin" list-sessions -F '#{?#{@og_project_hold},h,#{?#{@og_project_leaf},p,#{?#{@og_project},p,s}}}|#{session_name}' | awk '{n=substr($0,index($0,"|")+1)} NR==1{any=n} substr($0,1,2)!="h|" && first==""{first=n} substr($0,1,2)=="s|"{print n; done=1; exit} END{if(!done && NR>0) print (first!="" ? first : any)}')`
 
 const probeWant = `
 win=""

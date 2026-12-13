@@ -2,10 +2,13 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/noamsto/tmux-og/picker/project"
@@ -180,5 +183,33 @@ func TestRunReflowWithoutValueIsUsageError(t *testing.T) {
 	code, out, errOut := runArgs("--reflow")
 	if code != 2 || out != "" || !strings.Contains(errOut, "Usage: og project <subcommand>") {
 		t.Errorf("code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+}
+
+func TestWithSignalCancelReRaisesReceivedSignal(t *testing.T) {
+	var died syscall.Signal
+	var cleaned bool
+	err := withSignalCancel(func(ctx context.Context) error {
+		if err := syscall.Kill(os.Getpid(), syscall.SIGHUP); err != nil {
+			return err
+		}
+		<-ctx.Done()
+		cleaned = true
+		return ctx.Err()
+	}, func(s syscall.Signal) { died = s })
+	if !errors.Is(err, context.Canceled) || !cleaned {
+		t.Fatalf("err %v, cleaned %v", err, cleaned)
+	}
+	if died != syscall.SIGHUP {
+		t.Fatalf("die got %v, want SIGHUP", died)
+	}
+}
+
+func TestWithSignalCancelNoSignalDoesNotDie(t *testing.T) {
+	err := withSignalCancel(func(context.Context) error { return nil }, func(s syscall.Signal) {
+		t.Errorf("die called with %v", s)
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }
