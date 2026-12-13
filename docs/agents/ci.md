@@ -10,4 +10,4 @@ Workflow layout: `ci.yml` (lint, per-system `build-shards.yml` calls, gate jobs)
   - `success`: close the open `darwin-ci` issue with a comment linking the green run.
   - `skipped` / `cancelled`: no change.
 - Only this job holds `issues: write`; it uses `GITHUB_TOKEN`, no extra secret.
-- Known gap: main runs are not serialised, so an older run finishing after a newer green one can comment on or reopen the alert; a failure only alerts, never blocks.
+- The job is serialised (`concurrency: darwin-ci-alert`) so two failures cannot open duplicate issues. Known gaps: GitHub keeps one pending run per group, so a middle run's alert can be dropped, and an older run finishing after a newer green one can comment on or reopen the alert. A failure only alerts, never blocks.

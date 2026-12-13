@@ -80,6 +80,10 @@ jobs:
     if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    # Serialise so two failing main runs cannot both open an issue.
+    concurrency:
+      group: darwin-ci-alert
+      cancel-in-progress: false
     permissions:
       contents: read
       actions: read
@@ -102,7 +106,7 @@ jobs:
           failure)
             # A job that hits timeout-minutes can report `cancelled`, so list that too.
             failed=$(gh api --paginate "repos/$GH_REPO/actions/runs/$RUN_ID/jobs" \
-              --jq '.jobs[] | select(.name | test("aarch64-darwin")) | select(.conclusion | IN("failure", "timed_out", "cancelled")) | "- " + .name')
+              --jq '.jobs[] | select(.name | startswith("darwin /")) | select(.conclusion | IN("failure", "timed_out", "cancelled")) | "- " + .name')
             [ -n "$failed" ] || failed="- (no failed job listed; see the run)"
             {
               echo "Darwin build failed on main."
