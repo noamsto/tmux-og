@@ -2128,7 +2128,7 @@
               touch $out
             '';
 
-            # The project-view hide hook (P5 step 3): window-linked[70] moves a
+            # The project-view hide hook: window-linked[70] moves a
             # hidden host's new mirror to the holding session, session-closed[97]
             # kills a hub's holding session, window-unlinked skips a batch or a
             # holding session, and the gated @og-view-batch-tick expires a stranded
