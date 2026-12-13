@@ -39,13 +39,13 @@ set -- "${pos[@]}"
 # client, where an untargeted #{client_width} expands to nothing.
 SESSION=${1:-$(tmux display-message -p '#{session_name}')}
 # A bare name given to a pane-target command (display-message -t, set -t) is
-# looked up in the job's current (most recently active) session first, as a
-# pane, then a window index, exact name, unique prefix or glob, and only then as
-# a session name, with or without TMUX_PANE. The window-unlinked hook passes the
-# session that lost the window, which is not the current one. The trailing colon
-# forces session resolution for every `-t "$SESSION"` below (#1510); `$N` ids
-# and `name:` forms are already session targets. The lock and debounce files key
-# on the bare name.
+# looked up in the job's current session (the one holding TMUX_PANE, else the
+# most recently active) first, as a pane, then a window index, exact name,
+# unique prefix or glob, and only then as a session name. The window-unlinked
+# hook passes the session that lost the window, which is not the current one.
+# The trailing colon forces session resolution for every `-t "$SESSION"` below
+# (#1510); `$N` ids and `name:` forms are already session targets. The lock and
+# debounce files key on the bare name.
 [[ $SESSION == *:* || $SESSION == \$* ]] || SESSION+=":"
 SESSION_KEY=${SESSION%:}
 WIDTH=${2:-$(tmux display-message -t "$SESSION" -p '#{client_width}')}

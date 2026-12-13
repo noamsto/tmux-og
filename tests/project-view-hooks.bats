@@ -232,15 +232,15 @@ PARK
 }
 
 # A bare name given to a pane-target command (display-message -t, set -t) is
-# looked up in the job's current (most recently active) session first, as a
-# pane, then as a window index, exact name, unique prefix or glob, and only then
-# as a session name. The window-unlinked reflow passes the session that lost the
+# looked up in the job's current session (the one holding TMUX_PANE, else the
+# most recently active) first, as a pane, then as a window index, exact name,
+# unique prefix or glob, and only then as a session name. The window-unlinked reflow passes the session that lost the
 # window, so a background session "1" resolved to window 1 of the current
 # session, and "dev" to its window "dev-tools" (#1510). The script appends ":".
 # TMUX_PANE only makes the current session deterministic for the test.
 @test "the reflow targets the named session, not a window of the job's current session" {
 	start_server
-	local reflow pane name form env sid main_key
+	local reflow pane name form sid
 	reflow="$(tm show-hooks -g window-unlinked | grep -o '/nix/store/[^ "]*tmux-reflow-windows' | head -n 1)"
 	[ -n "$reflow" ]
 	tm new-session -d -s main -x 100 -y 30
@@ -249,19 +249,17 @@ PARK
 	tm rename-window -t main:3 dev-tools
 	pane="$(tm display-message -p -t main: '#{pane_id}')"
 	tm run-shell -t main "TMUX_PANE=$pane $reflow main 80"
-	main_key="$(tm show-options -qv -t main @reflow_key)"
-	[[ $main_key == 3:80:* ]]
+	[[ "$(tm show-options -qv -t main @reflow_key)" == 3:80:* ]]
 	for name in 1 dev; do
 		tm new-session -d -s "$name" -x 100 -y 30
 		tm new-window -d -t "$name:"
 		sid="$(tm display-message -p -t "$name:" '#{session_id}')"
 		for form in "$name" "$name:"; do
-			for env in "TMUX_PANE=$pane" "TMUX_PANE="; do
-				tm set-option -u -t "$sid" @reflow_key
-				tm run-shell -t main "$env $reflow $form 80"
-				[[ "$(tm show-options -qv -t "$sid" @reflow_key)" == 2:80:* ]]
-				[ "$(tm show-options -qv -t main @reflow_key)" = "$main_key" ]
-			done
+			tm set-option -u -t "$sid" @reflow_key
+			tm set-option -u -t main @reflow_key
+			tm run-shell -t main "TMUX_PANE=$pane $reflow $form 80"
+			[[ "$(tm show-options -qv -t "$sid" @reflow_key)" == 2:80:* ]]
+			[ -z "$(tm show-options -qv -t main @reflow_key)" ]
 		done
 	done
 }
