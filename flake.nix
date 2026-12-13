@@ -3444,6 +3444,25 @@
                 touch $out
               '';
 
+            # Live proof for the project-view hooks: a hidden host's new window goes
+            # to the holding session, the hub's close takes it along, and a batch
+            # flag whose writer died expires on the sweep.
+            project-view-hooks-tests =
+              pkgs.runCommand "project-view-hooks-tests" {
+                nativeBuildInputs = [pkgs.bash pkgs.bats pkgs.coreutils pkgs.gnugrep pkgs.procps];
+                TMUX_BIN = "${testTmuxConfig.tmux-wrapped}/bin/tmux";
+                OG_PROJECT = "${testTmuxConfig.script.og-project}/bin/og-project";
+                UPDATE_ICONS = "${testTmuxConfig.script.tmux-update-icons}/bin/tmux-update-icons";
+                LANG = "C.UTF-8";
+                LC_ALL = "C.UTF-8";
+              } ''
+                cp -r ${testsSrc ["project-view-hooks.bats"]} tests
+                export HOME=$TMPDIR/home
+                mkdir -p "$HOME"
+                bats tests/project-view-hooks.bats
+                touch $out
+              '';
+
             # Live proof for #1037: a second client attaching from another machine
             # must not overwrite the first client's per-machine env.
             multi-client-env-tests =
