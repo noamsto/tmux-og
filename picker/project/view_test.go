@@ -29,6 +29,7 @@ type viewFix struct {
 	moveFail                               string
 	moveN                                  int
 	lookup                                 string
+	lookupErr                              bool
 	holdGone                               bool
 	names                                  map[string]string
 	pane, tmux                             string
@@ -48,9 +49,12 @@ func newViewFix(t *testing.T) *viewFix {
 		hubName: "proj", reflow: "/x/reflow",
 	}
 	v.f.on([]string{"/x/reflow"}, "", fakeOut(""))
-	v.f.on([]string{"tmux", "display-message", "-p", "-t", "=" + HoldName(viewKey)}, "", func(fakeCall) (string, string, error) {
+	v.f.on([]string{"tmux", "display-message", "-p", "-t", "=" + HoldName(viewKey) + ":"}, "", func(fakeCall) (string, string, error) {
 		if v.lookup == "" {
-			return "", "can't find session", errors.New("exit status 1")
+			if v.lookupErr {
+				return "", "can't find session", errors.New("exit status 1")
+			}
+			return "|\n", "", nil
 		}
 		return v.lookup + "\n", "", nil
 	})
@@ -491,6 +495,26 @@ func TestViewHideCreatesHold(t *testing.T) {
 		if !strings.Contains(log, needle) {
 			t.Errorf("log missing %s: %q", needle, v.f.log())
 		}
+	}
+	if v.row("@2").SessionID != viewHold {
+		t.Errorf("@2 = %+v, want session %s", v.row("@2"), viewHold)
+	}
+}
+
+func TestViewHideCreatesHoldOnLookupError(t *testing.T) {
+	v := newViewFix(t)
+	v.lookupErr = true
+	v.hold = ""
+	v.active = "lab"
+	v.rows = []viewRow{
+		{SessionID: viewHub, WindowID: "@1", BridgeHost: LocalHost},
+		{SessionID: viewHub, WindowID: "@2", BridgeHost: "lab", BridgeScope: "stamp"},
+	}
+	if code := v.run("toggle"); code != 0 {
+		t.Fatalf("toggle = %d, stderr %q", code, v.stderr.String())
+	}
+	if v.f.count("tmux", "new-session") != 1 {
+		t.Fatalf("new-session calls = %d, log %q", v.f.count("tmux", "new-session"), v.f.log())
 	}
 	if v.row("@2").SessionID != viewHold {
 		t.Errorf("@2 = %+v, want session %s", v.row("@2"), viewHold)
@@ -957,7 +981,7 @@ func TestEnsureHoldAdoptsByName(t *testing.T) {
 	if v.row("@2").SessionID != viewHold {
 		t.Errorf("@2 = %+v, want session %s", v.row("@2"), viewHold)
 	}
-	if callIndex(v.f, []string{"tmux", "display-message", "-p", "-t", "=" + HoldName(viewKey)}) < 0 {
+	if callIndex(v.f, []string{"tmux", "display-message", "-p", "-t", "=" + HoldName(viewKey) + ":"}) < 0 {
 		t.Errorf("lookup did not use the exact = prefix; log %q", v.f.log())
 	}
 }

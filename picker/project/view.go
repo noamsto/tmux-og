@@ -714,11 +714,16 @@ func (s *viewState) ensureHold() error {
 }
 
 // findHold returns the id of the session named name, "" when there is none, and
-// refuses one stamped for another project. The = prefix makes the name exact.
+// refuses one stamped for another project. The = prefix makes the name exact;
+// display-message takes a pane target, so the trailing colon is required.
 func (s *viewState) findHold(name string) (string, error) {
-	stdout, _, err := s.r.Run(s.ctx, []string{"tmux", "display-message", "-p", "-t", "=" + name, "#{session_id}|#{@og_project_hold}"})
+	stdout, _, err := s.r.Run(s.ctx, []string{"tmux", "display-message", "-p", "-t", "=" + name + ":", "#{session_id}|#{@og_project_hold}"})
 	if err == nil {
 		id, stamp, _ := strings.Cut(strings.TrimSpace(stdout), "|")
+		// tmux prints empty fields, not an error, for a missing target.
+		if id == "" {
+			return "", nil
+		}
 		if !isSessionID(id) {
 			return "", fmt.Errorf("hold session id %q", id)
 		}
