@@ -56,6 +56,14 @@ external tmux-remux `window-unlinked[99]` hooks.
   their context is the right session.
 - [ ] **Step 3: fix `[0]`.** `tmux-reflow-windows #{qs:hook_session_name}
   #{q:client_width}`: only the session name changes; the width argument stays.
+  Review round 1 added: the `[0]` gate is now true only for a live, non-held hook
+  session (`#{S:#{?#{==:#{session_id},#{hook_session}},#{?#{||:#{@og_view_batch},#{@og_project_hold}},,1},}}`,
+  no `!:`), so a destroyed session forks nothing; `tmux-reflow-windows` appends
+  `:` to a purely numeric session (a hook job with `TMUX_PANE` otherwise resolves
+  a bare `-t 1` as a window index of its own session) and keys the lock and
+  debounce files on the bare name; the numeric-session regression test lives in
+  `tests/project-view-hooks.bats`, and the `projects-view-conf-assertions` terms
+  are exact spellings (`hook_session` is a prefix of `hook_session_name`).
   A reflow regression test through a real PTY client was tried and dropped: with
   a client attached to the losing session tmux picks that session as the
   fallback, so `#{session_name}` already equals `#{hook_session_name}`, and a

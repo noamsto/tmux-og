@@ -38,6 +38,12 @@ set -- "${pos[@]}"
 # the bridge daemon forces a reflow of its mirror session from outside any
 # client, where an untargeted #{client_width} expands to nothing.
 SESSION=${1:-$(tmux display-message -p '#{session_name}')}
+# A bare numeric session name (tmux's default) is a window or pane index to a
+# pane-target command whose job carries a pane context (TMUX_PANE), so every
+# `-t "$SESSION"` below would act on the job's current session. The colon forces
+# session resolution (#1510). The lock and debounce files key on the bare name.
+[[ $SESSION =~ ^[0-9]+$ ]] && SESSION+=":"
+SESSION_KEY=${SESSION%:}
 WIDTH=${2:-$(tmux display-message -t "$SESSION" -p '#{client_width}')}
 MAX_ICONS=@MAX_ICONS@
 
@@ -69,7 +75,7 @@ fi
 if ((DEBOUNCE)); then
 	sock=""
 	[[ -n ${TMUX:-} ]] && sock=${TMUX%,*,*}
-	stamp="${TMPDIR:-/tmp}/og-reflow-debounce.${UID}.${sock//\//_}.${SESSION//\//_}"
+	stamp="${TMPDIR:-/tmp}/og-reflow-debounce.${UID}.${sock//\//_}.${SESSION_KEY//\//_}"
 	token=$EPOCHREALTIME
 	if [[ ! -L $stamp ]] && printf '%s' "$token" 2>/dev/null >"$stamp"; then
 		sleep 0.12
@@ -168,7 +174,7 @@ fi
 # invocation's. When the budget runs out, a detached waiter owes the render and
 # waits past the stale window, so a dead holder's lock is stolen; --force so a
 # coincidentally matching key can't skip the render it exists to do.
-reflow_lock="${TMPDIR:-/tmp}/og-reflow.lock.${SESSION//\//_}"
+reflow_lock="${TMPDIR:-/tmp}/og-reflow.lock.${SESSION_KEY//\//_}"
 locked=0
 lock_deadline=$((${EPOCHREALTIME/[^0-9]/} + 2000000))
 while :; do

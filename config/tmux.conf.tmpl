@@ -564,9 +564,10 @@ set-hook -gu alert-activity
 # the lock, so it stays synchronous.
 set-hook -g after-new-window        'run-shell -b "{{index .Paths.Scripts "tmux-reflow-windows"}} #{qs:session_name} #{q:client_width}"'
 # window-unlinked fires with the fallback session as context, so the gate and the
-# reflow target read hook_session[_name] (the session the window left): a view
-# batch or a holding session skips the reflow.
-set-hook -g window-unlinked         { if -F '#{!:#{S:#{?#{==:#{session_id},#{hook_session}},#{?#{||:#{@og_view_batch},#{@og_project_hold}},x,},}}}' { run-shell -b "{{index .Paths.Scripts "tmux-reflow-windows"}} #{qs:hook_session_name} #{q:client_width}" } }
+# reflow target read hook_session[_name] (the session the window left). The gate is
+# true only for a live hook session that is not in a view batch and not a holding
+# session: a destroyed session is absent from the #{S:} loop, so it forks nothing.
+set-hook -g window-unlinked         { if -F '#{S:#{?#{==:#{session_id},#{hook_session}},#{?#{||:#{@og_view_batch},#{@og_project_hold}},,1},}}' { run-shell -b "{{index .Paths.Scripts "tmux-reflow-windows"}} #{qs:hook_session_name} #{q:client_width}" } }
 set-hook -g session-window-changed  'run-shell "{{index .Paths.Scripts "tmux-reflow-windows"}} #{qs:session_name} #{q:client_width}"'
 # client-resized fires on every step of a terminal drag; each distinct width
 # is a cache miss → full O(N) recompute. Background it (-b, off the server's

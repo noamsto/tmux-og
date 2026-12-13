@@ -2163,15 +2163,19 @@
                 has "session-closed[97]" "$closed" @og_hold_hub kill-session
 
                 unlinked="$(grep -E '^set-hook -g window-unlinked[[:space:]]' joined)"
-                has window-unlinked "$unlinked" 'if -F' hook_session hook_session_name @og_view_batch @og_project_hold
-
-                # window-unlinked fires with the fallback session as context: a
-                # name or id read there acts on the wrong session (#1510).
+                # window-unlinked fires with the fallback session as context: the
+                # gate compares each looped session with hook_session, and the
+                # session handed to the script is the hook's, never the context's
+                # (#1510). Exact spellings: hook_session is a prefix of
+                # hook_session_name, so a bare term pins nothing.
+                has window-unlinked "$unlinked" 'if -F' '#{==:#{session_id},#{hook_session}}' \
+                  '#{qs:hook_session_name}' @og_view_batch '#{@og_project_hold}},,1}'
                 unlinked50="$(grep -F 'set-hook -g window-unlinked[50]' joined)"
-                has "window-unlinked[50]" "$unlinked50" 'if -F' '#{hook_session}' @og_disp_session
+                has "window-unlinked[50]" "$unlinked50" 'if -F' '#{==:#{session_id},#{hook_session}}' \
+                  @og_disp_session '/bin/tmux-pin-dispatcher #{q:hook_session}"'
                 for line in "$unlinked" "$unlinked50"; do
                   case "$line" in
-                    *'#{qs:session_name}'*|*'#{q:session_id}'*)
+                    *'#{qs:session_name}'*|*'#{q:session_id}'*|*'#{!:#{S:'*)
                       echo "window-unlinked reads the fallback session: $line" >&2
                       exit 1 ;;
                   esac

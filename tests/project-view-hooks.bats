@@ -218,7 +218,9 @@ PARK
 	local gated="$D_REFLOW"
 	[ "$gated" -gt 0 ]
 
-	# Like for like: the pre-change ungated hook on the same server.
+	# The pre-change ungated hook on the same server: it also forks for the
+	# window unlinked by kill-session, whose session is gone, so the live-session
+	# gate runs one job fewer (two job_run lines).
 	local reflow
 	reflow="$(tm show-hooks -g window-unlinked | grep -o '/nix/store/[^ "]*tmux-reflow-windows' | head -n 1)"
 	[ -n "$reflow" ]
@@ -226,7 +228,35 @@ PARK
 	plain_sequence p3 p4
 	[ "$D_SYNC" -eq 0 ]
 	[ "$D_BATCH" -eq 0 ]
-	[ "$D_REFLOW" -eq "$gated" ]
+	[ "$D_REFLOW" -eq $((gated + 2)) ]
+}
+
+# A hook job started from a context with a pane (a client attached to the
+# fallback session) carries TMUX_PANE, and then a bare numeric -t resolves as a
+# window index of that session, not as the session of that name. The
+# window-unlinked reflow passes the session that lost the window, which can be a
+# background session named "1" (#1510).
+@test "the reflow targets a numeric session name, not the job's current session" {
+	start_server
+	local reflow s1 pane form main_key
+	reflow="$(tm show-hooks -g window-unlinked | grep -o '/nix/store/[^ "]*tmux-reflow-windows' | head -n 1)"
+	[ -n "$reflow" ]
+	tm new-session -d -s main -x 100 -y 30
+	tm new-window -d -t main:
+	tm new-window -d -t main:
+	tm new-session -d -s 1 -x 100 -y 30
+	tm new-window -d -t 1:
+	s1="$(tm display-message -p -t 1: '#{session_id}')"
+	pane="$(tm display-message -p -t main: '#{pane_id}')"
+	tm run-shell -t main "TMUX_PANE=$pane $reflow main 80"
+	main_key="$(tm show-options -qv -t main @reflow_key)"
+	[[ $main_key == 3:80:* ]]
+	for form in 1 1:; do
+		tm set-option -u -t "$s1" @reflow_key
+		tm run-shell -t main "TMUX_PANE=$pane $reflow $form 80"
+		[[ "$(tm show-options -qv -t "$s1" @reflow_key)" == 2:80:* ]]
+		[ "$(tm show-options -qv -t main @reflow_key)" = "$main_key" ]
+	done
 }
 
 @test "new window of a hidden host goes to the hold" {

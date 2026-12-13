@@ -363,6 +363,7 @@ count_swaps() {
 	wait_for 30 sess_stamp_set other
 	local w
 	w="$(tm new-window -d -P -F '#{window_id}' -t main)"
+	[ "$(tm display-message -p '#{session_name}')" = other ]
 	tm kill-window -t "$DISP"
 	wait_for 10 sess_stamp_unset main
 	sess_stamp_unset main
