@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/noamsto/tmux-og/controlmode"
+	"github.com/noamsto/tmux-og/picker/remotebridge/render"
 	"github.com/noamsto/tmux-og/picker/remotebridge/wire"
 )
 
@@ -185,4 +186,47 @@ func TestSeedBidiBytesSurvivePredictor(t *testing.T) {
 	if want := "S\x1b[8h\x1b[?2501h"; seed != want {
 		t.Errorf("seed = %q, want %q", seed, want)
 	}
+}
+
+// A daemon restart leaves the tracker with no observation of a pane whose
+// program set the mode long ago; only the remote's #{pane_private_modes} can
+// carry it.
+func TestSeedBidiFromPrivateModesAfterDaemonRestart(t *testing.T) {
+	seedFor := func(reply string) string {
+		line := controlmode.Line{Kind: controlmode.End, Data: []byte(reply)}
+		cx, cy, alt, app, mouse, modes, wrap, extra := parseCursor(line, true)
+		return string(render.Seed([]byte("SCREEN"), cx, cy, alt, app, mouse, modes, wrap, extra))
+	}
+	t.Run("fork list seeds both modes on", func(t *testing.T) {
+		r := newBidiRig(t)
+		_, got := r.wire(seedFor("1 2 0 0 0 0 0 0 0 w1 7,8,25,2004,2501"))
+		for _, want := range []string{"\x1b[8h", "\x1b[?2501h"} {
+			if !strings.Contains(got, want) {
+				t.Errorf("seed %q lacks %q", got, want)
+			}
+		}
+	})
+
+	t.Run("stock list seeds nothing", func(t *testing.T) {
+		r := newBidiRig(t)
+		_, got := r.wire(seedFor("1 2 0 0 0 0 0 0 0 w1 7,25,2004"))
+		for _, seq := range []string{"\x1b[8h", "\x1b[8l", "\x1b[?2501h", "\x1b[?2501l"} {
+			if strings.Contains(got, seq) {
+				t.Errorf("seed %q carries %q for a list without 8/2501", got, seq)
+			}
+		}
+	})
+
+	t.Run("later toggle wins over the token", func(t *testing.T) {
+		r := newBidiRig(t)
+		seed := seedFor("1 2 0 0 0 0 0 0 0 w1 7,8,25,2004")
+		s, first := r.wire(seed)
+		if !strings.Contains(first, "\x1b[8h") {
+			t.Fatalf("seed %q lacks CSI 8 h", first)
+		}
+		r.router.Route(bidiTestPane, []byte("\x1b[8l"))
+		if got := r.reseed(s, r.peers[0], seed); !strings.HasSuffix(got, "\x1b[8l") {
+			t.Errorf("reseed %q does not end with CSI 8 l", got)
+		}
+	})
 }
