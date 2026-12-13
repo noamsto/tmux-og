@@ -41,8 +41,9 @@ const (
 )
 
 // bidiTracker reconstructs one remote pane's bidi modes (BDSM `CSI 8 h`,
-// auto `CSI ? 2501 h`) from its %output. No tmux build lists them in
-// #{pane_private_modes}, so render.Seed cannot replay them.
+// auto `CSI ? 2501 h`) from its %output. Stock tmux does not list them in
+// #{pane_private_modes} (the fork does), so there render.Seed cannot replay
+// them and a mode set before the daemon first saw the pane stays unknown.
 //
 // The fork keeps bidi per screen: entering the alternate screen saves and
 // clears it, leaving restores it. The published state is the effective value
