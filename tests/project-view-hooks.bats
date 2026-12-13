@@ -91,6 +91,12 @@ start_server() {
 job_count() {
 	cat "$LOGDIR"/tmux-server-*.log 2>/dev/null | grep -c -- "job_run: cmd=.*$1" || true
 }
+reflows_gt() {
+	[ "$(job_count 'tmux-reflow-windows')" -gt "$1" ]
+}
+log_lines_ge() {
+	[ "$(wc -l <"$1")" -ge "$2" ]
+}
 job_total() {
 	cat "$LOGDIR"/tmux-server-*.log 2>/dev/null | grep -c -- "job_run: cmd=" || true
 }
@@ -297,7 +303,9 @@ PARK
 	park_toggle
 	kill -KILL "$OGPID"
 	wait "$RV_PID" || true
-	[ -n "$(batch_flag)" ]
+	local flag
+	flag="$(batch_flag)"
+	[ -n "$flag" ]
 	settle
 	local before after
 	before="$(job_count 'tmux-reflow-windows')"
@@ -306,13 +314,15 @@ PARK
 	after="$(job_count 'tmux-reflow-windows')"
 	[ "$after" -eq "$before" ]
 
-	# 10 s of staleness plus one 5 s tick plus 1 s slack.
+	# wait_for is only a hang guard; the bound is 10 s of staleness plus one
+	# 5 s tick plus 1 s slack, measured from the flag's own start time.
 	wait_for 200 batch_cleared
 	batch_cleared
+	(($(date +%s) - flag <= 16))
 	settle
 	before="$(job_count 'tmux-reflow-windows')"
 	tm kill-window -t "$W2"
-	wait_for $POLL_TRIES test "$(job_count 'tmux-reflow-windows')" -gt "$before"
+	wait_for $POLL_TRIES reflows_gt "$before"
 }
 
 @test "SIGTERM mid-batch clears at once" {
@@ -363,6 +373,10 @@ PARK
 	tm set-option -t stale @og_view_batch $((now - 11))
 	tm set-option -t fresh @og_view_batch $((now - 5))
 	tm set-option -t junk @og_view_batch abc
+	tm new-session -d -s zeropad
+	tm new-session -d -s future
+	tm set-option -t zeropad @og_view_batch 08
+	tm set-option -t future @og_view_batch $((now + 60))
 	(
 		# shellcheck disable=SC2030,SC2031
 		export PATH="$SHIM:$PATH" CLAUDE_NOW="$now" REFLOW_BIN="$stub"
@@ -373,11 +387,15 @@ PARK
 	)
 	[ -z "$(tm show-options -qv -t stale @og_view_batch)" ]
 	[ -z "$(tm show-options -qv -t junk @og_view_batch)" ]
+	[ -z "$(tm show-options -qv -t zeropad @og_view_batch)" ]
+	[ -z "$(tm show-options -qv -t future @og_view_batch)" ]
 	[ "$(tm show-options -qv -t fresh @og_view_batch)" = "$((now - 5))" ]
-	# The reflow is backgrounded: poll for both lines.
-	wait_for $POLL_TRIES test "$(wc -l <"$log")" -ge 2
+	# The reflow is backgrounded: poll for all four lines.
+	wait_for $POLL_TRIES log_lines_ge "$log" 4
 	grep -qx 'stale --force' "$log"
 	grep -qx 'junk --force' "$log"
+	grep -qx 'zeropad --force' "$log"
+	grep -qx 'future --force' "$log"
 	run ! grep -q fresh "$log"
 }
 

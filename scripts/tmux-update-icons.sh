@@ -422,15 +422,16 @@ arm_agent_detect() {
 }
 
 # Clears a stranded @og_view_batch (set by `og project view` around a move
-# batch, which suppresses window-unlinked reflows): a flag that is non-numeric
-# or older than 10 s means its writer died. The compare-and-clear leaves a newer
-# batch's flag alone. Driven by the gated @og-view-batch-tick monitor.
+# batch, which suppresses window-unlinked reflows): a flag that is non-numeric,
+# older than 10 s, or more than 10 s in the future means its writer died. The
+# compare-and-clear leaves a newer batch's flag alone. Driven by the gated
+# @og-view-batch-tick monitor.
 expire_view_batch() {
 	local id val name
 	while IFS='|' read -r id val name; do
 		[[ -n $id ]] || continue
-		if [[ $val =~ ^[0-9]+$ ]]; then
-			((CLAUDE_NOW - val > 10)) || continue
+		if [[ $val =~ ^[1-9][0-9]{0,11}$ ]]; then
+			((CLAUDE_NOW - val > 10 || val - CLAUDE_NOW > 10)) || continue
 			tmux if -F -t "$id" "#{==:#{@og_view_batch},$val}" \
 				"set-option -u -t '$id' @og_view_batch"
 		else

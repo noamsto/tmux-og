@@ -115,7 +115,9 @@ func view(args []string, opts options, stdout, stderr io.Writer) int {
 
 func hostVisible(opts options, stderr io.Writer) func(string) {
 	return func(host string) {
-		err := project.EnsureHostVisible(context.Background(), project.ExecRunner{}, os.Getenv, opts.reflow, host)
+		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP)
+		defer stop()
+		err := project.EnsureHostVisible(ctx,project.ExecRunner{}, os.Getenv, opts.reflow, host)
 		if err == nil {
 			return
 		}
