@@ -9,24 +9,25 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
+	"os/signal"
 	"strings"
+	"syscall"
+	"time"
 
 	"github.com/noamsto/tmux-og/picker/project"
 )
 
 // options holds what the shim pinned.
-type options struct{ remoteOpen string }
+type options struct{ remoteOpen, reflow string }
 
 func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
 
 func run(args []string, stdout, stderr io.Writer) int {
-	var opts options
-	if len(args) >= 1 && args[0] == "--remote-open" {
-		if len(args) < 2 {
-			_, _ = fmt.Fprint(stderr, project.Usage)
-			return 2
-		}
-		opts.remoteOpen, args = args[1], args[2:]
+	opts, args, ok := parseShimFlags(args, exec.LookPath)
+	if !ok {
+		_, _ = fmt.Fprint(stderr, project.Usage)
+		return 2
 	}
 	if len(args) >= 1 && args[0] == "--" {
 		args = args[1:]
@@ -42,7 +43,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "status":
 		return status(args[1:], opts, stdout, stderr)
 	case "view":
-		return view(args[1:], stdout, stderr)
+		return view(args[1:], opts, stdout, stderr)
 	case "refresh":
 		return refresh(args[1:], opts, stdout, stderr)
 	case "open":
@@ -56,6 +57,26 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 	_, _ = fmt.Fprint(stderr, project.Usage)
 	return 2
+}
+
+// parseShimFlags reads the shim's --remote-open and --reflow in either order. A missing or empty
+// --reflow falls back to tmux-reflow-windows on PATH, "" when absent.
+func parseShimFlags(args []string, lookPath func(string) (string, error)) (opts options, rest []string, ok bool) {
+	for len(args) >= 1 && (args[0] == "--remote-open" || args[0] == "--reflow") {
+		if len(args) < 2 {
+			return options{}, nil, false
+		}
+		if args[0] == "--remote-open" {
+			opts.remoteOpen = args[1]
+		} else {
+			opts.reflow = args[1]
+		}
+		args = args[2:]
+	}
+	if opts.reflow == "" {
+		opts.reflow, _ = lookPath("tmux-reflow-windows")
+	}
+	return opts, args, true
 }
 
 func status(args []string, _ options, stdout, stderr io.Writer) int {
@@ -79,7 +100,7 @@ func status(args []string, _ options, stdout, stderr io.Writer) int {
 	return project.Status(context.Background(), stdout, stderr, cfg, project.ExecRunner{}, opt)
 }
 
-func view(args []string, stdout, stderr io.Writer) int {
+func view(args []string, opts options, stdout, stderr io.Writer) int {
 	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
 		_, _ = fmt.Fprint(stdout, project.Usage)
 		return 0
@@ -88,12 +109,16 @@ func view(args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprint(stderr, project.Usage)
 		return 2
 	}
-	return project.View(context.Background(), stdout, stderr, project.ExecRunner{}, os.Getenv, args[0])
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP)
+	defer stop()
+	return project.View(ctx, stdout, stderr, project.ExecRunner{}, os.Getenv, opts.reflow, args[0])
 }
 
-func hostVisible(stderr io.Writer) func(string) {
+func hostVisible(opts options, stderr io.Writer) func(string) {
 	return func(host string) {
-		err := project.EnsureHostVisible(context.Background(), project.ExecRunner{}, os.Getenv, host)
+		err := withSignalCancel(func(ctx context.Context) error {
+			return project.EnsureHostVisible(ctx, project.ExecRunner{}, os.Getenv, opts.reflow, host)
+		}, killSelf)
 		if err == nil {
 			return
 		}
@@ -103,6 +128,47 @@ func hostVisible(stderr io.Writer) func(string) {
 		}
 		_, _ = fmt.Fprintln(stderr, msg)
 	}
+}
+
+// withSignalCancel runs fn with a context cancelled by SIGTERM, SIGINT or SIGHUP, then hands a received signal to die so the process still ends by it once fn's cleanup has run.
+func withSignalCancel(fn func(context.Context) error, die func(syscall.Signal)) error {
+	sig := make(chan os.Signal, 1)
+	signal.Notify(sig, syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP)
+	ctx, cancel := context.WithCancel(context.Background())
+	got := make(chan os.Signal, 1)
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		select {
+		case s := <-sig:
+			got <- s
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	err := fn(ctx)
+	cancel()
+	<-stopped
+	signal.Stop(sig)
+	var s os.Signal
+	select {
+	case s = <-got:
+	case s = <-sig:
+	default:
+	}
+	if ss, ok := s.(syscall.Signal); ok {
+		die(ss)
+	}
+	return err
+}
+
+// killSelf re-raises sig under its default disposition so the exit status reflects the signal.
+// kill is asynchronous, so the sleep lets the signal land; the 128+sig exit is only a fallback.
+func killSelf(sig syscall.Signal) {
+	signal.Reset(sig)
+	_ = syscall.Kill(os.Getpid(), sig)
+	time.Sleep(time.Second)
+	os.Exit(128 + int(sig))
 }
 
 // parseInterspersed parses fs over args with flags and positionals in any order: flag.FlagSet stops at the first positional.
@@ -158,7 +224,7 @@ func open(args []string, opts options, stdout, stderr io.Writer) int {
 	}
 	return project.Open(context.Background(), stdout, stderr, cfg, project.ExecRunner{}, project.OpenOptions{
 		Branch: branch, Project: projectQuery, Host: host, RemoteOpen: opts.remoteOpen,
-		HostVisible: hostVisible(stderr),
+		HostVisible: hostVisible(opts, stderr),
 	})
 }
 
@@ -189,7 +255,7 @@ func newBranch(args []string, opts options, stdout, stderr io.Writer) int {
 	}
 	return project.New(context.Background(), stdout, stderr, cfg, project.ExecRunner{}, project.NewOptions{
 		Branch: branch, Project: projectQuery, Host: host, Force: force, RemoteOpen: opts.remoteOpen,
-		HostVisible: hostVisible(stderr),
+		HostVisible: hostVisible(opts, stderr),
 	})
 }
 

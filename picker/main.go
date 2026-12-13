@@ -196,10 +196,15 @@ type panesSnapshot []string
 // window content the picker should show (docs/agents/floats.md).
 const notModalFilter = "#{!:#{pane_modal_flag}}"
 
+// rowFilter is notModalFilter plus a drop of every pane of a session stamped
+// @og_project_hold (the project holding session), so the local pickers list
+// neither its session nor its windows.
+const rowFilter = "#{&&:#{!:#{pane_modal_flag}},#{!:#{@og_project_hold}}}"
+
 // panesSnapshotArgv builds collectPanesSnapshot's `list-panes` argv, split out
-// so picker/main_test.go can assert notModalFilter is on it.
+// so picker/main_test.go can assert rowFilter is on it.
 func panesSnapshotArgv() []string {
-	return []string{"list-panes", "-a", "-f", notModalFilter, "-F",
+	return []string{"list-panes", "-a", "-f", rowFilter, "-F",
 		"#{pane_id}|#{session_name}|#{window_index}|#{session_path}|#{session_last_attached}|#{@bridge_host}|#{pane_current_command}|#{pane_pid}|#{@bridge_proc}|#{@bridge_session_path}|#{@bridge_res}|#{@bridge_placed}|#{@og_project}"}
 }
 
@@ -529,9 +534,9 @@ func parseWindowPaneRows(lines []string) ([]winKey, map[winKey]*winInfo) {
 const windowsFormat = "#{session_name}|#{window_index}|#{b:pane_current_path}|#{window_zoomed_flag}|#{pane_current_command}|#{window_active}|#{@branch}|#{pane_current_path}|#{@window_label_id}|#{@window_label_rest_long}|#{@window_pr_plain}|#{@pr_state}|#{@pr_check_state}|#{@pr_mergeable}|#{@crew_name}|#{@crew_color}|#{@window_bridge_name}|#{@bridge_pane}|#{@bridge_sock}|#{@bridge_win}|#{@bridge_crew_name}|#{@bridge_crew_color}|#{@bridge_label_id}|#{@bridge_label_rest_long}|#{@bridge_pr_plain}|#{@bridge_pr_state}|#{@bridge_pr_check_state}|#{@bridge_pr_mergeable}|#{@bridge_host}|#{@bridge_proc}|#{@pr_review}|#{@pr_auto_merge}|#{@bridge_pr_review}|#{@bridge_pr_auto_merge}|#{@window_has_agent}|#{pane_pid}|#{@bridge_session_path}|#{window_id}"
 
 // windowsArgv builds collectWindows' `list-panes` argv, split out so
-// picker/main_test.go can assert notModalFilter is on it.
+// picker/main_test.go can assert rowFilter is on it.
 func windowsArgv() []string {
-	return []string{"list-panes", "-a", "-f", notModalFilter, "-F", windowsFormat}
+	return []string{"list-panes", "-a", "-f", rowFilter, "-F", windowsFormat}
 }
 
 func collectWindows() []windowData {

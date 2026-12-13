@@ -506,11 +506,12 @@
   mkProjectScript = name:
     pkgs.writeShellScriptBin name (
       builtins.replaceStrings
-      ["@project_bin@" "@remote_open@" "@projects_config@"]
+      ["@project_bin@" "@remote_open@" "@projects_config@" "@reflow@"]
       [
         picker-project-bin
         "${script.og-remote-open}/bin/og-remote-open"
         "${projectsConfig}"
+        "${script.tmux-reflow-windows}/bin/tmux-reflow-windows"
       ]
       (builtins.readFile ../scripts/${name}.sh)
     );

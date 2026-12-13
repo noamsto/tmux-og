@@ -3,9 +3,13 @@ package project
 import (
 	"context"
 	"errors"
+	"io"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 const (
@@ -24,6 +28,13 @@ type viewFix struct {
 	session, project, marked, active, hold string
 	moveFail                               string
 	moveN                                  int
+	lookup                                 string
+	lookupErr                              bool
+	holdGone                               bool
+	names                                  map[string]string
+	pane, tmux                             string
+	onHub                                  func()
+	hubName, reflow                        string
 	stdout, stderr                         strings.Builder
 }
 
@@ -32,9 +43,29 @@ func newViewFix(t *testing.T) *viewFix {
 	v := &viewFix{
 		t: t, f: newFakeTmux(t),
 		session: viewHub, project: viewKey, hold: viewHold,
+		names: map[string]string{},
+		pane:  viewHub + "||",
+
+		hubName: "proj", reflow: "/x/reflow",
 	}
+	v.f.on([]string{"/x/reflow"}, "", fakeOut(""))
+	v.f.on([]string{"tmux", "display-message", "-p", "-t", "=" + HoldName(viewKey) + ":"}, "", func(fakeCall) (string, string, error) {
+		if v.lookup == "" {
+			if v.lookupErr {
+				return "", "can't find session", errors.New("exit status 1")
+			}
+			return "|\n", "", nil
+		}
+		return v.lookup + "\n", "", nil
+	})
+	v.f.on([]string{"tmux", "display-message", "-p", "-t", viewPane}, "", func(fakeCall) (string, string, error) {
+		return v.pane + "\n", "", nil
+	})
 	v.f.on([]string{"tmux", "display-message"}, "", func(fakeCall) (string, string, error) {
-		return strings.Join([]string{v.session, v.project, v.marked, v.active, v.hold}, "|") + "\n", "", nil
+		if v.onHub != nil {
+			v.onHub()
+		}
+		return strings.Join([]string{v.session, v.project, v.marked, v.active, v.hold, v.hubName}, "|") + "\n", "", nil
 	})
 	v.f.on([]string{"tmux", "list-windows", "-a"}, "", func(fakeCall) (string, string, error) {
 		return v.listAll(), "", nil
@@ -44,14 +75,14 @@ func newViewFix(t *testing.T) *viewFix {
 		var b strings.Builder
 		for _, r := range v.rows {
 			if r.SessionID == target {
-				b.WriteString(r.WindowID + "\n")
+				b.WriteString(strings.Join([]string{r.WindowID, r.BridgeHost, r.HoldAnchor, v.names[r.WindowID]}, "|") + "\n")
 			}
 		}
 		return b.String(), "", nil
 	})
 	v.f.on([]string{"tmux", "has-session"}, "", func(c fakeCall) (string, string, error) {
 		id := strings.TrimSuffix(c.Argv[len(c.Argv)-1], ":")
-		if v.hold != "" && id == v.hold {
+		if v.hold != "" && id == v.hold && !v.holdGone {
 			return "", "", nil
 		}
 		return "", "can't find session", errors.New("exit status 1")
@@ -71,14 +102,24 @@ func newViewFix(t *testing.T) *viewFix {
 			}
 		}
 		v.rows = append(v.rows, viewRow{SessionID: viewHold, WindowID: win})
+		v.names[win] = "hold"
 		return viewHold + "\n", "", nil
+	})
+	v.f.on([]string{"tmux", "new-window"}, "", func(c fakeCall) (string, string, error) {
+		const win = "@91"
+		v.rows = append(v.rows, viewRow{SessionID: strings.TrimSuffix(argvFlag(c.Argv, "-t"), ":"), WindowID: win})
+		v.names[win] = argvFlag(c.Argv, "-n")
+		return win + "\n", "", nil
 	})
 	return v
 }
 
 func (v *viewFix) getenv(k string) string {
-	if k == "TMUX_PANE" {
+	switch k {
+	case "TMUX_PANE":
 		return viewPane
+	case "TMUX":
+		return v.tmux
 	}
 	return ""
 }
@@ -97,7 +138,7 @@ func (v *viewFix) run(arg string) int {
 	t := v.t
 	t.Helper()
 	t.Setenv("TMUX_OG_PROJECTS", "")
-	return View(context.Background(), &v.stdout, &v.stderr, v.f, v.getenv, arg)
+	return View(context.Background(), &v.stdout, &v.stderr, v.f, v.getenv, v.reflow, arg)
 }
 
 func (v *viewFix) applyOption(argv []string) {
@@ -460,6 +501,26 @@ func TestViewHideCreatesHold(t *testing.T) {
 	}
 }
 
+func TestViewHideCreatesHoldOnLookupError(t *testing.T) {
+	v := newViewFix(t)
+	v.lookupErr = true
+	v.hold = ""
+	v.active = "lab"
+	v.rows = []viewRow{
+		{SessionID: viewHub, WindowID: "@1", BridgeHost: LocalHost},
+		{SessionID: viewHub, WindowID: "@2", BridgeHost: "lab", BridgeScope: "stamp"},
+	}
+	if code := v.run("toggle"); code != 0 {
+		t.Fatalf("toggle = %d, stderr %q", code, v.stderr.String())
+	}
+	if v.f.count("tmux", "new-session") != 1 {
+		t.Fatalf("new-session calls = %d, log %q", v.f.count("tmux", "new-session"), v.f.log())
+	}
+	if v.row("@2").SessionID != viewHold {
+		t.Errorf("@2 = %+v, want session %s", v.row("@2"), viewHold)
+	}
+}
+
 func TestViewHideB2(t *testing.T) {
 	v := newViewFix(t)
 	v.active = "lab"
@@ -533,8 +594,11 @@ func TestViewB4aExhaust(t *testing.T) {
 	if v.f.count("tmux", "move-window") != 3 {
 		t.Errorf("move-window calls = %d, want 3", v.f.count("tmux", "move-window"))
 	}
-	if v.marked != "local lab" {
-		t.Errorf("@og_view_hosts = %q, want unchanged", v.marked)
+	if !strings.Contains(v.stderr.String(), "og project view sync retries") {
+		t.Errorf("stderr %q lacks the sync hint", v.stderr.String())
+	}
+	if v.marked != "local" {
+		t.Errorf("@og_view_hosts = %q, want the desired state local", v.marked)
 	}
 	if v.row("@8").SessionID != viewHub {
 		t.Errorf("window moved despite exhaust: %+v", v.rows)
@@ -658,7 +722,7 @@ func TestViewNoPane(t *testing.T) {
 	f := newFakeTmux(t)
 	t.Setenv("TMUX_OG_PROJECTS", "")
 	var stderr strings.Builder
-	code := View(context.Background(), &strings.Builder{}, &stderr, f, func(string) string { return "" }, "toggle")
+	code := View(context.Background(), &strings.Builder{}, &stderr, f, func(string) string { return "" }, "", "toggle")
 	if code != 1 || !strings.Contains(stderr.String(), "view runs inside a project hub") {
 		t.Fatalf("toggle = %d, stderr %q", code, stderr.String())
 	}
@@ -685,12 +749,12 @@ func TestViewUsage(t *testing.T) {
 	t.Setenv("TMUX_OG_PROJECTS", "")
 	var stdout, stderr strings.Builder
 	getenv := func(string) string { return "" }
-	if code := View(context.Background(), &stdout, &stderr, f, getenv, "--help"); code != 0 || !strings.Contains(stdout.String(), "view") {
+	if code := View(context.Background(), &stdout, &stderr, f, getenv, "", "--help"); code != 0 || !strings.Contains(stdout.String(), "view") {
 		t.Fatalf("help = %d, stdout %q", code, stdout.String())
 	}
 	stdout.Reset()
 	stderr.Reset()
-	if code := View(context.Background(), &stdout, &stderr, f, getenv, ""); code != 2 || stderr.Len() == 0 {
+	if code := View(context.Background(), &stdout, &stderr, f, getenv, "", ""); code != 2 || stderr.Len() == 0 {
 		t.Fatalf("missing = %d, stderr %q", code, stderr.String())
 	}
 	if len(f.log()) != 0 {
@@ -706,7 +770,7 @@ func TestEnsureHostVisible(t *testing.T) {
 		{SessionID: viewHold, WindowID: "@2", BridgeHost: "lab", BridgeScope: "stamp"},
 	}
 	t.Setenv("TMUX_OG_PROJECTS", "")
-	err := EnsureHostVisible(context.Background(), v.f, v.getenv, "lab")
+	err := EnsureHostVisible(context.Background(), v.f, v.getenv, v.reflow, "lab")
 	if err != nil {
 		t.Fatalf("EnsureHostVisible = %v", err)
 	}
@@ -724,11 +788,481 @@ func TestEnsureHostVisible(t *testing.T) {
 func TestEnsureInvalidHost(t *testing.T) {
 	f := newFakeTmux(t)
 	t.Setenv("TMUX_OG_PROJECTS", "")
-	err := EnsureHostVisible(context.Background(), f, func(string) string { return "" }, "-bad")
+	err := EnsureHostVisible(context.Background(), f, func(string) string { return "" }, "", "-bad")
 	if !errors.Is(err, ErrInvalidHost) {
 		t.Fatalf("EnsureHostVisible = %v, want ErrInvalidHost", err)
 	}
 	if len(f.log()) != 0 {
 		t.Fatalf("log = %q", f.log())
+	}
+}
+
+// callIndex is the position of the first logged call whose argv starts with
+// prefix and contains every word in has, or -1.
+func callIndex(f *fakeTmux, prefix []string, has ...string) int {
+	for i, c := range f.log() {
+		if !hasPrefix(c.Argv, prefix) {
+			continue
+		}
+		ok := true
+		for _, w := range has {
+			if !slices.Contains(c.Argv, w) {
+				ok = false
+			}
+		}
+		if ok {
+			return i
+		}
+	}
+	return -1
+}
+
+// viewHostsWrites are the values written to @og_view_hosts, in order.
+func viewHostsWrites(f *fakeTmux) []string {
+	var out []string
+	for _, c := range f.log() {
+		if !hasPrefix(c.Argv, []string{"tmux", "set-option"}) {
+			continue
+		}
+		if n := len(c.Argv); n >= 2 && c.Argv[n-2] == "@og_view_hosts" {
+			out = append(out, c.Argv[n-1])
+		}
+	}
+	return out
+}
+
+func TestViewShowWritesBeforeMove(t *testing.T) {
+	v := newViewFix(t)
+	v.active = LocalHost
+	v.marked = "local"
+	v.rows = []viewRow{
+		{SessionID: viewHub, WindowID: "@1", BridgeHost: LocalHost},
+		{SessionID: viewHold, WindowID: "@2", BridgeHost: "lab", BridgeScope: "stamp"},
+		{SessionID: viewHold, WindowID: "@6", BridgeHost: "box", BridgeScope: "stamp"},
+	}
+	if code := v.run("1"); code != 0 {
+		t.Fatalf("index = %d, stderr %q", code, v.stderr.String())
+	}
+	w := callIndex(v.f, []string{"tmux", "set-option"}, "@og_view_hosts")
+	m := callIndex(v.f, []string{"tmux", "move-window"})
+	if w < 0 || m < 0 || w > m {
+		t.Errorf("@og_view_hosts write at %d, first move-window at %d; log %q", w, m, v.f.log())
+	}
+}
+
+func TestViewHideOrder(t *testing.T) {
+	v := newViewFix(t)
+	v.hold = ""
+	v.active = "lab"
+	v.rows = []viewRow{
+		{SessionID: viewHub, WindowID: "@1", BridgeHost: LocalHost},
+		{SessionID: viewHub, WindowID: "@2", BridgeHost: "lab", BridgeScope: "stamp"},
+	}
+	if code := v.run("toggle"); code != 0 {
+		t.Fatalf("toggle = %d, stderr %q", code, v.stderr.String())
+	}
+	n := callIndex(v.f, []string{"tmux", "new-session"})
+	w := callIndex(v.f, []string{"tmux", "set-option"}, "@og_view_hosts")
+	m := callIndex(v.f, []string{"tmux", "move-window"})
+	if n < 0 || w < 0 || m < 0 || n >= w || w >= m {
+		t.Errorf("new-session %d, @og_view_hosts write %d, move-window %d; log %q", n, w, m, v.f.log())
+	}
+}
+
+func TestViewHideRefusalWritesNothing(t *testing.T) {
+	v := newViewFix(t)
+	v.hold = ""
+	v.active = "lab"
+	v.marked = "local lab"
+	v.rows = []viewRow{{SessionID: viewHub, WindowID: "@2", BridgeHost: "lab", BridgeScope: "stamp"}}
+	if code := v.run("toggle"); code != 1 {
+		t.Fatalf("toggle = %d, stderr %q", code, v.stderr.String())
+	}
+	if v.f.count("tmux", "new-session") != 0 || len(viewHostsWrites(v.f)) != 0 {
+		t.Errorf("a refused hide created or wrote state; log %q", v.f.log())
+	}
+}
+
+func TestViewAllMarkedWritesEmpty(t *testing.T) {
+	v := newViewFix(t)
+	v.active = LocalHost
+	v.marked = "local"
+	v.rows = []viewRow{
+		{SessionID: viewHub, WindowID: "@1", BridgeHost: LocalHost},
+		{SessionID: viewHold, WindowID: "@2", BridgeHost: "lab", BridgeScope: "stamp"},
+	}
+	if code := v.run("1"); code != 0 {
+		t.Fatalf("index = %d, stderr %q", code, v.stderr.String())
+	}
+	if got := viewHostsWrites(v.f); !slices.Equal(got, []string{""}) {
+		t.Errorf("@og_view_hosts writes = %q, want one empty write", got)
+	}
+}
+
+func TestViewExhaustKeepsDesired(t *testing.T) {
+	v := newViewFix(t)
+	v.moveFail = "exhaust"
+	v.active = "lab"
+	v.marked = "local lab"
+	v.rows = []viewRow{
+		{SessionID: viewHub, WindowID: "@1", BridgeHost: LocalHost},
+		{SessionID: viewHub, WindowID: "@8", BridgeHost: "lab", BridgeScope: "stamp"},
+	}
+	code := v.run("toggle")
+	if code != 1 || !strings.Contains(v.stderr.String(), "@8") ||
+		!strings.Contains(v.stderr.String(), "og project view sync retries") {
+		t.Fatalf("toggle = %d, stderr %q", code, v.stderr.String())
+	}
+	if got := viewHostsWrites(v.f); !slices.Equal(got, []string{"local"}) {
+		t.Errorf("@og_view_hosts writes = %q, want [local] and no rollback", got)
+	}
+}
+
+func TestViewOnlyWritesFirst(t *testing.T) {
+	v := newViewFix(t)
+	v.active = "lab"
+	v.rows = []viewRow{
+		{SessionID: viewHub, WindowID: "@1", BridgeHost: LocalHost},
+		{SessionID: viewHub, WindowID: "@2", BridgeHost: "lab", BridgeScope: "stamp"},
+		{SessionID: viewHub, WindowID: "@6", BridgeHost: "box", BridgeScope: "stamp"},
+	}
+	if code := v.run("only"); code != 0 {
+		t.Fatalf("only = %d, stderr %q", code, v.stderr.String())
+	}
+	w := callIndex(v.f, []string{"tmux", "set-option"}, "@og_view_hosts")
+	m := callIndex(v.f, []string{"tmux", "move-window"})
+	if w < 0 || m < 0 || w > m {
+		t.Errorf("@og_view_hosts write at %d, first move-window at %d; log %q", w, m, v.f.log())
+	}
+	if got := viewHostsWrites(v.f); !slices.Equal(got, []string{"local lab"}) {
+		t.Errorf("@og_view_hosts writes = %q, want the final set once", got)
+	}
+}
+
+func (v *viewFix) holdAnchors() []string {
+	var out []string
+	for _, r := range v.rows {
+		if r.HoldAnchor != "" {
+			out = append(out, r.WindowID)
+		}
+	}
+	return out
+}
+
+func TestEnsureHoldAdoptsByName(t *testing.T) {
+	v := newViewFix(t)
+	v.hold = "$5"
+	v.holdGone = true
+	v.lookup = viewHold + "|" + viewKey
+	v.active = "lab"
+	v.names["@50"] = "hold"
+	v.rows = []viewRow{
+		{SessionID: viewHub, WindowID: "@1", BridgeHost: LocalHost},
+		{SessionID: viewHub, WindowID: "@2", BridgeHost: "lab", BridgeScope: "stamp"},
+		{SessionID: viewHold, WindowID: "@50"},
+	}
+	if code := v.run("toggle"); code != 0 {
+		t.Fatalf("toggle = %d, stderr %q", code, v.stderr.String())
+	}
+	if n := v.f.count("tmux", "new-session") + v.f.count("tmux", "new-window"); n != 0 {
+		t.Errorf("adoption created %d sessions or windows; log %q", n, v.f.log())
+	}
+	for _, opt := range []string{"@og_project_hold", "@og_hold_hub", "@og_hold_id"} {
+		if callIndex(v.f, []string{"tmux", "set-option"}, opt) < 0 {
+			t.Errorf("%s not written; log %q", opt, v.f.log())
+		}
+	}
+	if v.hold != viewHold {
+		t.Errorf("@og_hold_id = %q, want %q", v.hold, viewHold)
+	}
+	if got := v.holdAnchors(); !slices.Equal(got, []string{"@50"}) {
+		t.Errorf("anchors = %q, want the hold-named window @50", got)
+	}
+	if v.row("@2").SessionID != viewHold {
+		t.Errorf("@2 = %+v, want session %s", v.row("@2"), viewHold)
+	}
+	if callIndex(v.f, []string{"tmux", "display-message", "-p", "-t", "=" + HoldName(viewKey) + ":"}) < 0 {
+		t.Errorf("lookup did not use the exact = prefix; log %q", v.f.log())
+	}
+}
+
+func TestEnsureHoldAdoptAnchorNotMirror(t *testing.T) {
+	v := newViewFix(t)
+	v.hold = "$5"
+	v.holdGone = true
+	v.lookup = viewHold + "|"
+	v.active = "lab"
+	v.names["@60"] = "x"
+	v.rows = []viewRow{
+		{SessionID: viewHub, WindowID: "@1", BridgeHost: LocalHost},
+		{SessionID: viewHub, WindowID: "@2", BridgeHost: "lab", BridgeScope: "stamp"},
+		{SessionID: viewHold, WindowID: "@60", BridgeHost: "lab", BridgeScope: "stamp"},
+	}
+	if code := v.run("toggle"); code != 0 {
+		t.Fatalf("toggle = %d, stderr %q", code, v.stderr.String())
+	}
+	if v.f.count("tmux", "new-session") != 0 || v.f.count("tmux", "new-window") != 1 {
+		t.Fatalf("want one new-window and no new-session; log %q", v.f.log())
+	}
+	i := callIndex(v.f, []string{"tmux", "new-window"}, "tail", "/dev/null", "hold", viewHold+":")
+	if i < 0 {
+		t.Errorf("new-window argv wrong; log %q", v.f.log())
+	}
+	if got := v.holdAnchors(); !slices.Equal(got, []string{"@91"}) {
+		t.Errorf("anchors = %q, want only the new hold window @91", got)
+	}
+}
+
+func TestEnsureHoldRefusesOtherKey(t *testing.T) {
+	v := newViewFix(t)
+	v.hold = "$5"
+	v.holdGone = true
+	v.lookup = viewHold + "|github.com/other/repo"
+	v.active = "lab"
+	v.marked = "local lab"
+	v.rows = []viewRow{
+		{SessionID: viewHub, WindowID: "@1", BridgeHost: LocalHost},
+		{SessionID: viewHub, WindowID: "@2", BridgeHost: "lab", BridgeScope: "stamp"},
+	}
+	code := v.run("toggle")
+	if code != 1 || !strings.Contains(v.stderr.String(), HoldName(viewKey)+": belongs to another project") {
+		t.Fatalf("toggle = %d, stderr %q", code, v.stderr.String())
+	}
+	if v.f.count("tmux", "move-window") != 0 || v.f.count("tmux", "new-session") != 0 || len(viewHostsWrites(v.f)) != 0 {
+		t.Errorf("refusal still acted; log %q", v.f.log())
+	}
+}
+
+func TestViewSyncHidesStragglers(t *testing.T) {
+	v := newViewFix(t)
+	v.marked = "local h2"
+	v.rows = []viewRow{
+		{SessionID: viewHub, WindowID: "@1", BridgeHost: LocalHost},
+		{SessionID: viewHub, WindowID: "@2", BridgeHost: "h1", BridgeScope: "stamp"},
+		{SessionID: viewHub, WindowID: "@3", BridgeHost: "h2", BridgeScope: "stamp"},
+	}
+	if code := v.run("sync"); code != 0 {
+		t.Fatalf("sync = %d, stderr %q", code, v.stderr.String())
+	}
+	if got := moveSources(v.f); !slices.Equal(got, []string{"@2"}) {
+		t.Errorf("move sources = %q, want [@2]", got)
+	}
+	if v.row("@2").SessionID != viewHold || v.row("@3").SessionID != viewHub {
+		t.Errorf("rows = %+v", v.rows)
+	}
+	if got := viewHostsWrites(v.f); len(got) != 0 {
+		t.Errorf("sync wrote @og_view_hosts: %q", got)
+	}
+}
+
+func TestViewSyncShowsFromHoldOnly(t *testing.T) {
+	v := newViewFix(t)
+	v.marked = "local h2"
+	v.rows = []viewRow{
+		{SessionID: viewHub, WindowID: "@1", BridgeHost: LocalHost},
+		{SessionID: viewHold, WindowID: "@4", BridgeHost: "h2", BridgeScope: "stamp"},
+		{SessionID: "$3", WindowID: "@5", BridgeHost: "h2", BridgeScope: "stamp"},
+	}
+	if code := v.run("sync"); code != 0 {
+		t.Fatalf("sync = %d, stderr %q", code, v.stderr.String())
+	}
+	if got := moveSources(v.f); !slices.Equal(got, []string{"@4"}) {
+		t.Errorf("move sources = %q, want [@4]", got)
+	}
+	if v.row("@4").SessionID != viewHub || v.row("@5").SessionID != "$3" {
+		t.Errorf("rows = %+v", v.rows)
+	}
+	if got := viewHostsWrites(v.f); len(got) != 0 {
+		t.Errorf("sync wrote @og_view_hosts: %q", got)
+	}
+}
+
+func TestViewSyncRecreatesHold(t *testing.T) {
+	v := newViewFix(t)
+	v.hold = "$5"
+	v.holdGone = true
+	v.marked = "local"
+	v.rows = []viewRow{
+		{SessionID: viewHub, WindowID: "@1", BridgeHost: LocalHost},
+		{SessionID: viewHub, WindowID: "@2", BridgeHost: "h1", BridgeScope: "stamp"},
+	}
+	if code := v.run("sync"); code != 0 {
+		t.Fatalf("sync = %d, stderr %q", code, v.stderr.String())
+	}
+	if v.f.count("tmux", "new-session") != 1 {
+		t.Errorf("new-session calls = %d, log %q", v.f.count("tmux", "new-session"), v.f.log())
+	}
+	if v.hold != viewHold {
+		t.Errorf("@og_hold_id = %q, want %q", v.hold, viewHold)
+	}
+	n := callIndex(v.f, []string{"tmux", "new-session"})
+	m := callIndex(v.f, []string{"tmux", "move-window"})
+	if n < 0 || m < 0 || n > m || v.row("@2").SessionID != viewHold {
+		t.Errorf("new-session %d, move-window %d, rows %+v", n, m, v.rows)
+	}
+}
+
+// hubLoads are the targets of the view-state display-message calls.
+func hubLoads(f *fakeTmux) []string {
+	var out []string
+	for _, c := range f.log() {
+		if hasPrefix(c.Argv, []string{"tmux", "display-message"}) && c.Argv[len(c.Argv)-1] == viewHubFormat {
+			out = append(out, argvFlag(c.Argv, "-t"))
+		}
+	}
+	return out
+}
+
+func TestViewLoadsHubByID(t *testing.T) {
+	v := newViewFix(t)
+	v.marked = "local h1"
+	v.active = "h1"
+	v.rows = []viewRow{
+		{SessionID: viewHub, WindowID: "@1", BridgeHost: LocalHost},
+		{SessionID: viewHub, WindowID: "@2", BridgeHost: "h1", BridgeScope: "stamp"},
+	}
+	if code := v.run("toggle"); code != 0 {
+		t.Fatalf("toggle = %d, stderr %q", code, v.stderr.String())
+	}
+	if got := hubLoads(v.f); !slices.Equal(got, []string{viewHub}) {
+		t.Errorf("hub loads = %q, want [%s]", got, viewHub)
+	}
+	if i := callIndex(v.f, []string{"tmux", "display-message", "-p", "-t", viewPane}); i != 0 {
+		t.Errorf("pane-to-hub call at %d, want first; log %q", i, v.f.log())
+	}
+}
+
+func TestViewSyncPaneMovedToHold(t *testing.T) {
+	v := newViewFix(t)
+	v.pane = viewHold + "|" + viewKey + "|" + viewHub
+	v.marked = "local h2"
+	v.rows = []viewRow{
+		{SessionID: viewHub, WindowID: "@1", BridgeHost: LocalHost},
+		{SessionID: viewHold, WindowID: "@2", BridgeHost: "h1", BridgeScope: "stamp"},
+		{SessionID: viewHub, WindowID: "@3", BridgeHost: "h2", BridgeScope: "stamp"},
+	}
+	if code := v.run("sync"); code != 0 {
+		t.Fatalf("sync = %d, stderr %q", code, v.stderr.String())
+	}
+	if got := hubLoads(v.f); !slices.Equal(got, []string{viewHub}) {
+		t.Errorf("hub loads = %q, want [%s]", got, viewHub)
+	}
+	if v.f.count("tmux", "move-window") != 0 || v.f.count("tmux", "set-option") != 0 || v.f.count("tmux", "new-session") != 0 {
+		t.Errorf("nothing to move, yet acted; log %q", v.f.log())
+	}
+}
+
+func TestViewHoldPaneWithoutHub(t *testing.T) {
+	v := newViewFix(t)
+	v.pane = viewHold + "|" + viewKey + "|"
+	if code := v.run("sync"); code != 1 || !strings.Contains(v.stderr.String(), "view runs inside a project hub") {
+		t.Fatalf("sync = %d, stderr %q", code, v.stderr.String())
+	}
+	if got := hubLoads(v.f); len(got) != 0 {
+		t.Errorf("hub loads = %q, want none", got)
+	}
+}
+
+func (v *viewFix) useLock() string {
+	dir := v.t.TempDir()
+	v.tmux = dir + "/default,123,4"
+	return filepath.Join(dir, "og-view-default-7.lock")
+}
+
+func TestViewReadsStateUnderLock(t *testing.T) {
+	v := newViewFix(t)
+	path := v.useLock()
+	v.marked = "local h1"
+	v.active = "h1"
+	v.rows = []viewRow{
+		{SessionID: viewHub, WindowID: "@1", BridgeHost: LocalHost},
+		{SessionID: viewHub, WindowID: "@2", BridgeHost: "h1", BridgeScope: "stamp"},
+	}
+	held := false
+	v.onHub = func() {
+		_, err := AcquireLock(context.Background(), path, 0, time.Millisecond)
+		held = errors.Is(err, ErrLockTimeout)
+	}
+	if code := v.run("toggle"); code != 0 {
+		t.Fatalf("toggle = %d, stderr %q", code, v.stderr.String())
+	}
+	if !held {
+		t.Error("hub state read without the view lock held")
+	}
+	l, err := AcquireLock(context.Background(), path, 0, time.Millisecond)
+	if err != nil {
+		t.Fatalf("view lock not released: %v", err)
+	}
+	_ = l.Release()
+}
+
+func TestViewBusy(t *testing.T) {
+	v := newViewFix(t)
+	path := v.useLock()
+	wait := viewLockWait
+	viewLockWait = 100 * time.Millisecond
+	t.Cleanup(func() { viewLockWait = wait })
+	l, err := AcquireLock(context.Background(), path, 0, time.Millisecond)
+	if err != nil {
+		t.Fatalf("hold the lock: %v", err)
+	}
+	defer func() { _ = l.Release() }()
+	if code := v.run("toggle"); code != 1 || strings.TrimSpace(v.stderr.String()) != "og project: view busy" {
+		t.Fatalf("toggle = %d, stderr %q", code, v.stderr.String())
+	}
+	t.Setenv("TMUX_OG_PROJECTS", "")
+	if err := EnsureHostVisible(context.Background(), v.f, v.getenv, v.reflow, "lab"); err == nil || err.Error() != "og project: view busy" {
+		t.Fatalf("EnsureHostVisible = %v, want view busy", err)
+	}
+	if got := hubLoads(v.f); len(got) != 0 {
+		t.Errorf("hub loaded while busy: %q", got)
+	}
+	if v.f.count("tmux", "set-option") != 0 || v.f.count("tmux", "move-window") != 0 {
+		t.Errorf("busy run acted; log %q", v.f.log())
+	}
+}
+
+func TestViewHelpTakesNoLock(t *testing.T) {
+	v := newViewFix(t)
+	path := v.useLock()
+	for _, arg := range []string{"--help", "", "bogus"} {
+		v.run(arg)
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("lock file after help/usage: %v", err)
+	}
+	if len(v.f.log()) != 0 {
+		t.Errorf("log = %q", v.f.log())
+	}
+}
+
+func TestViewSyncConcurrentRecreatesHoldOnce(t *testing.T) {
+	v := newViewFix(t)
+	v.useLock()
+	v.hold = "$5"
+	v.holdGone = true
+	v.marked = "local"
+	v.rows = []viewRow{
+		{SessionID: viewHub, WindowID: "@1", BridgeHost: LocalHost},
+		{SessionID: viewHub, WindowID: "@2", BridgeHost: "h1", BridgeScope: "stamp"},
+		{SessionID: viewHub, WindowID: "@3", BridgeHost: "h1", BridgeScope: "stamp"},
+	}
+	t.Setenv("TMUX_OG_PROJECTS", "")
+	codes := make(chan int, 2)
+	for range 2 {
+		go func() {
+			codes <- View(context.Background(), io.Discard, io.Discard, v.f, v.getenv, v.reflow, "sync")
+		}()
+	}
+	for range 2 {
+		if code := <-codes; code != 0 {
+			t.Errorf("sync = %d", code)
+		}
+	}
+	if n := v.f.count("tmux", "new-session"); n != 1 {
+		t.Errorf("new-session calls = %d, want 1; log %q", n, v.f.log())
+	}
+	if v.row("@2").SessionID != viewHold || v.row("@3").SessionID != viewHold {
+		t.Errorf("rows = %+v", v.rows)
 	}
 }

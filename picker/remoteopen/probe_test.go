@@ -175,6 +175,39 @@ func TestRealProbeSkipsProjectSessions(t *testing.T) {
 	}
 }
 
+func TestRealProbeSkipsHoldingSession(t *testing.T) {
+	pr := runRealProbe(t, func(tmux func(args ...string)) {
+		tmux("new-session", "-d", "-s", "aaa")
+		tmux("set-option", "-t", "aaa", "@og_project_hold", "1")
+		tmux("new-session", "-d", "-s", "bbb")
+	})
+	if pr.Sess != "bbb" {
+		t.Fatalf("sess=%q want bbb", pr.Sess)
+	}
+}
+
+func TestRealProbeFallbackSkipsHoldingSession(t *testing.T) {
+	pr := runRealProbe(t, func(tmux func(args ...string)) {
+		tmux("new-session", "-d", "-s", "aaa")
+		tmux("set-option", "-t", "aaa", "@og_project_hold", "1")
+		tmux("new-session", "-d", "-s", "bbb")
+		tmux("set-option", "-t", "bbb", "@og_project", "github.com/o/r")
+	})
+	if pr.Sess != "bbb" || pr.Hub != "github.com/o/r" {
+		t.Fatalf("got %+v want hub bbb", pr)
+	}
+}
+
+func TestRealProbeOnlyHoldingSessionIsLastResort(t *testing.T) {
+	pr := runRealProbe(t, func(tmux func(args ...string)) {
+		tmux("new-session", "-d", "-s", "aaa")
+		tmux("set-option", "-t", "aaa", "@og_project_hold", "1")
+	})
+	if pr.Sess != "aaa" {
+		t.Fatalf("sess=%q want aaa", pr.Sess)
+	}
+}
+
 func TestRealProbeFallsBackToProjectSession(t *testing.T) {
 	pr := runRealProbe(t, func(tmux func(args ...string)) {
 		tmux("new-session", "-d", "-s", "aaa")

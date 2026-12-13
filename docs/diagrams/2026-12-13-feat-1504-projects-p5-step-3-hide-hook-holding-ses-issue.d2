@@ -1,0 +1,21 @@
+direction: down
+
+view: "og project view toggle\nview.go moveHost" {shape: rectangle}
+daemon: "bridge daemon\ncreateMirrorWindow\n(new window, hidden host)" {shape: rectangle}
+
+hub: "hub session\n@og_project, @og_view_hosts" {
+  newwin: "new mirror window\n(stays visible)" {style.stroke: "#d20f39"}
+}
+hold: "og-hold-<hash>\n@og_project_hold, @og_hold_hub" {
+  hidden: "hidden mirrors"
+}
+
+unlinked: "window-unlinked hook\nreflow per moved window" {style.stroke: "#d20f39"}
+closed: "hub killed\n(nothing kills hold)" {style.stroke: "#d20f39"}
+pickers: "session/window pickers\nlist og-hold-*" {style.stroke: "#d20f39"}
+
+view -> hold.hidden: "move-window\n(@og_view_hosts written after)"
+daemon -> hub.newwin: "links into hub"
+view -> unlinked: "k forks"
+closed -> hold: "leaks"
+pickers -> hold: "shows"

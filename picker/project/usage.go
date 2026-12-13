@@ -22,8 +22,9 @@ Subcommands:
   detach <project> <host>
                        Stop mirroring <host>'s leaf for the project; it also
                        stops mirrors of that host placed into the hub by hand.
-  view [toggle|only|all|cycle|<index>]
-                       Hide or show a host's mirrored windows in the project hub.
+  view [toggle|only|all|cycle|sync|<index>]
+                       Hide or show a host's mirrored windows in the project hub;
+                       sync moves any stragglers to match the shown hosts.
 
 <project> is a project key (github.com/<owner>/<repo>), a name declared in
 programs.tmux-og.projects, or any origin URL of the project.

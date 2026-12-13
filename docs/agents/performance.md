@@ -573,7 +573,7 @@ The key-replay mode the user suggested as a second target was not added.
 | Suspect | Measured |
 | --- | --- |
 | Busy pane output and title churn alone | Remote-direct p99 0.6 ms |
-| `-B` monitor ticks | 4 jobs per 5 s (the 60 s `@og-project-tick` is priced in "Project tick cost (#1333)") |
+| `-B` monitor ticks | 4 jobs per 5 s (the 60 s `@og-project-tick` is priced in "Project tick cost (#1333)"); the gated `@og-view-batch-tick` adds none while no session carries `@og_view_batch` (its monitor format is empty), see "View toggle cost (P5 step 3)" |
 | `tmux-reflow-windows` | Cache hit (`@reflow_key` unchanged; the key is `win_count:WIDTH:HEIGHT`, plus `:off` when the marker is `off`, or `:<side>:<0|1>` when the effective side is `left`/`right` (`:1` sidebar drawn, `:0` requested but no client wide enough → grid), #1353/#1361): 1 `display-message` (+1 `list-clients` while a client is attached), ~7 ms. A full pass writes the per-window options in chunks of ~8 windows per tmux exec (#1118), so it still grows with window count, slowly: see "Reflow full-pass cost (#1110)" |
 | Local `#()` status jobs | Plain local pane p99 3–10 ms with a status client attached |
 | `#()` jobs on a bridge-only host such as halo | Never run: control clients draw no status line |
@@ -613,7 +613,7 @@ Full passes are mostly backgrounded (`after-new-window`, `window-unlinked`, `cli
 
 ## `tmux-update-icons` cost (#1112)
 
-`scripts/tmux-update-icons.sh` is the `#()` job in `status-format[0]` (once a second per status-drawing client) and the `@og-sweep-tick` hook (every 5 s, `OG_TICK_SWEEP=1`, no client needed). #1112 measured it and prototyped its steady-state path in Go.
+`scripts/tmux-update-icons.sh` is the `#()` job in `status-format[0]` (once a second per status-drawing client) and the `@og-sweep-tick` hook (every 5 s, `OG_TICK_SWEEP=1`, no client needed); `OG_TICK_SWEEP=view-batch` (the gated `@og-view-batch-tick`) runs only `expire_view_batch`. #1112 measured it and prototyped its steady-state path in Go.
 
 **Method.** `tests/perf/update-icons-cost.sh [windows [panes [agents]]]` builds a scratch server (`-L probe`, private `TMUX_TMPDIR`/`CLAUDE_STATUS_DIR`/`XDG_DATA_HOME`) with N windows x 2 panes, live `claude` agent windows with state files (the third argument: 1, 4, 12, 24 for the 5/20/60/120-window rows), every window in a stamped git repo so steady state forks only the one invoking-window `git` poll. It runs the built store binary exactly as production does (all six args for the tick; `OG_TICK_SWEEP=1`, no args, for the sweep), over K=60 consecutive `CLAUDE_NOW` values so one tick in five takes the `arm_agent_detect` `list-panes`. Server CPU is the tmux server's `/proc/<pid>/stat` utime+stime delta (10 ms clock ticks, hence the large K). Manual, timing-dependent, not in `nix flake check`.
 
@@ -681,6 +681,14 @@ The unconfigured floor is four execs: `sh -c`, the bash shim, `og-project-bin` a
 **Budget (proposed, needs human sign-off).** Unconfigured: at most the four execs and no `ssh`/`git`. Configured: the local probe plus one probe `ssh` per declared or still-configured cached host, about 7 execs per candidate repo per probed host (up to 150 candidates, so roughly 1000 execs and 1 s per host per minute at the ceiling), zero `ssh` heads (`ls-remote`) calls on a tick (those belong to manual `refresh` and `status`), and `ssh -G` only with Tailscale enabled. A change that adds an exec to the unconfigured path, a second ssh per host or an exec per candidate should update this table.
 
 **Worktree picker and `new` (P2b).** The worktree picker adds no `-B` hook. Each popup open runs one extra tick-equivalent refresh (`Refresh(Tick: true)`) in-process, over the same host set and at the same cost as the table's rows, after its first paint and never on the paint path (the first paint reads the cache only, after the two tmux execs `wtModelFromEnv` runs first: `tmux show -g` and `show-options -qv -t $N @og_project`; unlike the session picker's single `collectTmux` call these are two separate execs). Not measured separately. `og project new` now runs two scripts (prep, create) instead of one: one extra `sh -s` (local) or `ssh` (remote) per create.
+
+## View toggle cost (P5 step 3)
+
+The three step-3 conf gates are zero-fork (`if -F` / `#{S:}` loops over session options, no `run-shell` unless they pass): the index-0 `window-unlinked` reflow gate (skips a session with `@og_view_batch` or `@og_project_hold`), `window-linked[70]` (the hide hook; its fast path is a native `move-window`, its fork fallback runs only when the holding session is missing) and `session-closed[97]` (kills the holding session of a closed hub). `@og-view-batch-tick` costs nothing while no session carries `@og_view_batch`: the gate lives in the monitor format, which stays empty, so the monitor never fires.
+
+Toggle budget (`og project view toggle`, one hub, N mirrors of the host): one `move-window` invocation for the whole chain and one forced `tmux-reflow-windows` at the end (`og-project` passes `--reflow`), plus the view-batch tick's runs: one when the flag is set, one per 5 s boundary crossed while it stays set, and one when it clears (the monitor value changes to empty; a run that finds nothing). The per-window `window-unlinked` reflows are suppressed for the hub and the holding session. Per-moved-window hooks that still fire: `after-new-window` for a window the daemon creates, `window-linked[60]` (float stamp; its `if -F` gate runs an in-server `run-shell -C` (no fork) only for an unstamped float or a still-stamped tile) and the remux `[99]` save hooks.
+
+Measured (tmux 3.8, `strace -f -e execve`, one hub with 6 mirror windows over two hosts, 4 moved per toggle, one attached client): a hide forks 25 processes in the toggle's own tree (18 `tmux`, 1 reflow; 31 on the first hide, which creates the holding session), a show 24 (17 `tmux`). The server forked no view-batch tick, no `view sync` and no hub reflow during the toggles: the flag set and cleared inside one monitor poll, so the tick never saw it. The per-run table and its conditions are in the PR that closed #1504.
 
 ## Residuals (follow-ups)
 
@@ -843,7 +851,7 @@ in `docs/superpowers/specs/2026-11-02-event-hooks-design.md`. The kept sites:
 
 | Site | Why it stays |
 | --- | --- |
-| `-B` ticks (`@og-sweep-tick`, `-pr-`, `-backfill-`, `-res-`) | The client-independent floor a control-only bridge host needs (#603). Their "anything to do?" tests read disk state a monitor format cannot see. |
+| `-B` ticks (`@og-sweep-tick`, `-pr-`, `-backfill-`, `-res-`; `@og-view-batch-tick` is format-gated on `@og_view_batch`) | The client-independent floor a control-only bridge host needs (#603). Their "anything to do?" tests read disk state a monitor format cannot see. |
 | `status-format[0]` `#()` jobs | Their cadence is the redraw. Pushing the same text from hooks costs an option write per event, and each write runs `recalculate_sizes()` plus a redraw of every client (#1026). |
 | Bridge resize watcher | Already event-driven (hook-touched `@bridge_nudge`); steady state is a `stat`. |
 | Bridge reveal watcher | Also samples `#{client_activity}` each tick for controller ownership, which no event reports. |

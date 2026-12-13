@@ -43,7 +43,7 @@ const remoteIdentityPreamble = `cat /etc/machine-id 2>/dev/null || sysctl -n ker
 // also emits `M|`: like a host's own mirrors they are hidden from the picker,
 // though only the launcher guard refuses a direct open. The name stays last so
 // it may hold `|`.
-const remoteSessionRowsFormat = "#{?#{@og_project_leaf},M|,#{?#{@og_project},M|,#{?#{@bridge_placed},S|#{session_id}|#{session_created}|#{session_name},#{?#{@bridge_host},M|,S|#{session_id}|#{session_created}|#{session_name}}}}}"
+const remoteSessionRowsFormat = "#{?#{@og_project_hold},M|,#{?#{@og_project_leaf},M|,#{?#{@og_project},M|,#{?#{@bridge_placed},S|#{session_id}|#{session_created}|#{session_name},#{?#{@bridge_host},M|,S|#{session_id}|#{session_created}|#{session_name}}}}}}"
 
 // remoteListSessionsBody lists the remote's tmux sessions. Stdout of the full
 // command begins with the identity preamble (machine-id line, username line),
