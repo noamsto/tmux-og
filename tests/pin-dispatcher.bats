@@ -184,6 +184,9 @@ mkmirror() {
 }
 disp_session_set() { [ -n "$(tm show-options -qv -t main @og_disp_session)" ]; }
 disp_session_unset() { [ -z "$(tm show-options -qv -t main @og_disp_session)" ]; }
+# sess_stamp_set / sess_stamp_unset SESSION -- the @og_disp_session stamp of SESSION.
+sess_stamp_set() { [ -n "$(tm show-options -qv -t "$1" @og_disp_session)" ]; }
+sess_stamp_unset() { [ -z "$(tm show-options -qv -t "$1" @og_disp_session)" ]; }
 # count_swaps -- log every swap-window on the scratch server to $SWAPS.
 count_swaps() {
 	SWAPS="$BATS_TEST_TMPDIR/swaps"
@@ -346,6 +349,25 @@ count_swaps() {
 	wait_for 10 disp_session_unset
 	disp_session_unset
 	tm set-option -gu @og_pin_dispatcher
+}
+
+# window-unlinked fires with tmux's fallback (most recently active) session as
+# format context, not the session that lost the window (#1510).
+@test "closing a dispatcher window clears its own session's stamp, not the fallback's" {
+	start
+	wait_for 30 sess_stamp_set main
+	tm new-session -d -s other -x 80 -y 24
+	local odisp
+	odisp="$(tm display-message -p -t other '#{window_id}')"
+	tm set-option -p -t "$odisp" @crew_role super
+	wait_for 30 sess_stamp_set other
+	local w
+	w="$(tm new-window -d -P -F '#{window_id}' -t main)"
+	tm kill-window -t "$DISP"
+	wait_for 10 sess_stamp_unset main
+	sess_stamp_unset main
+	sess_stamp_set other
+	[ -n "$w" ]
 }
 
 # labels -- the status-format[1] tab indices of main, styles stripped.

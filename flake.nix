@@ -2163,7 +2163,19 @@
                 has "session-closed[97]" "$closed" @og_hold_hub kill-session
 
                 unlinked="$(grep -E '^set-hook -g window-unlinked[[:space:]]' joined)"
-                has window-unlinked "$unlinked" 'if -F' hook_session @og_view_batch @og_project_hold
+                has window-unlinked "$unlinked" 'if -F' hook_session hook_session_name @og_view_batch @og_project_hold
+
+                # window-unlinked fires with the fallback session as context: a
+                # name or id read there acts on the wrong session (#1510).
+                unlinked50="$(grep -F 'set-hook -g window-unlinked[50]' joined)"
+                has "window-unlinked[50]" "$unlinked50" 'if -F' '#{hook_session}' @og_disp_session
+                for line in "$unlinked" "$unlinked50"; do
+                  case "$line" in
+                    *'#{qs:session_name}'*|*'#{q:session_id}'*)
+                      echo "window-unlinked reads the fallback session: $line" >&2
+                      exit 1 ;;
+                  esac
+                done
 
                 tick="$(grep -F "set-hook -g -B '@og-view-batch-tick::" joined)"
                 has og-view-batch-tick "$tick" @og_view_batch OG_TICK_SWEEP=view-batch
