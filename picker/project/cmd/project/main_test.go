@@ -2,7 +2,9 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -139,5 +141,44 @@ func TestRunVerbUsage(t *testing.T) {
 		if code != 0 || out != project.Usage || errOut != "" {
 			t.Errorf("%q: code %d, stdout %q, stderr %q", args, code, out, errOut)
 		}
+	}
+}
+
+func TestParseShimFlags(t *testing.T) {
+	look := func(name string) (string, error) {
+		if name != "tmux-reflow-windows" {
+			t.Errorf("looked up %q", name)
+		}
+		return "/bin/tmux-reflow-windows", nil
+	}
+	missing := func(string) (string, error) { return "", errors.New("not found") }
+	for name, tc := range map[string]struct {
+		args     []string
+		look     func(string) (string, error)
+		want     options
+		wantRest []string
+		ok       bool
+	}{
+		"open then reflow": {[]string{"--remote-open", "/o", "--reflow", "/r", "--", "view", "all"}, look, options{"/o", "/r"}, []string{"--", "view", "all"}, true},
+		"reflow then open": {[]string{"--reflow", "/r", "--remote-open", "/o", "--", "status"}, look, options{"/o", "/r"}, []string{"--", "status"}, true},
+		"reflow only":      {[]string{"--reflow", "/r", "--", "status"}, look, options{"", "/r"}, []string{"--", "status"}, true},
+		"empty looks up":   {[]string{"--remote-open", "/o", "--reflow", "", "--", "status"}, look, options{"/o", "/bin/tmux-reflow-windows"}, []string{"--", "status"}, true},
+		"absent looks up":  {[]string{"--", "status"}, look, options{"", "/bin/tmux-reflow-windows"}, []string{"--", "status"}, true},
+		"absent not found": {[]string{"--", "status"}, missing, options{}, []string{"--", "status"}, true},
+		"empty not found":  {[]string{"--reflow", "", "status"}, missing, options{}, []string{"status"}, true},
+		"no value":         {[]string{"--reflow"}, look, options{}, nil, false},
+		"no value after":   {[]string{"--remote-open", "/o", "--reflow"}, look, options{}, nil, false},
+	} {
+		got, rest, ok := parseShimFlags(tc.args, tc.look)
+		if ok != tc.ok || (ok && (got != tc.want || !slices.Equal(rest, tc.wantRest))) {
+			t.Errorf("%s: got %+v %q %v, want %+v %q %v", name, got, rest, ok, tc.want, tc.wantRest, tc.ok)
+		}
+	}
+}
+
+func TestRunReflowWithoutValueIsUsageError(t *testing.T) {
+	code, out, errOut := runArgs("--reflow")
+	if code != 2 || out != "" || !strings.Contains(errOut, "Usage: og project <subcommand>") {
+		t.Errorf("code %d, stdout %q, stderr %q", code, out, errOut)
 	}
 }

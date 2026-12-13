@@ -8,11 +8,14 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 const (
-	viewHubFormat = "#{session_id}|#{@og_project}|#{@og_view_hosts}|#{@og_active_host}|#{@og_hold_id}"
-	viewRowFormat = "#{session_id}|#{window_id}|#{@bridge_host}|#{@bridge_scope}|#{@og_omni}|#{@og_hold_anchor}"
+	viewPaneFormat  = "#{session_id}|#{@og_project_hold}|#{@og_hold_hub}"
+	viewHubFormat   = "#{session_id}|#{@og_project}|#{@og_view_hosts}|#{@og_active_host}|#{@og_hold_id}|#{session_name}"
+	viewBatchOption = "@og_view_batch"
+	viewRowFormat   = "#{session_id}|#{window_id}|#{@bridge_host}|#{@bridge_scope}|#{@og_omni}|#{@og_hold_anchor}"
 )
 
 type viewRow struct {
@@ -34,7 +37,11 @@ type viewState struct {
 	hosts       []string
 	marked      map[string]bool
 	rows        []viewRow
+	hubName     string
+	reflow      string
+	batched     bool
 	holdChecked bool
+	hubAndHold  bool
 }
 
 // ChipKey is the which-key token for the chip at i.
@@ -166,22 +173,24 @@ func moveArgv(target string, sel []viewRow) []string {
 }
 
 // View hides or shows mirrored windows in the current project hub.
-func View(ctx context.Context, stdout, stderr io.Writer, r ScriptRunner, getenv func(string) string, arg string) int {
+func View(ctx context.Context, stdout, stderr io.Writer, r ScriptRunner, getenv func(string) string, reflow, arg string) int {
 	switch arg {
 	case "--help", "-h":
 		_, _ = fmt.Fprint(stdout, Usage)
 		return 0
-	case "toggle", "only", "all", "cycle":
+	case "toggle", "only", "all", "cycle", "sync":
 	default:
 		if !viewIndex(arg) {
 			_, _ = fmt.Fprint(stderr, Usage)
 			return 2
 		}
 	}
-	st, err := loadView(ctx, r, getenv)
+	st, unlock, err := openView(ctx, r, getenv, reflow)
 	if err != nil {
 		return viewFail(stderr, err)
 	}
+	defer unlock()
+	defer st.endBatch(ctx)
 	switch arg {
 	case "toggle":
 		return st.toggle(stderr)
@@ -191,20 +200,24 @@ func View(ctx context.Context, stdout, stderr io.Writer, r ScriptRunner, getenv 
 		return st.all(stderr)
 	case "cycle":
 		return st.cycle(stderr)
+	case "sync":
+		return st.sync(stderr)
 	default:
 		return st.index(stderr, arg)
 	}
 }
 
 // EnsureHostVisible shows host in the current hub when it is hidden.
-func EnsureHostVisible(ctx context.Context, r ScriptRunner, getenv func(string) string, host string) error {
+func EnsureHostVisible(ctx context.Context, r ScriptRunner, getenv func(string) string, reflow, host string) error {
 	if !validHostAlias(host) {
 		return ErrInvalidHost
 	}
-	st, err := loadView(ctx, r, getenv)
+	st, unlock, err := openView(ctx, r, getenv, reflow)
 	if err != nil {
 		return err
 	}
+	defer unlock()
+	defer st.endBatch(ctx)
 	if host == LocalHost || st.marked[host] {
 		return nil
 	}
@@ -232,29 +245,70 @@ func viewFail(stderr io.Writer, err error) int {
 	return 1
 }
 
-func loadView(ctx context.Context, r ScriptRunner, getenv func(string) string) (*viewState, error) {
+var errNotHub = errors.New("view runs inside a project hub")
+
+// openView reads the hub's state only once its view lock is held, so a run
+// that waited sees what the previous run moved and wrote.
+func openView(ctx context.Context, r ScriptRunner, getenv func(string) string, reflow string) (*viewState, func(), error) {
+	hub, err := paneHub(ctx, r, getenv)
+	if err != nil {
+		return nil, nil, err
+	}
+	unlock, err := lockView(ctx, getenv, hub, viewLockWait)
+	if err != nil {
+		return nil, nil, err
+	}
+	st, err := loadView(ctx, r, hub)
+	if err != nil {
+		unlock()
+		return nil, nil, err
+	}
+	st.reflow = reflow
+	return st, unlock, nil
+}
+
+// paneHub is the session of $TMUX_PANE or, when an earlier sync already moved
+// the pane's window into a holding session, the hub that session holds for.
+func paneHub(ctx context.Context, r ScriptRunner, getenv func(string) string) (string, error) {
 	pane := getenv("TMUX_PANE")
 	if pane == "" {
-		return nil, errors.New("view runs inside a project hub")
+		return "", errNotHub
 	}
-	stdout, stderr, err := r.Run(ctx, []string{"tmux", "display-message", "-p", "-t", pane, viewHubFormat})
+	stdout, stderr, err := r.Run(ctx, []string{"tmux", "display-message", "-p", "-t", pane, viewPaneFormat})
+	if err != nil {
+		return "", runErr(stderr, err)
+	}
+	f := strings.SplitN(strings.TrimRight(stdout, "\r\n"), "|", 3)
+	if len(f) < 3 {
+		return "", errNotHub
+	}
+	hub := f[0]
+	if f[1] != "" {
+		hub = f[2]
+	}
+	if !isSessionID(hub) {
+		return "", errNotHub
+	}
+	return hub, nil
+}
+
+func loadView(ctx context.Context, r ScriptRunner, hub string) (*viewState, error) {
+	stdout, stderr, err := r.Run(ctx, []string{"tmux", "display-message", "-p", "-t", hub, viewHubFormat})
 	if err != nil {
 		return nil, runErr(stderr, err)
 	}
 	fields := strings.Split(strings.TrimRight(stdout, "\r\n"), "|")
-	if len(fields) < 5 {
-		return nil, errors.New("view runs inside a project hub")
-	}
-	if fields[1] == "" {
-		return nil, errors.New("view runs inside a project hub")
+	if len(fields) < 5 || fields[1] == "" {
+		return nil, errNotHub
 	}
 	st := &viewState{
-		ctx:    ctx,
-		r:      r,
-		hub:    fields[0],
-		key:    fields[1],
-		active: fields[3],
-		hold:   fields[4],
+		ctx:     ctx,
+		r:       r,
+		hub:     fields[0],
+		key:     fields[1],
+		active:  fields[3],
+		hold:    fields[4],
+		hubName: strings.Join(fields[5:], "|"),
 	}
 	rows, err := st.listRows()
 	if err != nil {
@@ -389,6 +443,19 @@ func (s *viewState) only(stderr io.Writer) int {
 	if s.hubAfter(show, hide) == 0 {
 		return viewFail(stderr, errors.New("can't hide every host: nothing would be left to show"))
 	}
+	final := map[string]bool{LocalHost: true}
+	if s.active != LocalHost {
+		final[s.active] = true
+	}
+	if s.hidesAnything(hide) {
+		if err := s.ensureHold(); err != nil {
+			return viewFail(stderr, err)
+		}
+	}
+	s.marked = final
+	if err := s.writeMarked(); err != nil {
+		return viewFail(stderr, err)
+	}
 	if show != "" {
 		if err := s.moveHost(false, show, false); err != nil {
 			return viewFail(stderr, err)
@@ -405,11 +472,20 @@ func (s *viewState) only(stderr io.Writer) int {
 			return viewFail(stderr, err)
 		}
 	}
-	s.marked = map[string]bool{LocalHost: true}
-	if s.active != LocalHost {
-		s.marked[s.active] = true
+	return 0
+}
+
+func (s *viewState) hidesAnything(hide []string) bool {
+	target := s.hold
+	if target == "" {
+		target = "\x00"
 	}
-	return viewResult(stderr, s.writeMarked())
+	for _, h := range hide {
+		if len(selectedRows(h, target, s.rows)) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *viewState) all(stderr io.Writer) int {
@@ -425,12 +501,42 @@ func (s *viewState) all(stderr io.Writer) int {
 			return viewFail(stderr, err)
 		}
 	}
+	if len(show) == 0 {
+		return 0
+	}
 	for _, h := range show {
-		if err := s.moveHost(false, h, true); err != nil {
+		s.mark(false, h)
+	}
+	if err := s.writeMarked(); err != nil {
+		return viewFail(stderr, err)
+	}
+	for _, h := range show {
+		if err := s.moveHost(false, h, false); err != nil {
 			return viewFail(stderr, err)
 		}
 	}
 	return 0
+}
+
+// sync converges every host's windows on @og_view_hosts without changing it:
+// an unmarked host's hub windows go to the holding session, a marked host's
+// holding-session windows come back.
+func (s *viewState) sync(stderr io.Writer) int {
+	s.hubAndHold = true
+	var errs []error
+	for _, h := range s.hosts {
+		if h == LocalHost {
+			continue
+		}
+		if err := s.moveHost(!s.marked[h], h, false); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if err := s.reload(); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return viewResult(stderr, errors.Join(errs...))
 }
 
 func (s *viewState) hubAfter(show string, hide []string) int {
@@ -462,25 +568,31 @@ func movable(r viewRow, host string) bool {
 }
 
 func (s *viewState) moveHost(hide bool, host string, write bool) error {
+	argv, err := s.plan(hide, host)
+	if err != nil {
+		return err
+	}
+	if hide && len(argv) > 0 && !s.holdChecked {
+		if err := s.ensureHold(); err != nil {
+			return err
+		}
+	}
+	s.mark(hide, host)
+	if write {
+		if err := s.writeMarked(); err != nil {
+			return err
+		}
+	}
 	for range 3 {
 		argv, err := s.plan(hide, host)
 		if err != nil {
 			return err
 		}
 		if len(argv) == 0 {
-			return s.finish(hide, host, write)
+			return nil
 		}
-		if hide && !s.holdChecked {
-			if err := s.ensureHold(); err != nil {
-				return err
-			}
-			argv, err = s.plan(hide, host)
-			if err != nil {
-				return err
-			}
-			if len(argv) == 0 {
-				return s.finish(hide, host, write)
-			}
+		if err := s.beginBatch(); err != nil {
+			return err
 		}
 		if _, _, err := s.r.Run(s.ctx, argv); err != nil {
 			if rerr := s.reload(); rerr != nil {
@@ -488,35 +600,62 @@ func (s *viewState) moveHost(hide bool, host string, write bool) error {
 			}
 			continue
 		}
-		if err := s.reload(); err != nil {
-			return err
-		}
-		return s.finish(hide, host, write)
+		return s.reload()
 	}
 	return s.exhausted(hide, host)
 }
 
+// beginBatch flags the hub so the reflow hooks defer to one forced reflow in endBatch.
+func (s *viewState) beginBatch() error {
+	if s.batched {
+		return nil
+	}
+	s.batched = true
+	return s.setOption(viewBatchOption, strconv.FormatInt(time.Now().Unix(), 10))
+}
+
+// endBatch clears the flag and reflows once; it must run on a live context even when the
+// run was cancelled mid-move.
+func (s *viewState) endBatch(ctx context.Context) {
+	if !s.batched {
+		return
+	}
+	ctx = context.WithoutCancel(ctx)
+	_, _, _ = s.r.Run(ctx, []string{"tmux", "set-option", "-u", "-t", s.hub, viewBatchOption})
+	if s.reflow != "" {
+		_, _, _ = s.r.Run(ctx, []string{s.reflow, "--force", s.hubName})
+	}
+}
+
 func (s *viewState) plan(hide bool, host string) ([]string, error) {
+	rows := s.rows
+	if s.hubAndHold {
+		rows = s.hubAndHoldRows(host)
+	}
 	if hide {
 		target := s.hold
 		if target == "" {
 			target = "\x00"
 		}
-		return planHide(host, s.hub, target, s.rows)
+		return planHide(host, s.hub, target, rows)
 	}
-	return planShow(host, s.hub, s.rows)
+	return planShow(host, s.hub, rows)
 }
 
-func (s *viewState) finish(hide bool, host string, write bool) error {
+// hubAndHoldRows drops host's windows that sit in neither the hub nor the
+// holding session, so sync never touches a window placed elsewhere.
+func (s *viewState) hubAndHoldRows(host string) []viewRow {
+	return slices.DeleteFunc(slices.Clone(s.rows), func(r viewRow) bool {
+		return r.BridgeHost == host && r.SessionID != s.hub && r.SessionID != s.hold
+	})
+}
+
+func (s *viewState) mark(hide bool, host string) {
 	if hide {
 		delete(s.marked, host)
-	} else {
-		s.marked[host] = true
+		return
 	}
-	if !write {
-		return nil
-	}
-	return s.writeMarked()
+	s.marked[host] = true
 }
 
 func (s *viewState) exhausted(hide bool, host string) error {
@@ -532,7 +671,7 @@ func (s *viewState) exhausted(hide bool, host string) error {
 			ids = append(ids, r.WindowID)
 		}
 	}
-	return fmt.Errorf("og project: %s %s: still in %s: %s", verb, host, where, strings.Join(ids, " "))
+	return fmt.Errorf("og project: %s %s: still in %s: %s; og project view sync retries", verb, host, where, strings.Join(ids, " "))
 }
 
 func (s *viewState) ensureHold() error {
@@ -543,13 +682,20 @@ func (s *viewState) ensureHold() error {
 			return nil
 		}
 	}
-	stdout, stderr, err := s.r.Run(s.ctx, holdCreateArgv(HoldName(s.key)))
+	name := HoldName(s.key)
+	id, err := s.findHold(name)
 	if err != nil {
-		return runErr(stderr, err)
+		return err
 	}
-	id := strings.TrimSpace(stdout)
-	if !holdSessionID(id) {
-		return fmt.Errorf("hold session id %q", id)
+	if id == "" {
+		stdout, stderr, err := s.r.Run(s.ctx, holdCreateArgv(name))
+		if err != nil {
+			return runErr(stderr, err)
+		}
+		id = strings.TrimSpace(stdout)
+		if !isSessionID(id) {
+			return fmt.Errorf("hold session id %q", id)
+		}
 	}
 	if err := s.setOption("@og_hold_id", id); err != nil {
 		return err
@@ -560,42 +706,80 @@ func (s *viewState) ensureHold() error {
 	if _, stderr, err := s.r.Run(s.ctx, []string{"tmux", "set-option", "-t", id, "@og_hold_hub", s.hub}); err != nil {
 		return runErr(stderr, err)
 	}
-	stdout, stderr, err = s.r.Run(s.ctx, []string{"tmux", "list-windows", "-t", id, "-F", "#{window_id}"})
-	if err != nil {
-		return runErr(stderr, err)
-	}
-	win := ""
-	for line := range strings.SplitSeq(stdout, "\n") {
-		line = strings.TrimSpace(line)
-		if line != "" {
-			win = line
-			break
-		}
-	}
-	if win == "" {
-		return errors.New("hold session has no window")
-	}
-	if _, stderr, err := s.r.Run(s.ctx, []string{"tmux", "set-option", "-w", "-t", win, "@og_hold_anchor", "1"}); err != nil {
-		return runErr(stderr, err)
+	if err := s.ensureAnchor(id); err != nil {
+		return err
 	}
 	s.hold = id
 	return nil
 }
 
-func holdSessionID(id string) bool {
-	if len(id) < 2 || id[0] != '$' {
-		return false
+// findHold returns the id of the session named name, "" when there is none, and
+// refuses one stamped for another project. The = prefix makes the name exact.
+func (s *viewState) findHold(name string) (string, error) {
+	stdout, _, err := s.r.Run(s.ctx, []string{"tmux", "display-message", "-p", "-t", "=" + name, "#{session_id}|#{@og_project_hold}"})
+	if err == nil {
+		id, stamp, _ := strings.Cut(strings.TrimSpace(stdout), "|")
+		if !isSessionID(id) {
+			return "", fmt.Errorf("hold session id %q", id)
+		}
+		if stamp != "" && stamp != s.key {
+			return "", fmt.Errorf("%s: belongs to another project", name)
+		}
+		return id, nil
 	}
-	for _, c := range id[1:] {
-		if c < '0' || c > '9' {
+	return "", nil
+}
+
+// ensureAnchor stamps the window that keeps the holding session alive: an
+// existing anchor, else a mirror-free window named hold, else a new one.
+func (s *viewState) ensureAnchor(id string) error {
+	stdout, stderr, err := s.r.Run(s.ctx, []string{"tmux", "list-windows", "-t", id, "-F", "#{window_id}|#{@bridge_host}|#{@og_hold_anchor}|#{window_name}"})
+	if err != nil {
+		return runErr(stderr, err)
+	}
+	anchor := ""
+	for line := range strings.SplitSeq(stdout, "\n") {
+		f := strings.SplitN(strings.TrimSpace(line), "|", 4)
+		if len(f) < 4 {
+			continue
+		}
+		if f[2] != "" {
+			return nil
+		}
+		if anchor == "" && f[1] == "" && f[3] == "hold" {
+			anchor = f[0]
+		}
+	}
+	if anchor == "" {
+		stdout, stderr, err := s.r.Run(s.ctx, []string{"tmux", "new-window", "-d", "-P", "-F", "#{window_id}", "-t", id + ":", "-n", "hold", "tail", "-f", "/dev/null"})
+		if err != nil {
+			return runErr(stderr, err)
+		}
+		anchor = strings.TrimSpace(stdout)
+	}
+	if anchor == "" {
+		return errors.New("hold session has no anchor window")
+	}
+	if _, stderr, err := s.r.Run(s.ctx, []string{"tmux", "set-option", "-w", "-t", anchor, "@og_hold_anchor", "1"}); err != nil {
+		return runErr(stderr, err)
+	}
+	return nil
+}
+
+func (s *viewState) writeMarked() error {
+	if s.allMarked() {
+		return s.setOption("@og_view_hosts", "")
+	}
+	return s.setOption("@og_view_hosts", formatMarked(s.hosts, s.marked))
+}
+
+func (s *viewState) allMarked() bool {
+	for _, h := range s.hosts {
+		if !s.marked[h] {
 			return false
 		}
 	}
 	return true
-}
-
-func (s *viewState) writeMarked() error {
-	return s.setOption("@og_view_hosts", formatMarked(s.hosts, s.marked))
 }
 
 func (s *viewState) setOption(name, value string) error {
