@@ -38,11 +38,15 @@ set -- "${pos[@]}"
 # the bridge daemon forces a reflow of its mirror session from outside any
 # client, where an untargeted #{client_width} expands to nothing.
 SESSION=${1:-$(tmux display-message -p '#{session_name}')}
-# A bare numeric session name (tmux's default) is a window or pane index to a
-# pane-target command whose job carries a pane context (TMUX_PANE), so every
-# `-t "$SESSION"` below would act on the job's current session. The colon forces
-# session resolution (#1510). The lock and debounce files key on the bare name.
-[[ $SESSION =~ ^[0-9]+$ ]] && SESSION+=":"
+# A bare name given to a pane-target command (display-message -t, set -t) is
+# looked up in the job's current (most recently active) session first, as a
+# pane, then a window index, exact name, unique prefix or glob, and only then as
+# a session name, with or without TMUX_PANE. The window-unlinked hook passes the
+# session that lost the window, which is not the current one. The trailing colon
+# forces session resolution for every `-t "$SESSION"` below (#1510); `$N` ids
+# and `name:` forms are already session targets. The lock and debounce files key
+# on the bare name.
+[[ $SESSION == *:* || $SESSION == \$* ]] || SESSION+=":"
 SESSION_KEY=${SESSION%:}
 WIDTH=${2:-$(tmux display-message -t "$SESSION" -p '#{client_width}')}
 MAX_ICONS=@MAX_ICONS@

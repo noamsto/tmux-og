@@ -59,9 +59,10 @@ external tmux-remux `window-unlinked[99]` hooks.
   Review round 1 added: the `[0]` gate is now true only for a live, non-held hook
   session (`#{S:#{?#{==:#{session_id},#{hook_session}},#{?#{||:#{@og_view_batch},#{@og_project_hold}},,1},}}`,
   no `!:`), so a destroyed session forks nothing; `tmux-reflow-windows` appends
-  `:` to a purely numeric session (a hook job with `TMUX_PANE` otherwise resolves
-  a bare `-t 1` as a window index of its own session) and keys the lock and
-  debounce files on the bare name; the numeric-session regression test lives in
+  `:` to every session name (a bare name is resolved against the job's current
+  session as a pane/window target before it is tried as a session, so session `1`
+  or `dev` hit a window of the attached session) and keys the lock and
+  debounce files on the bare name; the regression test lives in
   `tests/project-view-hooks.bats`, and the `projects-view-conf-assertions` terms
   are exact spellings (`hook_session` is a prefix of `hook_session_name`).
   A reflow regression test through a real PTY client was tried and dropped: with
