@@ -13,6 +13,7 @@ import (
 	"os/signal"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/noamsto/tmux-og/picker/project"
 )
@@ -149,20 +150,24 @@ func withSignalCancel(fn func(context.Context) error, die func(syscall.Signal)) 
 	cancel()
 	<-stopped
 	signal.Stop(sig)
+	var s os.Signal
 	select {
-	case s := <-got:
-		if ss, ok := s.(syscall.Signal); ok {
-			die(ss)
-		}
+	case s = <-got:
+	case s = <-sig:
 	default:
+	}
+	if ss, ok := s.(syscall.Signal); ok {
+		die(ss)
 	}
 	return err
 }
 
 // killSelf re-raises sig under its default disposition so the exit status reflects the signal.
+// kill is asynchronous, so the sleep lets the signal land; the 128+sig exit is only a fallback.
 func killSelf(sig syscall.Signal) {
 	signal.Reset(sig)
 	_ = syscall.Kill(os.Getpid(), sig)
+	time.Sleep(time.Second)
 	os.Exit(128 + int(sig))
 }
 
