@@ -1212,6 +1212,9 @@ func (c *ctlState) parseCtl(argv []string, sess string) (ctlRequest, error) {
 		req.probePane = pane
 	}
 	if v.localLayout {
+		if len(args) != 1 {
+			return ctlRequest{}, fmt.Errorf("%s wants a layout argument", name)
+		}
 		L, err := tiledArg(args[0])
 		if err != nil {
 			return ctlRequest{}, err
