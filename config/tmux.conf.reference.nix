@@ -1411,6 +1411,7 @@
           "@og-backfill-tick"
           "@og-usage-tick"
           "@og-sweep-tick"
+          "@og-view-batch-tick"
           "@og-res-tick"
           "@og-project-tick"
         ];
@@ -1452,7 +1453,11 @@
           ++ [(setHook "@og-res-tick" 5 "${picker-session-res-bin} --tick")]
           # Unconditional: the command is a no-op without a registry, hub
           # session or cached host. A minute, not 5 s: it can ssh to remote hosts.
-          ++ [(setHook "@og-project-tick" 60 "${script.og-project}/bin/og-project refresh --tick")];
+          ++ [(setHook "@og-project-tick" 60 "${script.og-project}/bin/og-project refresh --tick")]
+          # Gated in the monitor format itself: empty (silent, zero cost) unless
+          # some session carries @og_view_batch, then it ticks every 5 s. Not the
+          # plain tick shape, so it has its own literal.
+          ++ ["set-hook -g -B '@og-view-batch-tick::#{?#{S:#{?@og_view_batch,x,}},#{e|/|:#{T:@og_tick},5},}' 'run-shell -b \"OG_TICK_SWEEP=view-batch ${script.tmux-update-icons}/bin/tmux-update-icons\"'"];
         body = esc (lib.concatStringsSep " \\; " (clears ++ setters));
       in ''
         # -B needs tmux 3.8+, probed against the LIVE server (#407) since a
@@ -1514,7 +1519,9 @@
     # fires on every switch but is a win_count:WIDTH cache hit that exits before
     # the lock, so it stays synchronous.
     set-hook -g after-new-window        'run-shell -b "${script.tmux-reflow-windows}/bin/tmux-reflow-windows #{qs:session_name} #{q:client_width}"'
-    set-hook -g window-unlinked         'run-shell -b "${script.tmux-reflow-windows}/bin/tmux-reflow-windows #{qs:session_name} #{q:client_width}"'
+    # window-unlinked fires with the fallback session as context, so the gate reads
+    # hook_session (the session the window left): a view batch or a holding session skips the reflow.
+    set-hook -g window-unlinked         { if -F '#{!:#{S:#{?#{==:#{session_id},#{hook_session}},#{?#{||:#{@og_view_batch},#{@og_project_hold}},x,},}}}' { run-shell -b "${script.tmux-reflow-windows}/bin/tmux-reflow-windows #{qs:session_name} #{q:client_width}" } }
     set-hook -g session-window-changed  'run-shell "${script.tmux-reflow-windows}/bin/tmux-reflow-windows #{qs:session_name} #{q:client_width}"'
     # client-resized fires on every step of a terminal drag; each distinct width
     # is a cache miss → full O(N) recompute. Background it (-b, off the server's
@@ -1687,6 +1694,9 @@
     # break-pane fires window-layout-changed only in the source window, which no longer holds the moved pane; the new window gets window-linked.
     set-hook -g window-layout-changed[60] { if -F '#{||:#{P:#{?#{&&:#{pane_floating_flag},#{!:#{@og_float_stamped}}},x,}},#{P:#{?#{&&:#{!:#{pane_floating_flag}},#{@og_float_stamped}},x,}}}' { run-shell -C "#{P:#{?#{&&:#{pane_floating_flag},#{!:#{@og_float_stamped}}},set -p -t #{pane_id} @og_float_stamped 1 \; set -p -t #{pane_id} pane-border-style '##{E:@og_float_style#}' \; set -p -t #{pane_id} pane-active-border-style '##{E:@og_float_astyle#}' \; #{?pane_modal_flag,,set -p -t #{pane_id} pane-border-format '##{E:@og_float_fmt#}' \; },}#{?#{&&:#{!:#{pane_floating_flag}},#{@og_float_stamped}},set -pu -t #{pane_id} @og_float_stamped \; set -pu -t #{pane_id} pane-border-style \; set -pu -t #{pane_id} pane-active-border-style \; set -pu -t #{pane_id} pane-border-format \; ,}}" } }
     set-hook -g window-linked[60] { if -F '#{||:#{P:#{?#{&&:#{pane_floating_flag},#{!:#{@og_float_stamped}}},x,}},#{P:#{?#{&&:#{!:#{pane_floating_flag}},#{@og_float_stamped}},x,}}}' { run-shell -C "#{P:#{?#{&&:#{pane_floating_flag},#{!:#{@og_float_stamped}}},set -p -t #{pane_id} @og_float_stamped 1 \; set -p -t #{pane_id} pane-border-style '##{E:@og_float_style#}' \; set -p -t #{pane_id} pane-active-border-style '##{E:@og_float_astyle#}' \; #{?pane_modal_flag,,set -p -t #{pane_id} pane-border-format '##{E:@og_float_fmt#}' \; },}#{?#{&&:#{!:#{pane_floating_flag}},#{@og_float_stamped}},set -pu -t #{pane_id} @og_float_stamped \; set -pu -t #{pane_id} pane-border-style \; set -pu -t #{pane_id} pane-active-border-style \; set -pu -t #{pane_id} pane-border-format \; ,}}" } }
+    # Hide hook: a stamped mirror of a hidden host linking into a project hub moves to its holding
+    # session in the hook itself (native, no fork); with no holding session, `og project view sync` recreates it.
+    set-hook -g window-linked[70] { if -F '#{&&:#{&&:#{&&:#{@og_project},#{@bridge_host}},#{&&:#{!:#{@og_omni}},#{==:#{@bridge_scope},stamp}}},#{&&:#{@og_view_hosts},#{!:#{m:* #{@bridge_host} *, #{@og_view_hosts} }}}}' { if -F '#{S:#{?#{==:#{@og_hold_hub},#{hook_session}},x,}}' { run-shell -C "move-window -d -s #{hook_window} -t #{S:#{?#{==:#{@og_hold_hub},#{hook_session}},#{session_id},}}:" } { run-shell -b "TMUX_PANE=#{q:pane_id} ${script.og-project}/bin/og-project view sync >/dev/null 2>&1 || tmux display-message 'og project: view sync failed, run og project view sync'" } } }
 
     # Tag every newly-created window as a worktree window from its cwd — at
     # creation, regardless of creator or CLAUDECODE (issue #95). new-session
@@ -1760,6 +1770,9 @@
     # expand to *nothing* (not an empty word), so a bare @window_has_agent would
     # vanish and shift @bridge_win into its slot.
     set-hook -g pane-shell-prompt 'run-shell -b "${script.tmux-shell-prompt}/bin/tmux-shell-prompt #{q:hook_pane} #{qs:pane_current_command} #{qs:session_name} #{q:window_id} #{?#{@window_has_agent},1,0} #{?#{@bridge_win},1,0}"'
+
+    # A holding session dies with its hub (a hidden mirror is linked nowhere else)
+    set-hook -g session-closed[97] { if -F '#{S:#{?#{==:#{@og_hold_hub},#{hook_session}},x,}}' { run-shell -C "#{S:#{?#{==:#{@og_hold_hub},#{hook_session}},kill-session -t #{session_id} \; ,}}" } }
 
     # A scratchpad dies with its parent session ([99] is tmux-remux's capture-event)
     set-hook -g session-closed[98] 'run-shell -b "tmux kill-session -t =scratch-#{qs:hook_session_name} 2>/dev/null || true"'

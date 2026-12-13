@@ -421,6 +421,28 @@ arm_agent_detect() {
 	return 0
 }
 
+# Clears a stranded @og_view_batch (set by `og project view` around a move
+# batch, which suppresses window-unlinked reflows): a flag that is non-numeric
+# or older than 10 s means its writer died. The compare-and-clear leaves a newer
+# batch's flag alone. Driven by the gated @og-view-batch-tick monitor.
+expire_view_batch() {
+	local id val name
+	while IFS='|' read -r id val name; do
+		[[ -n $id ]] || continue
+		if [[ $val =~ ^[0-9]+$ ]]; then
+			((CLAUDE_NOW - val > 10)) || continue
+			tmux if -F -t "$id" "#{==:#{@og_view_batch},$val}" \
+				"set-option -u -t '$id' @og_view_batch"
+		else
+			tmux set-option -u -t "$id" @og_view_batch
+		fi
+		[[ $REFLOW_BIN != @* ]] || continue
+		"$REFLOW_BIN" "$name" --force >/dev/null 2>&1 &
+		disown 2>/dev/null || true
+	done < <(tmux list-sessions -f '#{@og_view_batch}' \
+		-F '#{session_id}|#{@og_view_batch}|#{session_name}' 2>/dev/null)
+}
+
 main() {
 	# Driven by the @og-sweep-tick monitor hook, so a control-only host still
 	# arms. Dispatched on an environment variable rather than argv because
@@ -433,6 +455,10 @@ main() {
 	# caller; see the reap's own comment for why a client-independent timer must
 	# not delete from CLAUDE_STATUS_DIR.
 	if [[ -n ${OG_TICK_SWEEP:-} ]]; then
+		if [[ $OG_TICK_SWEEP == view-batch ]]; then
+			expire_view_batch
+			return 0
+		fi
 		arm_agent_detect force
 		return 0
 	fi

@@ -116,6 +116,7 @@ var tickHookNames = []string{
 	"@og-backfill-tick",
 	"@og-usage-tick",
 	"@og-sweep-tick",
+	"@og-view-batch-tick",
 	"@og-res-tick",
 	"@og-project-tick",
 }
@@ -165,6 +166,11 @@ func tickHookIfShell(cfg *config.Config, p *paths.Paths) string {
 	// Unconditional: the command is a no-op without a registry, hub session or
 	// cached host. A minute, not 5 s: it can ssh to remote hosts.
 	parts = append(parts, setHook("@og-project-tick", 60, p.Scripts["og-project"]+" refresh --tick"))
+	// Gated in the monitor format itself: the format is empty (monitor silent,
+	// zero cost) unless some session carries @og_view_batch, then it ticks
+	// every 5 s. The spec is not the plain tick() shape, so it has its own
+	// literal.
+	parts = append(parts, fmt.Sprintf(`set-hook -g -B '@og-view-batch-tick::#{?#{S:#{?@og_view_batch,x,}},#{e|/|:#{T:@og_tick},5},}' 'run-shell -b "OG_TICK_SWEEP=view-batch %s"'`, p.Scripts["tmux-update-icons"]))
 
 	body := strings.ReplaceAll(strings.Join(parts, " \\; "), `"`, `\"`)
 	return fmt.Sprintf(`if-shell "tmux list-commands set-hook | grep -q -- -B" "%s" "display-message 'tmux-og: tmux predates 3.8 -B session monitors -- PR/backfill polling and the agent sweep only run while a real client has this session attached, and remote session resources are not stamped at all, and project snapshots are not refreshed'"`, body)
