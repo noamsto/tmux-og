@@ -92,8 +92,8 @@ teardown() {
 		rm -rf "$SCRATCH_DIR"
 	fi
 	[ -n "${ISOLATE_DIR:-}" ] || return 0
-	# scratch_start put its shim dir on PATH for this whole shell and the branch
-	# above just deleted it, so a bare `tmux` here would not resolve.
+	# scratch_start leaves its shim dir first on PATH for this whole shell, so a
+	# bare `tmux` here may not resolve.
 	TMUX_TMPDIR="$ISOLATE_DIR" "${REAL_TMUX:-tmux}" kill-server 2>/dev/null || true
 	rm -rf "$ISOLATE_DIR"
 }
