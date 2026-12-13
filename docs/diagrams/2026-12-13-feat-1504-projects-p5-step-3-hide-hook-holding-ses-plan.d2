@@ -1,0 +1,27 @@
+direction: down
+
+view: "og project view\nlock → ensureHold →\n@og_view_hosts → batch flag → moves" {style.stroke: "#40a02b"}
+daemon: "bridge daemon\ncreateMirrorWindow" {shape: rectangle}
+
+hub: "hub session\n@og_project, @og_view_hosts\n@og_view_batch while moving" {
+  linked: "window-linked[70]\nzero-fork gate (NEW)" {style.stroke: "#40a02b"}
+}
+hold: "og-hold-<hash>\n@og_project_hold, @og_hold_hub\nanchor 'hold'" {
+  hidden: "hidden mirrors"
+}
+
+sync: "og project view sync\n(fallback, NEW)" {style.stroke: "#40a02b"}
+unlinked: "window-unlinked\nskip in batch / hold (NEW)" {style.stroke: "#40a02b"}
+closed: "session-closed[97]\nkills the hold (NEW)" {style.stroke: "#40a02b"}
+tick: "@og-view-batch-tick\nexpires stale flag (NEW)" {style.stroke: "#40a02b"}
+pickers: "pickers + remote probe\nskip @og_project_hold (NEW)" {style.stroke: "#40a02b"}
+
+daemon -> hub.linked: "new window"
+hub.linked -> hold.hidden: "move-window (hold exists)"
+hub.linked -> sync: "hold missing"
+sync -> hold: "recreate / adopt"
+view -> hold.hidden: "hide / show"
+view -> unlinked: "1 forced reflow"
+closed -> hold: "on hub death"
+tick -> hub: "clear + reflow"
+pickers -> hold: "hidden"
