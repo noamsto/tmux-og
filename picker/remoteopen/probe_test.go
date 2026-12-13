@@ -175,6 +175,17 @@ func TestRealProbeSkipsProjectSessions(t *testing.T) {
 	}
 }
 
+func TestRealProbeSkipsHoldingSession(t *testing.T) {
+	pr := runRealProbe(t, func(tmux func(args ...string)) {
+		tmux("new-session", "-d", "-s", "aaa")
+		tmux("set-option", "-t", "aaa", "@og_project_hold", "1")
+		tmux("new-session", "-d", "-s", "bbb")
+	})
+	if pr.Sess != "bbb" {
+		t.Fatalf("sess=%q want bbb", pr.Sess)
+	}
+}
+
 func TestRealProbeFallsBackToProjectSession(t *testing.T) {
 	pr := runRealProbe(t, func(tmux func(args ...string)) {
 		tmux("new-session", "-d", "-s", "aaa")

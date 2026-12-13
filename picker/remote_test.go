@@ -1626,6 +1626,8 @@ func TestRemoteSessionRowsHideProjectSessions(t *testing.T) {
 	tm("set-option", "-t", "leaf", "@og_project_leaf", "github.com/o/r")
 	tm("new-session", "-d", "-s", "hub")
 	tm("set-option", "-t", "hub", "@og_project", "github.com/o/r")
+	tm("new-session", "-d", "-s", "held")
+	tm("set-option", "-t", "held", "@og_project_hold", "1")
 
 	out, err := exec.Command("tmux", "list-sessions", "-F", remoteSessionRowsFormat).CombinedOutput() //nolint:gosec // G204: fixed binary, test-controlled argv
 	if err != nil {

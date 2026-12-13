@@ -3,6 +3,7 @@ package main
 import (
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -13,14 +14,52 @@ import (
 	"github.com/noamsto/tmux-og/picker/palette"
 )
 
-func TestCollectorArgvCarriesNotModalFilter(t *testing.T) {
+func TestCollectorArgvCarriesRowFilter(t *testing.T) {
 	for name, argv := range map[string][]string{
 		"panesSnapshotArgv": panesSnapshotArgv(),
 		"windowsArgv":       windowsArgv(),
 	} {
 		i := slices.Index(argv, "-f")
-		if i == -1 || i+1 >= len(argv) || argv[i+1] != notModalFilter {
-			t.Fatalf("%s = %v, want -f %q", name, argv, notModalFilter)
+		if i == -1 || i+1 >= len(argv) || argv[i+1] != rowFilter {
+			t.Fatalf("%s = %v, want -f %q", name, argv, rowFilter)
+		}
+	}
+}
+
+// A session stamped @og_project_hold yields no row from either collector argv;
+// an ordinary session still does.
+func TestCollectorArgvHidesHoldingSession(t *testing.T) {
+	if _, err := exec.LookPath("tmux"); err != nil {
+		t.Skip("tmux is not available")
+	}
+	dir, err := os.MkdirTemp("/tmp", "og-hold-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	t.Setenv("TMUX_TMPDIR", dir)
+	t.Setenv("TMUX", "")
+	tm := func(args ...string) {
+		t.Helper()
+		if out, err := exec.Command("tmux", args...).CombinedOutput(); err != nil { //nolint:gosec // G204: fixed binary, test-controlled argv
+			t.Fatalf("tmux %v: %v\n%s", args, err, out)
+		}
+	}
+	tm("-f", "/dev/null", "new-session", "-d", "-s", "plain")
+	t.Cleanup(func() { _ = exec.Command("tmux", "kill-server").Run() })
+	tm("new-session", "-d", "-s", "held")
+	tm("set-option", "-t", "held", "@og_project_hold", "1")
+
+	for name, argv := range map[string][]string{
+		"panesSnapshotArgv": append(panesSnapshotArgv()[:4:4], "-F", "#{session_name}"),
+		"windowsArgv":       append(windowsArgv()[:4:4], "-F", "#{session_name}"),
+	} {
+		out, err := exec.Command("tmux", argv...).CombinedOutput() //nolint:gosec // G204: fixed binary, test-controlled argv
+		if err != nil {
+			t.Fatalf("%s: tmux %v: %v\n%s", name, argv, err, out)
+		}
+		if got := strings.TrimSpace(string(out)); got != "plain" {
+			t.Errorf("%s rows = %q, want exactly [plain]", name, got)
 		}
 	}
 }
