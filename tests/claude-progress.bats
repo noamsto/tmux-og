@@ -5,6 +5,12 @@ load helper
 setup() {
 	export CLAUDE_STATUS_DIR="$BATS_TEST_TMPDIR/claude-status"
 	unset TMUX TMUX_PANE
+	# Every tmux call this file makes, the script's included, stays on a private
+	# socket dir; /tmp keeps the AF_UNIX socket path short.
+	ISOLATE_DIR=$(mktemp -d /tmp/og.XXXXXX)
+	export TMUX_TMPDIR="$ISOLATE_DIR"
+	export XDG_DATA_HOME="$ISOLATE_DIR/data"
+	mkdir -p "$XDG_DATA_HOME"
 	export PROGRESS_LOG="$BATS_TEST_TMPDIR/progress.log"
 	: >"$PROGRESS_LOG"
 
@@ -44,6 +50,20 @@ EOF
 	[ ! -e "$CLAUDE_STATUS_DIR/panes/7" ]
 }
 
+@test "csu: every tmux call stays inside the test's TMUX_TMPDIR" {
+	local shim="$BATS_TEST_TMPDIR/shim" log="$BATS_TEST_TMPDIR/tmux-calls.log"
+	mkdir -p "$shim"
+	# shellcheck disable=SC2016  # the shim body is literal: it expands ${TMUX_TMPDIR} there
+	printf '#!%s\nprintf "%%s\\n" "${TMUX_TMPDIR:-<unset>}" >>"%s"\nexit 1\n' \
+		"$(command -v bash)" "$log" >"$shim/tmux"
+	chmod +x "$shim/tmux"
+	PATH="$shim:$PATH" bash "$CSU" processing --pane %7
+	[ -s "$log" ]
+	while IFS= read -r dir; do
+		[ "$dir" = "$ISOLATE_DIR" ]
+	done <"$log"
+}
+
 # Real emitter against a scratch tmux. A PATH shim routes the library's bare
 # `tmux` at this test's -L socket; TMUX_TMPDIR is short because of the
 # AF_UNIX path limit.
@@ -67,9 +87,15 @@ scratch_start() {
 }
 
 teardown() {
-	[ -n "${SCRATCH_DIR:-}" ] || return 0
-	"$REAL_TMUX" -L probe kill-server 2>/dev/null || true
-	rm -rf "$SCRATCH_DIR"
+	if [ -n "${SCRATCH_DIR:-}" ]; then
+		"$REAL_TMUX" -L probe kill-server 2>/dev/null || true
+		rm -rf "$SCRATCH_DIR"
+	fi
+	[ -n "${ISOLATE_DIR:-}" ] || return 0
+	# scratch_start leaves its shim dir first on PATH for this whole shell, so a
+	# bare `tmux` here may not resolve.
+	TMUX_TMPDIR="$ISOLATE_DIR" "${REAL_TMUX:-tmux}" kill-server 2>/dev/null || true
+	rm -rf "$ISOLATE_DIR"
 }
 
 # pane_fmt FORMAT WANT: poll, tmux parses pane output asynchronously.
