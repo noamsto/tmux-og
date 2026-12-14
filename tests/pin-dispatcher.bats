@@ -59,9 +59,9 @@ wait_for() {
 	done
 }
 
-# settle -- the hook and sweep jobs that are direct children of the server have
-# exited. The foreground run-shell queues behind the hooks' run-shell -b items,
-# so every earlier job is spawned (and visible to ps) before the poll starts.
+# settle -- the hook and sweep jobs in the server's process group have exited.
+# The foreground run-shell queues behind the hooks' run-shell -b items, so every
+# earlier job is spawned (and visible to ps) before the poll starts.
 settle() {
 	local pid
 	pid="$(tm display-message -p '#{pid}')"
@@ -70,11 +70,13 @@ settle() {
 }
 # -ww: BSD ps cuts piped lines at 79 columns, hiding the script name behind the
 # interpreter's store path. Requiring the server's own row makes a failed ps a
-# timeout instead of a false "settled".
+# timeout instead of a false "settled". Jobs are matched by pgid, not ppid: the
+# sweep spawns them with & disown, so they are re-parented to 1 while staying in
+# the server's process group.
 jobs_done() {
 	local out
-	out="$(ps -A -ww -o pid= -o ppid= -o args=)" || return 2
-	awk -v pid="$1" '$1 == pid { seen = 1 } $2 == pid && /tmux-(pin-dispatcher|group-windows|update-icons)/ { busy = 1 } END { exit !(seen && !busy) }' <<<"$out"
+	out="$(ps -A -ww -o pid= -o ppid= -o pgid= -o args=)" || return 2
+	awk -v pid="$1" '$1 == pid { seen = 1 } $1 != pid && $3 == pid && /tmux-(pin-dispatcher|group-windows|update-icons)/ { busy = 1 } END { exit !(seen && !busy) }' <<<"$out"
 }
 
 # first_is WINDOW-ID -- the window at the session's base-index is WINDOW-ID.
