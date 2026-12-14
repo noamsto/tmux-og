@@ -8,13 +8,11 @@ import (
 )
 
 const (
-	// hostBarOpt is the hub option the status line's #{E:@og_hostbar} expands.
 	hostBarOpt = "@og_hostbar"
 	// hubListFormat is one row per session; a session without @og_project is no hub.
 	hubListFormat = "#{session_id}|#{@og_project}|#{@og_view_hosts}|#{@og_active_host}"
 )
 
-// barChip is one host's chip.
 type barChip struct {
 	host        string
 	hidden      bool
@@ -75,14 +73,12 @@ func hostUnreachable(host string) bool {
 	return ok && (hc.Offline || hc.State != CacheOK)
 }
 
-// stampBar writes the hub's chip string from the state the operation left.
 func (s *viewState) stampBar() error {
 	return s.setOption(hostBarOpt, HostBar(s.hosts, s.marked, s.active, hostUnreachable))
 }
 
-// StampBars stamps @og_hostbar on every project hub from the live view options
-// and the snapshot cache: the snapshot tick and a config reload call it, so a
-// changed host list or reachability shows without a view operation.
+// StampBars stamps @og_hostbar on every project hub, so a changed host list or
+// reachability shows without a view operation.
 func StampBars(ctx context.Context, r ScriptRunner, cfg Config) error {
 	stdout, stderr, err := r.Run(ctx, []string{"tmux", "list-sessions", "-F", hubListFormat})
 	if err != nil {
@@ -121,7 +117,6 @@ func StampBars(ctx context.Context, r ScriptRunner, cfg Config) error {
 	return nil
 }
 
-// barVerb is `og project view bar`.
 func barVerb(ctx context.Context, stderr io.Writer, r ScriptRunner) int {
 	cfg, err := LoadConfig()
 	if err != nil {
