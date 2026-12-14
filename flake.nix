@@ -480,6 +480,7 @@
               nilaway
               pkgs.bats
               pkgs.jq
+              (mkTmux pkgs)
             ];
         };
 
