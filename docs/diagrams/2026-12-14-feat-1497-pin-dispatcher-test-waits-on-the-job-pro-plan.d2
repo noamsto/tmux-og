@@ -1,0 +1,17 @@
+direction: down
+classes: {
+  good: {style: {stroke: "#2E7D32"; stroke-width: 2}}
+}
+
+wait: "wait_for 10\n(unchanged)"
+jobs: "jobs_done\nps -A: pid, pgid, args" {class: good}
+server: "tmux -L pd server\n(row reports the pgid)"
+sweep: "tmux-update-icons\nsweep job"
+pin: "tmux-pin-dispatcher\nspawned + disowned"
+settled: "settle returns\nonce the matched jobs\nin the group drained" {class: good}
+
+wait -> jobs: "polls every 0.1s"
+jobs -> server: "pgid == the server row's pgid,\nserver row excluded"
+server -> sweep: "run-shell -b"
+sweep -> pin: "& disown"
+pin -> jobs: "same pgid after\nre-parenting"

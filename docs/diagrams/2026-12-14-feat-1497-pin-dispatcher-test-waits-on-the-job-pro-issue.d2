@@ -1,0 +1,18 @@
+direction: down
+classes: {
+  warn: {style: {stroke: "#C62828"; stroke-width: 2}}
+  good: {style: {stroke: "#2E7D32"; stroke-width: 2}}
+}
+
+wait: "wait_for 10"
+jobs: "jobs_done\nps -A: pid, ppid, args"
+server: "tmux -L pd server\n(pid)"
+sweep: "tmux-update-icons\nsweep job"
+pin: "tmux-pin-dispatcher\nspawned + disowned" {class: warn}
+settled: "settle returns\npin still running" {class: warn}
+
+wait -> jobs: "polls every 0.1s"
+jobs -> server: "matches ppid == pid"
+server -> sweep: "run-shell -b"
+sweep -> pin: "& disown"
+jobs -> settled: "re-parented pin\nnever matches"
