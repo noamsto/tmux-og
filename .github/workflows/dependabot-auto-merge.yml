@@ -1,9 +1,13 @@
 name: Dependabot auto-merge
 
-# pull_request_target: Dependabot's pull_request runs cannot read Actions secrets.
-# Nothing from the PR is checked out or run here; the shared workflow only reads
-# PR metadata and merges, so the App token it mints never touches PR code.
-on: pull_request_target
+# workflow_run on CI: Dependabot's pull_request runs cannot read Actions secrets,
+# and a workflow_run run can. The default-branch copy of this file runs, nothing
+# from the PR is checked out or run, and the shared workflow only acts on a
+# same-repo Dependabot PR whose CI run succeeded on the PR's exact head SHA.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
 
 permissions:
   contents: read
@@ -11,7 +15,7 @@ permissions:
 
 jobs:
   auto-merge:
-    uses: noamsto/.github/.github/workflows/dependabot-auto-merge.yml@v1
+    uses: noamsto/.github/.github/workflows/dependabot-auto-merge.yml@v2
     with:
       app-client-id: ${{ vars.BUMP_APP_CLIENT_ID }}
     secrets:
