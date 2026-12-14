@@ -63,6 +63,9 @@ type Data struct {
 	// CrewRepoTag is spliced into status-format[1] after the mirror host badge.
 	CrewRepoTag string
 
+	// HostBar opens status-format[0]: a hub's chip string, empty elsewhere.
+	HostBar string
+
 	// SideStatusBlock is the %if-gated side-status block, no trailing newline.
 	SideStatusBlock string
 
@@ -116,6 +119,7 @@ func Build(cfg *config.Config, p *paths.Paths) Data {
 		EnrichIconsDoubled: enrichIconsDoubled(cfg),
 		BridgeOpt:          bridgeOpts(),
 		CrewRepoTag:        crewRepoTag,
+		HostBar:            hostBarFormat,
 		SideStatusBlock:    SideStatusBlock(cfg),
 		TickHookIfShell:    tickHookIfShell(cfg, p),
 		CarouselHooks:      carouselHooks(p),

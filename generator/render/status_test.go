@@ -233,3 +233,86 @@ func TestCrewRepoTagInStatusFormat(t *testing.T) {
 		t.Fatalf("CrewRepoTag not rendered: %s", out)
 	}
 }
+
+const statusFormat0Head = "set -g status-format[0] \"{{.HostBar}}#{E:@og_icons_job}"
+
+func TestHostBarInStatusFormat0(t *testing.T) {
+	out, err := Execute(writeTemplate(t, statusFormat0Head+"rest\"\n"), Build(&config.Config{}, &paths.Paths{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "set -g status-format[0] \"#{E:@og_hostbar}#{E:@og_icons_job}rest\"\n"
+	if string(out) != want {
+		t.Errorf("rendered %q, want %q", out, want)
+	}
+}
+
+// The checked-in files are not in the generator's sandboxed source: the nix
+// conf-assertions pin the same text there, this reads them when run from the repo.
+func repoFile(t *testing.T, rel string) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("..", "..", rel))
+	if err != nil {
+		t.Skipf("%s not reachable from this source tree: %v", rel, err)
+	}
+	return string(b)
+}
+
+func confLine(t *testing.T, text, prefix string) string {
+	t.Helper()
+	for line := range strings.SplitSeq(text, "\n") {
+		if strings.HasPrefix(line, prefix) {
+			return line
+		}
+	}
+	t.Fatalf("no line starts with %q", prefix)
+	return ""
+}
+
+func TestHostBarInTemplate(t *testing.T) {
+	tmpl := repoFile(t, "config/tmux.conf.tmpl")
+	line := confLine(t, tmpl, "set -g status-format[0] ")
+	if !strings.HasPrefix(line, statusFormat0Head) || strings.Count(line, "{{.HostBar}}") != 1 {
+		t.Errorf("status-format[0] does not open with the host bar then the icons job: %.120s", line)
+	}
+	click := confLine(t, tmpl, "bind -N 'Switch the project host view' -T root MouseDown1Status ")
+	for _, want := range []string{
+		`if -F '#{m:ogh:*,#{mouse_status_range}}'`,
+		`view #{q:mouse_status_range}`,
+		`{ switch-client -t = }`,
+	} {
+		if !strings.Contains(click, want) {
+			t.Errorf("MouseDown1Status missing %q: %s", want, click)
+		}
+	}
+	if cycle := confLine(t, tmpl, "bind -N 'Cycle the project host view' V "); !strings.Contains(cycle, " view cycle") {
+		t.Errorf("prefix + V does not cycle: %s", cycle)
+	}
+}
+
+func TestHostBarFoldedLine(t *testing.T) {
+	script := repoFile(t, "scripts/tmux-reflow-windows.sh")
+	fold := confLine(t, script, "FOLD_FMT=")
+	if !strings.HasPrefix(fold, `FOLD_FMT="#[align=left,bg=#{@thm_bg}]`+hostBarFormat+"#{E:@og_icons_job}") {
+		t.Errorf("folded line does not carry the host bar before the icons job: %.120s", fold)
+	}
+	if fit := confLine(t, script, "FOLD_FIT="); !strings.Contains(fit, "#{w:"+hostBarFormat+"}") {
+		t.Errorf("the right-segment fit gate does not charge the host bar's width: %s", fit)
+	}
+}
+
+// Outside a project hub @og_hostbar is unset: the indirection must expand to
+// nothing, so the line is byte-identical to the one before the host bar.
+func TestHostBarExpandsToNothingWithoutAProject(t *testing.T) {
+	_, run := scratchTmux(t, "hostbar")
+	run("new-session", "-d", "-s", "probe")
+	const rest = "#{session_name}|#{window_index}"
+	want := run("display-message", "-p", "-t", "probe:", rest)
+	if got := run("display-message", "-p", "-t", "probe:", hostBarFormat+rest); got != want {
+		t.Errorf("unset host bar changed the line: %q, want %q", got, want)
+	}
+	run("set-option", "-t", "probe", "@og_hostbar", "#[range=user|ogh:0] local #[norange]")
+	if got := run("display-message", "-p", "-t", "probe:", hostBarFormat+rest); !strings.Contains(got, " local ") {
+		t.Errorf("stamped host bar not expanded: %q", got)
+	}
+}

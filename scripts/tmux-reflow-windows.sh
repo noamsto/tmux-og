@@ -980,8 +980,8 @@ FOLD_OTH="#[nobold] ${FOLD_IDX}#{?${FOLD_MIRROR},#[fg=${FOLD_HC}]#{@icon_remote}
 FOLD_ITEMS="#{W:#{?window_active,${FOLD_CUR},${FOLD_OTH}}}"
 FOLD_RTXT="#{?${FOLD_MIRROR},#{@bridge_host},#{host_short}}"
 FOLD_RIGHT="#[align=right]#{?${FOLD_MIRROR},#[fg=${FOLD_HC}]#{@bridge_host},#[fg=#{@og_c_dim}]#{host_short}} "
-FOLD_FIT="#{e|<=|:#{e|+|:#{e|+|:#{w:${FOLD_ITEMS}},#{w:#{session_name}}},#{e|+|:#{w:#{E:@session_host_marker}},#{e|+|:#{w:${FOLD_RTXT}},13}}},#{client_width}}"
-FOLD_FMT="#[align=left,bg=#{@thm_bg}]#{E:@og_icons_job}#[fg=#{?#{@claude_session_fg},#{@claude_session_fg},#{@thm_mauve}},bold] #{session_name} #[fg=#{@thm_subtext_0},nobold]│ #[list=on]#[list=left-marker]‹#[list=right-marker]›#[list=on]${FOLD_ITEMS}#[nolist]#{?#{@session_host_marker},  #{E:@session_host_marker},}#{?${FOLD_FIT},${FOLD_RIGHT},}"
+FOLD_FIT="#{e|<=|:#{e|+|:#{e|+|:#{w:${FOLD_ITEMS}},#{w:#{session_name}}},#{e|+|:#{w:#{E:@og_hostbar}},#{e|+|:#{w:#{E:@session_host_marker}},#{e|+|:#{w:${FOLD_RTXT}},13}}}},#{client_width}}"
+FOLD_FMT="#[align=left,bg=#{@thm_bg}]#{E:@og_hostbar}#{E:@og_icons_job}#[fg=#{?#{@claude_session_fg},#{@claude_session_fg},#{@thm_mauve}},bold] #{session_name} #[fg=#{@thm_subtext_0},nobold]│ #[list=on]#[list=left-marker]‹#[list=right-marker]›#[list=on]${FOLD_ITEMS}#[nolist]#{?#{@session_host_marker},  #{E:@session_host_marker},}#{?${FOLD_FIT},${FOLD_RIGHT},}"
 if [[ $FOLDED == 1 ]]; then
 	tmux set -t "$SESSION" status-format[0] "$FOLD_FMT"
 elif ((SIDEBAR || (! needs_multiline && current_line == 0))); then

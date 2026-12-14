@@ -104,6 +104,13 @@ const crewRepoColor = "#[fg=#{?#{@window_repo_color},#{E:@window_repo_color},#{@
 const crewRepoTail = "#{?window_active,#[fg=#{@thm_mauve}#,bg=#{@thm_bg}#,bold],#[fg=#{@thm_subtext_0}#,bg=#{@thm_bg}]}"
 const crewRepoTag = "#{?" + crewRepoShown + "," + crewRepoColor + crewRepoName + " " + crewRepoTail + ",}"
 
+// hostBarFormat is the one expansion status-format[0] and the folded line (built in
+// tmux-reflow-windows) carry for the project host bar. The chips live in the hub's
+// @og_hostbar, stamped by `og project view`, so switching a host is an option write:
+// reflow's session-level copies of the line never need re-copying. Unset, as in any
+// session that is no project hub, it expands to nothing and costs no fork.
+const hostBarFormat = "#{E:@og_hostbar}"
+
 // tickHookNames is the CLEAR list, not the set list — the setters below carry
 // their names inline, so the two lists are deliberately different lengths.
 // "@og-usage-tick" has no setter any more: it stays so a reloaded resident

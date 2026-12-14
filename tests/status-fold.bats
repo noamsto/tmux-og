@@ -267,3 +267,9 @@ recapture_until() {
 	[[ $LINE != *‹* && $LINE != *›* ]]
 	[[ $LINE != *" $host" ]]
 }
+
+@test "folded: the host bar leads the line and the list still shows" {
+	tmux set -t S @og_hostbar "#[range=user|ogh:0] hb0 #[norange]#[range=user|ogh:1] [hb1] #[norange]"
+	fold_render 100 3
+	[[ $LINE == *"hb0"*"[hb1]"*"3: lab3"* ]]
+}

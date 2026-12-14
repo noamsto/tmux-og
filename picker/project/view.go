@@ -174,10 +174,13 @@ func moveArgv(target string, sel []viewRow) []string {
 
 // View hides or shows mirrored windows in the current project hub.
 func View(ctx context.Context, stdout, stderr io.Writer, r ScriptRunner, getenv func(string) string, reflow, arg string) int {
+	arg = strings.TrimPrefix(arg, "ogh:") // a chip click hands over its whole range name
 	switch arg {
 	case "--help", "-h":
 		_, _ = fmt.Fprint(stdout, Usage)
 		return 0
+	case "bar":
+		return barVerb(ctx, stderr, r)
 	case "toggle", "only", "all", "cycle", "sync":
 	default:
 		if !viewIndex(arg) {
@@ -191,19 +194,31 @@ func View(ctx context.Context, stdout, stderr io.Writer, r ScriptRunner, getenv 
 	}
 	defer unlock()
 	defer st.endBatch(ctx)
+	code := st.run(stderr, arg)
+	// sync converges windows on the recorded state and changes neither chips nor marks.
+	if arg == "sync" {
+		return code
+	}
+	if err := st.stampBar(); err != nil && code == 0 {
+		return viewFail(stderr, err)
+	}
+	return code
+}
+
+func (s *viewState) run(stderr io.Writer, arg string) int {
 	switch arg {
 	case "toggle":
-		return st.toggle(stderr)
+		return s.toggle(stderr)
 	case "only":
-		return st.only(stderr)
+		return s.only(stderr)
 	case "all":
-		return st.all(stderr)
+		return s.all(stderr)
 	case "cycle":
-		return st.cycle(stderr)
+		return s.cycle(stderr)
 	case "sync":
-		return st.sync(stderr)
+		return s.sync(stderr)
 	default:
-		return st.index(stderr, arg)
+		return s.index(stderr, arg)
 	}
 }
 
@@ -791,6 +806,9 @@ func (s *viewState) setOption(name, value string) error {
 	_, stderr, err := s.r.Run(s.ctx, []string{"tmux", "set-option", "-t", s.hub, name, value})
 	if err != nil {
 		return runErr(stderr, err)
+	}
+	if name == "@og_active_host" {
+		s.active = value
 	}
 	return nil
 }

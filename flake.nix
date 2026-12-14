@@ -2141,6 +2141,7 @@
                 nativeBuildInputs = [pkgs.gnugrep pkgs.gnused pkgs.coreutils];
                 CONF = tmuxConfig.tmuxConf;
                 OG_PROJECT = "${tmuxConfig.script.og-project}/bin/og-project";
+                REFLOW = "${tmuxConfig.script.tmux-reflow-windows}/bin/tmux-reflow-windows";
               } ''
                 sed -e :a -e '/\\$/N; s/\\\n//; ta' "$CONF" >joined
 
@@ -2184,6 +2185,23 @@
 
                 tick="$(grep -F "set-hook -g -B '@og-view-batch-tick::" joined)"
                 has og-view-batch-tick "$tick" @og_view_batch OG_TICK_SWEEP=view-batch
+
+                # The host bar: status-format[0] and the folded line expand the hub's
+                # @og_hostbar, a chip click reaches `og project view <index>` and any
+                # other status click keeps the stock `switch-client -t =`, prefix + V
+                # cycles, and a reload restamps behind a zero-fork @og_project gate.
+                fmt0="$(grep -F 'set -g status-format[0] ' joined)"
+                has status-format[0] "$fmt0" 'status-format[0] "#{E:@og_hostbar}#{E:@og_icons_job}'
+                click="$(grep -F "bind -N 'Switch the project host view' -T root MouseDown1Status " joined)"
+                has MouseDown1Status "$click" "if -F '#{m:ogh:*,#{mouse_status_range}}'" \
+                  'TMUX_PANE=#{q:pane_id} ' 'og-project view #{q:mouse_status_range}' '{ switch-client -t = }'
+                cycle="$(grep -F "bind -N 'Cycle the project host view' V " joined)"
+                has "prefix V" "$cycle" 'TMUX_PANE=#{q:pane_id} ' 'og-project view cycle'
+                restamp="$(grep -F "view bar" joined | grep -F '#{S:#{?#{@og_project},x,}}')"
+                has host-bar-reload-stamp "$restamp" "if -F" 'og-project view bar'
+                fold="$(grep -E '^FOLD_(FMT|FIT)=' "$REFLOW")"
+                has folded-line "$fold" '#[align=left,bg=#{@thm_bg}]#{E:@og_hostbar}#{E:@og_icons_job}' \
+                  '#{w:#{E:@og_hostbar}}'
 
                 # The og-project shim's reflow path is substituted at build time;
                 # its bats suite runs it unsubstituted, so a renamed placeholder
@@ -3018,7 +3036,7 @@
               } ''
                 [ "$(grep -Ec "^bind -N '[^']*' Z \{ set @og_status_autofolded 0 ; set -F @og_status_folded .* ; run-shell -b \".*/tmux-status-fold #\{qs:session_name\} #\{q:client_width\}\" \}" "$CONF")" -eq 1 ]
                 [ "$(grep -c "^set -g @og_icons_job \".*'#{pid}')\"\$" "$CONF")" -eq 1 ]
-                grep -Fq 'set -g status-format[0] "#{E:@og_icons_job}' "$CONF"
+                grep -Fq 'set -g status-format[0] "#{E:@og_hostbar}#{E:@og_icons_job}' "$CONF"
                 # Auto-fold (#1191): one gate on both hooks; a hook that drops
                 # the @og_status_autofolded clause forks on every float-free event.
                 for hook in window-layout-changed session-window-changed; do

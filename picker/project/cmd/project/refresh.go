@@ -42,5 +42,10 @@ func refresh(args []string, _ options, stdout, stderr io.Writer) int {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), refreshTimeout)
 	defer cancel()
-	return project.Refresh(ctx, stdout, stderr, cfg, project.ExecRunner{}, opt)
+	code := project.Refresh(ctx, stdout, stderr, cfg, project.ExecRunner{}, opt)
+	if opt.Tick && len(cfg.Projects) > 0 {
+		// A tick never prints; a failed stamp is retried by the next one.
+		_ = project.StampBars(ctx, project.ExecRunner{}, cfg)
+	}
+	return code
 }
