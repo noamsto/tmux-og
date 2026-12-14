@@ -13,6 +13,8 @@ import (
 // refreshTimeout only guards against a hung probe; each probe carries its own deadline.
 const refreshTimeout = 45 * time.Second
 
+const stampTimeout = 10 * time.Second
+
 func refresh(args []string, _ options, stdout, stderr io.Writer) int {
 	var opt project.RefreshOptions
 	for i := 0; i < len(args); i++ {
@@ -42,5 +44,12 @@ func refresh(args []string, _ options, stdout, stderr io.Writer) int {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), refreshTimeout)
 	defer cancel()
-	return project.Refresh(ctx, stdout, stderr, cfg, project.ExecRunner{}, opt)
+	code := project.Refresh(ctx, stdout, stderr, cfg, project.ExecRunner{}, opt)
+	if opt.Tick && len(cfg.Projects) > 0 {
+		// Own deadline: the probes may have spent ctx. A tick never prints; the next one retries.
+		sctx, stop := context.WithTimeout(context.Background(), stampTimeout)
+		defer stop()
+		_ = project.StampBars(sctx, project.ExecRunner{}, cfg)
+	}
+	return code
 }
