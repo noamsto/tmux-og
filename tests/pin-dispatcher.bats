@@ -82,8 +82,8 @@ jobs_done() {
 	awk -v pid="$1" -v pgid="$2" '$1 == pid { seen = 1 } $1 != pid && $2 == pgid && /tmux-(pin-dispatcher|group-windows|update-icons)/ { busy = 1 } END { exit !(seen && !busy) }' <<<"$out"
 }
 
-# jobs_busy -- jobs_done reports the group still busy. A function, not a bare
-# `! jobs_done` in a test body, which bats discards (shellcheck SC2314).
+# jobs_busy -- jobs_done reports the group still busy, negated for use in tests
+# (a bare `! cmd` in a bats body is discarded: shellcheck SC2314).
 jobs_busy() { ! jobs_done "$@"; }
 
 # first_is WINDOW-ID -- the window at the session's base-index is WINDOW-ID.
@@ -410,8 +410,7 @@ labels() {
 	done
 }
 
-# The helper's discriminating case: nothing else in this file tells the pgid
-# match apart from the old ppid one, so a revert of jobs_done would stay green.
+# The one case here that tells the pgid match apart from a ppid one.
 @test "the settle helper counts a re-parented sweep job as busy" {
 	tm new-session -d -s probe -x 80 -y 24
 	local pid pgid
@@ -425,8 +424,8 @@ labels() {
 	wait_for 10 jobs_done "$pid" "$pgid"
 	printf '#!/bin/sh\nsleep 2\n' >"$SHIM/tmux-pin-dispatcher"
 	chmod +x "$SHIM/tmux-pin-dispatcher"
-	# The sh exits right after backgrounding the job, so by the time it is
-	# asserted only a re-parented job in the server's group can be busy.
+	# The sh exits right after backgrounding the job, so the row jobs_done must
+	# match is the re-parented one.
 	tm run-shell -b "$SHIM/tmux-pin-dispatcher &"
 	sleep 0.2
 	jobs_busy "$pid" "$pgid"
