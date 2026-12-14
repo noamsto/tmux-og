@@ -1519,9 +1519,11 @@
     # fires on every switch but is a win_count:WIDTH cache hit that exits before
     # the lock, so it stays synchronous.
     set-hook -g after-new-window        'run-shell -b "${script.tmux-reflow-windows}/bin/tmux-reflow-windows #{qs:session_name} #{q:client_width}"'
-    # window-unlinked fires with the fallback session as context, so the gate reads
-    # hook_session (the session the window left): a view batch or a holding session skips the reflow.
-    set-hook -g window-unlinked         { if -F '#{!:#{S:#{?#{==:#{session_id},#{hook_session}},#{?#{||:#{@og_view_batch},#{@og_project_hold}},x,},}}}' { run-shell -b "${script.tmux-reflow-windows}/bin/tmux-reflow-windows #{qs:session_name} #{q:client_width}" } }
+    # window-unlinked fires with the fallback session as context, so the gate and the
+    # reflow target read hook_session[_name] (the session the window left). The gate is
+    # true only for a live hook session that is not in a view batch and not a holding
+    # session: a destroyed session is absent from the #{S:} loop, so it forks nothing.
+    set-hook -g window-unlinked         { if -F '#{S:#{?#{==:#{session_id},#{hook_session}},#{?#{||:#{@og_view_batch},#{@og_project_hold}},,1},}}' { run-shell -b "${script.tmux-reflow-windows}/bin/tmux-reflow-windows #{qs:hook_session_name} #{q:client_width}" } }
     set-hook -g session-window-changed  'run-shell "${script.tmux-reflow-windows}/bin/tmux-reflow-windows #{qs:session_name} #{q:client_width}"'
     # client-resized fires on every step of a terminal drag; each distinct width
     # is a cache miss → full O(N) recompute. Background it (-b, off the server's
@@ -1915,10 +1917,11 @@
     # [50], below the clear block: [0]/[10]/[30]/[60] belong to reflow, reconcile
     # and float. The gate is non-empty only while a stamped window is not at
     # base-index, so a settled session forks nothing; swap-window fires none of
-    # the link hooks, hence its own. #{q:session_id}, never a name.
+    # the link hooks, hence its own. #{q:session_id}, never a name; window-unlinked
+    # fires with the fallback session as context, so [50] there reads #{hook_session}.
     set-hook -g after-new-window[50] { if -F '#{W:#{?#{&&:#{@window_dispatcher_role},#{!=:#{window_index},#{base-index}}},x,}}' { run-shell -b "${script.tmux-pin-dispatcher}/bin/tmux-pin-dispatcher #{q:session_id}" } }
     set-hook -g window-linked[50] { if -F '#{W:#{?#{&&:#{@window_dispatcher_role},#{!=:#{window_index},#{base-index}}},x,}}' { run-shell -b "${script.tmux-pin-dispatcher}/bin/tmux-pin-dispatcher #{q:session_id}" } }
-    set-hook -g window-unlinked[50] { if -F '#{||:#{W:#{?#{&&:#{@window_dispatcher_role},#{!=:#{window_index},#{base-index}}},x,}},#{&&:#{@og_disp_session},#{!:#{W:#{?@window_dispatcher_role,x,}}}}}' { run-shell -b "${script.tmux-pin-dispatcher}/bin/tmux-pin-dispatcher #{q:session_id}" } }
+    set-hook -g window-unlinked[50] { if -F '#{S:#{?#{==:#{session_id},#{hook_session}},#{||:#{W:#{?#{&&:#{@window_dispatcher_role},#{!=:#{window_index},#{base-index}}},x,}},#{&&:#{@og_disp_session},#{!:#{W:#{?@window_dispatcher_role,x,}}}}},}}' { run-shell -b "${script.tmux-pin-dispatcher}/bin/tmux-pin-dispatcher #{q:hook_session}" } }
     set-hook -g after-swap-window[50] { if -F '#{W:#{?#{&&:#{@window_dispatcher_role},#{!=:#{window_index},#{base-index}}},x,}}' { run-shell -b "${script.tmux-pin-dispatcher}/bin/tmux-pin-dispatcher #{q:session_id}" } }
 
     ${carouselHooks}

@@ -218,7 +218,9 @@ PARK
 	local gated="$D_REFLOW"
 	[ "$gated" -gt 0 ]
 
-	# Like for like: the pre-change ungated hook on the same server.
+	# The pre-change ungated hook on the same server: it also forks for the
+	# window unlinked by kill-session, whose session is gone, so the live-session
+	# gate runs one job fewer (two job_run lines).
 	local reflow
 	reflow="$(tm show-hooks -g window-unlinked | grep -o '/nix/store/[^ "]*tmux-reflow-windows' | head -n 1)"
 	[ -n "$reflow" ]
@@ -226,7 +228,41 @@ PARK
 	plain_sequence p3 p4
 	[ "$D_SYNC" -eq 0 ]
 	[ "$D_BATCH" -eq 0 ]
-	[ "$D_REFLOW" -eq "$gated" ]
+	[ "$D_REFLOW" -eq $((gated + 2)) ]
+}
+
+# A bare name given to a pane-target command (display-message -t, set -t) is
+# looked up in the job's current session (the one holding TMUX_PANE, else the
+# most recently active) first, as a pane, then as a window index, exact name,
+# unique prefix or glob, and only then as a session name. The window-unlinked
+# reflow passes the session that lost the window, so a background session "1"
+# resolved to window 1 of the current session, and "dev" to its window
+# "dev-tools" (#1510). The script appends ":". TMUX_PANE only makes the current
+# session deterministic for the test.
+@test "the reflow targets the named session, not a window of the job's current session" {
+	start_server
+	local reflow pane name form sid
+	reflow="$(tm show-hooks -g window-unlinked | grep -o '/nix/store/[^ "]*tmux-reflow-windows' | head -n 1)"
+	[ -n "$reflow" ]
+	tm new-session -d -s main -x 100 -y 30
+	tm new-window -d -t main:
+	tm new-window -d -t main:
+	tm rename-window -t main:3 dev-tools
+	pane="$(tm display-message -p -t main: '#{pane_id}')"
+	tm run-shell -t main "TMUX_PANE=$pane $reflow main 80"
+	[[ "$(tm show-options -qv -t main @reflow_key)" == 3:80:* ]]
+	for name in 1 dev; do
+		tm new-session -d -s "$name" -x 100 -y 30
+		tm new-window -d -t "$name:"
+		sid="$(tm display-message -p -t "$name:" '#{session_id}')"
+		for form in "$name" "$name:"; do
+			tm set-option -u -t "$sid" @reflow_key
+			tm set-option -u -t main @reflow_key
+			tm run-shell -t main "TMUX_PANE=$pane $reflow $form 80"
+			[[ "$(tm show-options -qv -t "$sid" @reflow_key)" == 2:80:* ]]
+			[ -z "$(tm show-options -qv -t main @reflow_key)" ]
+		done
+	done
 }
 
 @test "new window of a hidden host goes to the hold" {

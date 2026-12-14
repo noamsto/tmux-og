@@ -1,0 +1,14 @@
+direction: down
+kill: "kill-window -t @N\n(session A loses a window)"
+ctx: "hook job context\nsession_name / session_id = fallback B\nhook_session = A"
+h0: "window-unlinked[0]\nreflow #{qs:session_name}"
+h50: "window-unlinked[50]\ngate #{W:} over B,\npin #{q:session_id}"
+rf: "tmux-reflow-windows B\n(A never reflowed)"
+pin: "tmux-pin-dispatcher B\nA's @og_disp_session\nstamp goes stale"
+num: "bare name in a pane-target\ncommand resolves in the job's\ncurrent session first"
+kill -> ctx
+ctx -> h0
+ctx -> h50
+h0 -> rf
+h50 -> pin
+rf -> num: "once it targets A by name"

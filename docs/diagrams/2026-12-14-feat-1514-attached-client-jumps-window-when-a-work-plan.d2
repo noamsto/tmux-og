@@ -1,0 +1,15 @@
+direction: down
+kill: "kill-window -t @N\n(session A loses a window)"
+ctx: "hook job context\nfallback B, hook_session = A"
+h0: "window-unlinked[0] (changed)\n#{S:} gate: live, unheld A\nreflow #{qs:hook_session_name}"
+h50: "window-unlinked[50] (changed)\n#{S:} gate over A only\npin #{q:hook_session}"
+rf: "tmux-reflow-windows (changed)\nSESSION gets ':' appended\nso it targets A, not a window"
+pin: "tmux-pin-dispatcher A\nstamp cleared with its dispatcher"
+t: "tests (new)\npin-dispatcher.bats, project-view-hooks.bats,\nflake conf assertions"
+kill -> ctx
+ctx -> h0
+ctx -> h50
+h0 -> rf
+h50 -> pin
+t -> rf
+t -> pin
