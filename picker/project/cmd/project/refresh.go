@@ -13,6 +13,9 @@ import (
 // refreshTimeout only guards against a hung probe; each probe carries its own deadline.
 const refreshTimeout = 45 * time.Second
 
+// stampTimeout bounds the host-bar stamp after the probes.
+const stampTimeout = 10 * time.Second
+
 func refresh(args []string, _ options, stdout, stderr io.Writer) int {
 	var opt project.RefreshOptions
 	for i := 0; i < len(args); i++ {
@@ -44,8 +47,12 @@ func refresh(args []string, _ options, stdout, stderr io.Writer) int {
 	defer cancel()
 	code := project.Refresh(ctx, stdout, stderr, cfg, project.ExecRunner{}, opt)
 	if opt.Tick && len(cfg.Projects) > 0 {
-		// A tick never prints; a failed stamp is retried by the next one.
-		_ = project.StampBars(ctx, project.ExecRunner{}, cfg)
+		// Its own deadline: the probes may have spent ctx, and a dead host's chip is what the stamp is for.
+		// A tick never prints; a failed stamp is retried by the next one. A stamp that raced a chip
+		// click's own stamp can show the old active host until then.
+		sctx, stop := context.WithTimeout(context.Background(), stampTimeout)
+		defer stop()
+		_ = project.StampBars(sctx, project.ExecRunner{}, cfg)
 	}
 	return code
 }

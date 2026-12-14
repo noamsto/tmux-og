@@ -98,6 +98,16 @@ func TestStampBarsNoServer(t *testing.T) {
 	}
 }
 
+func TestStampBarsReportsOtherListFailures(t *testing.T) {
+	v := newViewFix(t)
+	v.f.on([]string{"tmux", "list-sessions"}, "", func(fakeCall) (string, string, error) {
+		return "", "context deadline exceeded", errors.New("signal: killed")
+	})
+	if err := StampBars(context.Background(), v.f, Config{}); err == nil {
+		t.Error("a list-sessions failure that is not 'no server' was swallowed")
+	}
+}
+
 func TestViewAcceptsChipRangeName(t *testing.T) {
 	v := batchFix(t)
 	v.active = LocalHost

@@ -84,9 +84,12 @@ func (s *viewState) stampBar() error {
 // and the snapshot cache: the snapshot tick and a config reload call it, so a
 // changed host list or reachability shows without a view operation.
 func StampBars(ctx context.Context, r ScriptRunner, cfg Config) error {
-	stdout, _, err := r.Run(ctx, []string{"tmux", "list-sessions", "-F", hubListFormat})
+	stdout, stderr, err := r.Run(ctx, []string{"tmux", "list-sessions", "-F", hubListFormat})
 	if err != nil {
-		return nil //nolint:nilerr // no server or no sessions means no hubs
+		if strings.Contains(stderr, "no server") || strings.Contains(stderr, "no sessions") {
+			return nil
+		}
+		return runErr(stderr, err)
 	}
 	type hub struct{ id, marked, active string }
 	var hubs []hub
