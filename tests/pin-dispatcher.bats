@@ -63,21 +63,28 @@ wait_for() {
 # The foreground run-shell queues behind the hooks' run-shell -b items, so every
 # earlier job is spawned (and visible to ps) before the poll starts.
 settle() {
-	local pid
+	local pid pgid
 	pid="$(tm display-message -p '#{pid}')"
+	pgid="$(ps -o pgid= -p "$pid" 2>/dev/null | tr -d ' ')"
 	tm run-shell true
-	wait_for 10 jobs_done "$pid"
+	wait_for 10 jobs_done "$pid" "$pgid"
 }
 # -ww: BSD ps cuts piped lines at 79 columns, hiding the script name behind the
 # interpreter's store path. Requiring the server's own row makes a failed ps a
-# timeout instead of a false "settled". Jobs are matched by pgid, not ppid: the
-# sweep spawns them with & disown, so they are re-parented to 1 while staying in
-# the server's process group.
+# timeout instead of a false "settled". Jobs are matched by the pgid the server's
+# row reports, never by ppid: the sweep spawns them with & disown, so they are
+# re-parented to 1 while staying in that group. An unreadable pgid keeps polling
+# rather than claiming "settled".
 jobs_done() {
 	local out
-	out="$(ps -A -ww -o pid= -o ppid= -o pgid= -o args=)" || return 2
-	awk -v pid="$1" '$1 == pid { seen = 1 } $1 != pid && $3 == pid && /tmux-(pin-dispatcher|group-windows|update-icons)/ { busy = 1 } END { exit !(seen && !busy) }' <<<"$out"
+	out="$(ps -A -ww -o pid= -o pgid= -o args=)" || return 2
+	[[ $2 =~ ^[0-9]+$ ]] || return 2
+	awk -v pid="$1" -v pgid="$2" '$1 == pid { seen = 1 } $1 != pid && $2 == pgid && /tmux-(pin-dispatcher|group-windows|update-icons)/ { busy = 1 } END { exit !(seen && !busy) }' <<<"$out"
 }
+
+# jobs_busy -- jobs_done reports the group still busy. A function, not a bare
+# `! jobs_done` in a test body, which bats discards (shellcheck SC2314).
+jobs_busy() { ! jobs_done "$@"; }
 
 # first_is WINDOW-ID -- the window at the session's base-index is WINDOW-ID.
 first_is() {
@@ -401,4 +408,27 @@ labels() {
 	for n in 1 5 9; do
 		grep -qE "prefix +$n +if-shell -F \"#\{@og_disp_session\}\" \{ select-window -t :=$((n + 1)) \} \{ select-window -t :=$n \}" <<<"$keys"
 	done
+}
+
+# The helper's discriminating case: nothing else in this file tells the pgid
+# match apart from the old ppid one, so a revert of jobs_done would stay green.
+@test "the settle helper counts a re-parented sweep job as busy" {
+	tm new-session -d -s probe -x 80 -y 24
+	local pid pgid
+	pid="$(tm display-message -p '#{pid}')"
+	pgid="$(ps -o pgid= -p "$pid" 2>/dev/null | tr -d ' ')"
+	# An unreadable group would make jobs_done return 2 forever and jobs_busy
+	# report busy for the wrong reason, so require a real group first.
+	[[ $pgid =~ ^[0-9]+$ ]]
+	# Drain first: a sweep job already in the group, and the sh run-shell forks
+	# below, are direct children of the server and must not supply the busy.
+	wait_for 10 jobs_done "$pid" "$pgid"
+	printf '#!/bin/sh\nsleep 2\n' >"$SHIM/tmux-pin-dispatcher"
+	chmod +x "$SHIM/tmux-pin-dispatcher"
+	# The sh exits right after backgrounding the job, so by the time it is
+	# asserted only a re-parented job in the server's group can be busy.
+	tm run-shell -b "$SHIM/tmux-pin-dispatcher &"
+	sleep 0.2
+	jobs_busy "$pid" "$pgid"
+	wait_for 10 jobs_done "$pid" "$pgid"
 }
