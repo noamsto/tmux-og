@@ -1,0 +1,20 @@
+direction: down
+
+flake: "flake.nix: mkTmux\nbumps tmux-upstream\n68469b6 -> 9c427b7"
+
+upstream: "upstream cmd-display-menu.c\ncmd_display_popup_exec\nline 627: CMD_RETURN_WAIT_DEFER"
+
+patch: "patches/\ntmux-display-popup-\ncontrol-client.patch"
+
+hunk4: "Hunk #4 expects\nreturn (CMD_RETURN_WAIT)\nat line 560"
+
+fail: "patchPhase FAILS\n1 of 4 hunks rejected\n(cmd-display-menu.c.rej)"
+
+queue: "cmd-queue.c:910\nCLIENT_CONTROL still\nparks queue->waiting"
+
+flake -> upstream: "fetches 9c427b7"
+flake -> patch: "applies patch"
+upstream -> hunk4: "changed return value\n+58 line offset"
+patch -> hunk4
+hunk4 -> fail: "blocks all builds\n& CI checks"
+upstream -> queue: "WAIT_DEFER does not\nunblock control client"
