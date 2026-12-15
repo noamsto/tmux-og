@@ -1,0 +1,23 @@
+direction: down
+
+flake: "flake.nix: mkTmux\ntmux-upstream 9c427b7"
+
+patch: "patches/\ntmux-display-popup-\ncontrol-client.patch\n(4 hunks rebased, 0 offset)"
+
+bail: "Hunk 3: remove\nCLIENT_CONTROL bail\n(lines 474-475)"
+
+ret: "Hunk 4: cmdq_get_client(item)\ncheck at lines 621-627"
+
+ctrl: "CLIENT_CONTROL:\nreturn CMD_RETURN_NORMAL\n(no wait_item)"
+
+normal: "Other clients:\nset wait_item\nreturn CMD_RETURN_WAIT_DEFER"
+
+checks: "Build & verify:\ndefault, lint, bridge,\nreadiness & popup tests"
+
+flake -> patch: "clean patchPhase\n(no trailing spaces)"
+patch -> bail
+patch -> ret
+ret -> ctrl: "avoids cmd-queue.c:910\nqueue->waiting wedge"
+ret -> normal: "preserves upstream\ndeferred wait"
+ctrl -> checks
+normal -> checks
