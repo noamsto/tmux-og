@@ -1,0 +1,2137 @@
+Lay out bidi panes with FriBidi for terminals in explicit bidi mode.
+
+Carried from noamsto/tmux PR #20 (feat/19-bidi-redesign-align-the-fork-with-
+kitty) as the net change from upstream 264e7494, the commit that PR's base
+was synced to, rebased onto the pinned upstream rev. The PR description is
+the design of record:
+
+- An application that sets BDSM (CSI 8 h) asks for implicit bidi. tmux keeps
+  the outer terminal explicit, reorders each laid out pane row into visual
+  order with FriBidi (mirroring RTL characters and shaping Arabic), and draws
+  the cursor at its visual column.
+- The outer terminal's support is probed with DECRQM (CSI 8 $ p); a reply
+  adds the "bidi" terminal feature. Without it panes are drawn unchanged.
+- The bidi-layout pane option (app, off, on) chooses when a pane is laid
+  out; pane_bidi_layout reports the result. Mouse positions, copy mode and
+  the cursor map between logical and visual columns.
+- configure gains --enable-bidi/--disable-bidi; FriBidi stays optional
+  unless --enable-bidi is given.
+
+Resolved against upstream: e82915dd dropped tty_default_attributes() from the
+four erase handlers in tty.c (clearcharacter, clearline, clearendofline,
+clearstartofline). The fork's early tty_bidi_redraw() return is kept in each
+and the dropped call stays dropped.
+
+diff --git a/Makefile.am b/Makefile.am
+index b2767af3..082b27a1 100644
+--- a/Makefile.am
++++ b/Makefile.am
+@@ -98,6 +98,7 @@ dist_tmux_SOURCES = \
+ 	alerts.c \
+ 	arguments.c \
+ 	attributes.c \
++	bidi.c \
+ 	cfg.c \
+ 	client.c \
+ 	cmd-attach-session.c \
+diff --git a/bidi.c b/bidi.c
+new file mode 100644
+index 00000000..14599a40
+--- /dev/null
++++ b/bidi.c
+@@ -0,0 +1,321 @@
++/* $OpenBSD$ */
++
++/*
++ * Copyright (c) 2026 Noam Stolero
++ *
++ * Permission to use, copy, modify, and distribute this software for any
++ * purpose with or without fee is hereby granted, provided that the above
++ * copyright notice and this permission notice appear in all copies.
++ *
++ * THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
++ * WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
++ * MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
++ * ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
++ * WHATSOEVER RESULTING FROM LOSS OF MIND, USE, DATA OR PROFITS, WHETHER
++ * IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING
++ * OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
++ */
++
++#include <sys/types.h>
++
++#include <stdlib.h>
++#include <string.h>
++
++#ifdef HAVE_FRIBIDI
++#include <fribidi.h>
++#endif
++
++#include "tmux.h"
++
++/*
++ * Lay out a line of a pane screen whose application asked for implicit bidi
++ * (BDSM set), for a terminal in explicit mode: the cells are reordered into
++ * visual order with FriBidi, characters at RTL levels are mirrored and Arabic
++ * is shaped into presentation forms. Each pane row is one paragraph.
++ */
++
++#ifdef HAVE_FRIBIDI
++/* Return how screen s of a pane is laid out (BIDI_* flags), or 0. */
++int
++window_pane_bidi(struct window_pane *wp, struct screen *s)
++{
++	struct window_mode_entry	*wme;
++	int				 mode = wp->base.mode, layout, flags;
++
++	if (s != &wp->base) {
++		wme = TAILQ_FIRST(&wp->modes);
++		if (s != wp->screen ||
++		    wme == NULL ||
++		    wme->mode != &window_copy_mode)
++			return (0);
++	}
++
++	layout = options_get_number(wp->options, "bidi-layout");
++	if (layout == 0 || (layout == 2 && (~mode & MODE_BIDI)))
++		return (0);
++
++	flags = BIDI_LAYOUT;
++	if (mode & MODE_BIDI_RTL)
++		flags |= BIDI_RTL;
++	if (mode & MODE_BIDI_AUTO)
++		flags |= BIDI_AUTO;
++	return (flags);
++}
++
++/* A line laid out. */
++struct bidi_line {
++	u_int		 sx;
++	u_int		*v2l;	/* logical column shown at each visual column */
++	int		*wc;	/* new first character of each column, or 0 */
++};
++
++/* Characters of a line as fed to FriBidi. */
++struct bidi_text {
++	FriBidiChar	*str;
++	u_int		*col;	/* column the character starts, or UINT_MAX */
++	u_int		 n;
++	u_int		 size;
++};
++
++/* Add a character. */
++static void
++bidi_add(struct bidi_text *bt, int wc, u_int x)
++{
++	if (bt->n == bt->size) {
++		bt->size = (bt->size == 0) ? 64 : bt->size * 2;
++		bt->str = xreallocarray(bt->str, bt->size, sizeof *bt->str);
++		bt->col = xreallocarray(bt->col, bt->size, sizeof *bt->col);
++	}
++	bt->str[bt->n] = wc;
++	bt->col[bt->n++] = x;
++}
++
++/* Is this a control fed to FriBidi on its own? */
++static int
++bidi_is_control(int wc)
++{
++	return ((wc >= 0x2066 && wc <= 0x2069) ||	/* isolates */
++	    wc == 0x200e || wc == 0x200f ||		/* LRM, RLM */
++	    wc == 0x061c);				/* ALM */
++}
++
++/* Lay out line py of a screen. */
++static void
++bidi_layout(struct screen *s, u_int py, int flags, struct bidi_line *bl)
++{
++	struct grid_cell	  gc;
++	struct bidi_text	  bt = { 0 };
++	FriBidiChar		 *str;
++	FriBidiCharType		 *types;
++	FriBidiBracketType	 *btypes;
++	FriBidiLevel		 *levels;
++	FriBidiArabicProp	 *props;
++	FriBidiStrIndex		 *map;
++	FriBidiParType		  base;
++	u_int			  sx = screen_size_x(s), *col, *width;
++	u_int			  n, x, v, i, j, w, offset;
++	int			  wc;
++
++	bl->sx = sx;
++	bl->v2l = xcalloc(sx, sizeof *bl->v2l);
++	bl->wc = xcalloc(sx, sizeof *bl->wc);
++	width = xcalloc(sx, sizeof *width);
++
++	/*
++	 * One entry per character, with the column it starts at, and one for
++	 * each directional control stored with a character (no column).
++	 */
++	for (x = 0; x < sx; x += w) {
++		grid_view_get_cell(s->grid, x, py, &gc);
++		w = gc.data.width;
++		if (w == 0 || (gc.flags & GRID_FLAG_PADDING))
++			w = 1;
++		if (x + w > sx)
++			w = sx - x;
++		width[x] = w;
++
++		if (gc.flags & GRID_FLAG_PADDING) {
++			bidi_add(&bt, ' ', x);
++			continue;
++		}
++		offset = 0;
++		if (utf8_next_codepoint(&gc.data, &offset, &wc) != UTF8_DONE)
++			wc = ' ';
++		bidi_add(&bt, wc, x);
++		while (utf8_next_codepoint(&gc.data, &offset, &wc) == UTF8_DONE) {
++			if (bidi_is_control(wc))
++				bidi_add(&bt, wc, UINT_MAX);
++		}
++	}
++	str = bt.str;
++	col = bt.col;
++	n = bt.n;
++
++	types = xcalloc(n, sizeof *types);
++	btypes = xcalloc(n, sizeof *btypes);
++	levels = xcalloc(n, sizeof *levels);
++	props = xcalloc(n, sizeof *props);
++	map = xcalloc(n, sizeof *map);
++
++	fribidi_get_bidi_types(str, n, types);
++	fribidi_get_bracket_types(str, n, types, btypes);
++	if (flags & BIDI_AUTO)
++		base = (flags & BIDI_RTL) ? FRIBIDI_PAR_WRTL : FRIBIDI_PAR_WLTR;
++	else
++		base = (flags & BIDI_RTL) ? FRIBIDI_PAR_RTL : FRIBIDI_PAR_LTR;
++	for (i = 0; i < n; i++)
++		map[i] = i;
++	if (fribidi_get_par_embedding_levels_ex(types, btypes, n, &base,
++	    levels) == 0)
++		goto identity;
++	fribidi_get_joining_types(str, n, props);
++	fribidi_join_arabic(types, n, levels, props);
++	fribidi_shape(FRIBIDI_FLAG_SHAPE_MIRRORING|FRIBIDI_FLAG_SHAPE_ARAB_PRES,
++	    levels, n, props, str);
++	if (fribidi_reorder_line(0, types, n, 0, base, levels, NULL, map) == 0)
++		goto identity;
++
++	/* Lay the characters out left to right in visual order. */
++	v = 0;
++	for (i = 0; i < n; i++) {
++		j = map[i];
++		x = col[j];
++		if (x == UINT_MAX)
++			continue;
++		bl->wc[x] = str[j];
++		for (w = 0; w < width[x]; w++)
++			bl->v2l[v++] = x + w;
++	}
++	goto out;
++
++identity:
++	for (x = 0; x < sx; x++)
++		bl->v2l[x] = x;
++
++out:
++	free(width);
++	free(col);
++	free(str);
++	free(types);
++	free(btypes);
++	free(levels);
++	free(props);
++	free(map);
++}
++
++/* Free a laid out line. */
++static void
++bidi_free(struct bidi_line *bl)
++{
++	free(bl->v2l);
++	free(bl->wc);
++}
++
++/* Replace the first character of a cell. */
++static void
++bidi_set_first(struct grid_cell *gc, int wc)
++{
++	struct utf8_data	ud;
++	u_int			offset = 0;
++	int			old;
++
++	if (utf8_next_codepoint(&gc->data, &offset, &old) != UTF8_DONE ||
++	    old == wc ||
++	    utf8_fromwc(wc, &ud) != UTF8_DONE ||
++	    ud.size + gc->data.size - offset > UTF8_SIZE)
++		return;
++	memcpy(ud.data + ud.size, gc->data.data + offset,
++	    gc->data.size - offset);
++	ud.size += gc->data.size - offset;
++	ud.have = ud.size;
++	ud.width = gc->data.width;
++	utf8_copy(&gc->data, &ud);
++}
++
++/* Return a one-line grid holding line py of a screen in visual order. */
++struct grid *
++bidi_get_line(struct screen *s, u_int py, int flags)
++{
++	struct bidi_line	 bl;
++	struct grid		*gd;
++	struct grid_cell	 gc;
++	u_int			 v, x;
++
++	bidi_layout(s, py, flags, &bl);
++	gd = grid_create(bl.sx, 1, 0);
++	for (v = 0; v < bl.sx; v++) {
++		x = bl.v2l[v];
++		grid_view_get_cell(s->grid, x, py, &gc);
++		if (bl.wc[x] != 0 && (~gc.flags & GRID_FLAG_PADDING))
++			bidi_set_first(&gc, bl.wc[x]);
++		grid_set_cell(gd, v, 0, &gc);
++	}
++	bidi_free(&bl);
++	return (gd);
++}
++
++/*
++ * Return the visual column of logical column x of line py. The column after
++ * the line maps to the last column's position.
++ */
++u_int
++bidi_to_visual(struct screen *s, u_int py, int flags, u_int x)
++{
++	struct bidi_line	bl;
++	u_int			v, sx = screen_size_x(s);
++
++	if (sx == 0)
++		return (x);
++	if (x >= sx)
++		x = sx - 1;
++	bidi_layout(s, py, flags, &bl);
++	for (v = 0; v < bl.sx; v++) {
++		if (bl.v2l[v] == x)
++			break;
++	}
++	bidi_free(&bl);
++	return (v);
++}
++
++/* Return the logical column shown at visual column v of line py. */
++u_int
++bidi_to_logical(struct screen *s, u_int py, int flags, u_int v)
++{
++	struct bidi_line	bl;
++	u_int			x;
++
++	if (v >= screen_size_x(s))
++		return (v);
++	bidi_layout(s, py, flags, &bl);
++	x = bl.v2l[v];
++	bidi_free(&bl);
++	return (x);
++}
++#else
++int
++window_pane_bidi(__unused struct window_pane *wp, __unused struct screen *s)
++{
++	return (0);
++}
++
++struct grid *
++bidi_get_line(__unused struct screen *s, __unused u_int py,
++    __unused int flags)
++{
++	return (NULL);
++}
++
++u_int
++bidi_to_visual(__unused struct screen *s, __unused u_int py,
++    __unused int flags, u_int x)
++{
++	return (x);
++}
++
++u_int
++bidi_to_logical(__unused struct screen *s, __unused u_int py,
++    __unused int flags, u_int v)
++{
++	return (v);
++}
++#endif
+diff --git a/cmd.c b/cmd.c
+index b7c22a6f..ac330bbe 100644
+--- a/cmd.c
++++ b/cmd.c
+@@ -759,6 +759,7 @@ cmd_mouse_at(struct window_pane *wp, struct mouse_event *m, u_int *xp,
+     u_int *yp, int last)
+ {
+ 	u_int	x, y;
++	int	bidi;
+
+ 	if (last) {
+ 		x = m->lx + m->ox;
+@@ -779,10 +780,18 @@ cmd_mouse_at(struct window_pane *wp, struct mouse_event *m, u_int *xp,
+ 	if ((int)y < wp->yoff || (int)y >= wp->yoff + (int)wp->sy)
+ 		return (-1);
+
++	x -= wp->xoff;
++	y -= wp->yoff;
++
++	/* A laid out line was clicked at a visual column. */
++	bidi = window_pane_bidi(wp, wp->screen);
++	if (m->bidi && bidi != 0)
++		x = bidi_to_logical(wp->screen, y, bidi, x);
++
+ 	if (xp != NULL)
+-		*xp = x - wp->xoff;
++		*xp = x;
+ 	if (yp != NULL)
+-		*yp = y - wp->yoff;
++		*yp = y;
+ 	return (0);
+ }
+
+diff --git a/configure.ac b/configure.ac
+index ec506183..74593c3c 100644
+--- a/configure.ac
++++ b/configure.ac
+@@ -609,6 +609,32 @@ if test "x$enable_images" = xyes; then
+ fi
+ AM_CONDITIONAL(ENABLE_IMAGES, [test "x$enable_images" = xyes])
+
++# Look for FriBidi, used to lay out bidi panes.
++fribidi_version=off
++AC_ARG_ENABLE(
++	bidi,
++	AS_HELP_STRING(--disable-bidi, do not lay out bidi text with FriBidi)
++)
++if test "x$enable_bidi" != xno; then
++	PKG_CHECK_MODULES(
++		LIBFRIBIDI,
++		fribidi,
++		[
++			AM_CPPFLAGS="$LIBFRIBIDI_CFLAGS $AM_CPPFLAGS"
++			CPPFLAGS="$AM_CPPFLAGS $SAVED_CPPFLAGS"
++			LIBS="$LIBFRIBIDI_LIBS $LIBS"
++			AC_DEFINE(HAVE_FRIBIDI)
++			fribidi_version=`$PKG_CONFIG --modversion fribidi 2>/dev/null`
++			test "x$fribidi_version" = x && fribidi_version=on
++		],
++		[
++			if test "x$enable_bidi" = xyes; then
++				AC_MSG_ERROR("FriBidi not found")
++			fi
++		]
++	)
++fi
++
+ # Check for b64_ntop. If we have b64_ntop, we assume b64_pton as well.
+ AC_MSG_CHECKING(for b64_ntop)
+ AC_LINK_IFELSE([AC_LANG_PROGRAM(
+@@ -1232,6 +1258,7 @@ if test "x$enable_debug" = xyes; then
+ else
+ 	AC_MSG_NOTICE([debug: off])
+ fi
++AC_MSG_NOTICE([fribidi: $fribidi_version])
+ AC_MSG_NOTICE([jemalloc: $jemalloc_version])
+ AC_MSG_NOTICE([libevent: $libevent_version])
+ AC_MSG_NOTICE([libpng: $libpng_version])
+diff --git a/format.c b/format.c
+index f47eb388..90257c06 100644
+--- a/format.c
++++ b/format.c
+@@ -1151,6 +1151,18 @@ format_cb_pane_bg(struct format_tree *ft)
+ 	return (xstrdup(colour_tostring(gc.bg)));
+ }
+
++/* Callback for pane_bidi_layout. */
++static void *
++format_cb_pane_bidi_layout(struct format_tree *ft)
++{
++	if (ft->wp != NULL) {
++		if (window_pane_bidi(ft->wp, ft->wp->screen) != 0)
++			return (xstrdup("1"));
++		return (xstrdup("0"));
++	}
++	return (NULL);
++}
++
+ /* Callback for session_group_list. */
+ static void *
+ format_cb_session_group_list(struct format_tree *ft)
+@@ -2232,6 +2244,7 @@ format_cb_pane_private_modes(struct format_tree *ft)
+ 		{ MODE_KCURSOR,		1 },	/* DECCKM */
+ 		{ MODE_ORIGIN,		6 },	/* DECOM */
+ 		{ MODE_WRAP,		7 },	/* DECAWM */
++		{ MODE_BIDI,		8 },	/* ANSI bidi (CSI 8 h) */
+ 		{ MODE_CURSOR_BLINKING,	12 },	/* cursor blinking */
+ 		{ MODE_CURSOR,		25 },	/* DECTCEM */
+ 		{ MODE_MOUSE_STANDARD,	1000 },	/* mouse normal tracking */
+@@ -2243,6 +2256,7 @@ format_cb_pane_private_modes(struct format_tree *ft)
+ 		{ MODE_BRACKETPASTE,	2004 },	/* bracketed paste */
+ 		{ MODE_SYNC,		2026 },	/* synchronized output */
+ 		{ MODE_THEME_UPDATES,	2031 },	/* theme update notifications */
++		{ MODE_BIDI_AUTO,	2501 },	/* bidi auto-detect */
+ 	};
+ 	int	 mode;
+ 	char	*value = NULL, *tmp;
+@@ -3940,6 +3954,9 @@ static const struct format_table_entry format_table[] = {
+ 	{ "pane_bg", FORMAT_TABLE_STRING,
+ 	  format_cb_pane_bg
+ 	},
++	{ "pane_bidi_layout", FORMAT_TABLE_STRING,
++	  format_cb_pane_bidi_layout
++	},
+ 	{ "pane_bottom", FORMAT_TABLE_STRING,
+ 	  format_cb_pane_bottom
+ 	},
+diff --git a/input.c b/input.c
+index 86d7210b..4abf53eb 100644
+--- a/input.c
++++ b/input.c
+@@ -182,6 +182,7 @@ static void	input_osc_111(struct input_ctx *, const char *);
+ static void	input_osc_112(struct input_ctx *, const char *);
+ static void	input_osc_133(struct input_ctx *, const char *);
+ static void	input_osc_7501(struct input_ctx *, const char *);
++static void	input_bidi_changed(struct window_pane *);
+
+ /* Transition entry/exit handlers. */
+ static void	input_clear(struct input_ctx *);
+@@ -309,6 +310,7 @@ enum input_csi_type {
+ 	INPUT_CSI_QUERY,
+ 	INPUT_CSI_QUERY_PRIVATE,
+ 	INPUT_CSI_RM_PRIVATE,
++	INPUT_CSI_SCPD,
+ 	INPUT_CSI_SM_GRAPHICS,
+ 	INPUT_CSI_SM_PRIVATE,
+ 	INPUT_CSI_XDA
+@@ -1069,12 +1071,33 @@ input_parse_pane(struct window_pane *wp)
+ 	window_pane_update_used_data(wp, &wp->offset, new_size);
+ }
+
++/* Redraw bidi-capable clients showing a pane whose bidi layout changed. */
++static void
++input_bidi_changed(struct window_pane *wp)
++{
++	struct client	*c;
++
++	if (!window_pane_is_visible(wp))
++		return;
++	log_debug("%s: %%%u bidi layout now 0x%x", __func__, wp->id,
++	    window_pane_bidi(wp, &wp->base));
++
++	TAILQ_FOREACH(c, &clients, entry) {
++		if (c->session == NULL || c->session->curw == NULL ||
++		    c->session->curw->window != wp->window ||
++		    !tty_has_bidi(&c->tty))
++			continue;
++		c->flags |= CLIENT_REDRAWWINDOW;
++	}
++}
++
+ /* Parse given input. */
+ void
+ input_parse_buffer(struct window_pane *wp, const u_char *buf, size_t len)
+ {
+ 	struct input_ctx	*ictx = wp->ictx;
+ 	struct screen_write_ctx	*sctx = &ictx->ctx;
++	int			 old;
+
+ 	if (len == 0)
+ 		return;
+@@ -1101,8 +1124,11 @@ input_parse_buffer(struct window_pane *wp, const u_char *buf, size_t len)
+ 	log_debug("%s: %%%u %s, %zu bytes: %.*s", __func__, wp->id,
+ 	    ictx->state->name, len, (int)len, buf);
+
++	old = window_pane_bidi(wp, &wp->base);
+ 	input_parse(ictx, buf, len);
+ 	screen_write_stop(sctx);
++	if (window_pane_bidi(wp, &wp->base) != old)
++		input_bidi_changed(wp);
+ }
+
+ /* Parse given input for screen. */
+@@ -1724,6 +1750,9 @@ input_csi_execute(struct input_ctx *ictx, enum input_csi_type type)
+ 		case 4:		/* IRM */
+ 			n = (s->mode & MODE_INSERT) ? 1 : 2;
+ 			break;
++		case 8:		/* BDSM */
++			n = (s->mode & MODE_BIDI) ? 1 : 2;
++			break;
+ 		default:
+ 			n = 0;
+ 			break;
+@@ -1796,6 +1825,9 @@ input_csi_execute(struct input_ctx *ictx, enum input_csi_type type)
+ 		case 2031:	/* theme update notifications */
+ 			n = (s->mode & MODE_THEME_UPDATES) ? 1 : 2;
+ 			break;
++		case 2501:	/* bidi auto-detect */
++			n = (s->mode & MODE_BIDI_AUTO) ? 1 : 2;
++			break;
+ 		default:
+ 			n = 0;
+ 			break;
+@@ -1914,6 +1946,22 @@ input_csi_execute(struct input_ctx *ictx, enum input_csi_type type)
+ 	case INPUT_CSI_SCP:
+ 		input_save_state(ictx);
+ 		break;
++	case INPUT_CSI_SCPD:
++		switch (input_get(ictx, 0, 0, 0)) {
++		case -1:
++			break;
++		case 0:
++		case 1:
++			screen_write_mode_clear(sctx, MODE_BIDI_RTL);
++			break;
++		case 2:
++			screen_write_mode_set(sctx, MODE_BIDI_RTL);
++			break;
++		default:
++			log_debug("%s: unknown '%c'", __func__, ictx->ch);
++			break;
++		}
++		break;
+ 	case INPUT_CSI_SGR:
+ 		input_csi_dispatch_sgr(ictx);
+ 		break;
+@@ -2013,6 +2061,10 @@ input_csi_dispatch(struct input_ctx *ictx)
+ 		if (strcmp(interm, "?") == 0)
+ 			type = INPUT_CSI_SM_PRIVATE;
+ 		break;
++	case 'k':
++		if (strcmp(interm, " ") == 0)
++			type = INPUT_CSI_SCPD;
++		break;
+ 	case 'l':
+ 		if (strcmp(interm, "?") == 0)
+ 			type = INPUT_CSI_RM_PRIVATE;
+@@ -2117,6 +2169,9 @@ input_csi_dispatch_rm(struct input_ctx *ictx)
+ 		case 4:		/* IRM */
+ 			screen_write_mode_clear(sctx, MODE_INSERT);
+ 			break;
++		case 8:		/* BDSM */
++			screen_write_mode_clear(sctx, MODE_BIDI);
++			break;
+ 		case 34:
+ 			screen_write_mode_set(sctx, MODE_CURSOR_VERY_VISIBLE);
+ 			break;
+@@ -2188,6 +2243,9 @@ input_csi_dispatch_rm_private(struct input_ctx *ictx)
+ 		case 2026:
+ 			screen_write_end_sync(sctx);
+ 			break;
++		case 2501:
++			screen_write_mode_clear(sctx, MODE_BIDI_AUTO);
++			break;
+ 		case 2031:
+ 			screen_write_mode_clear(sctx, MODE_THEME_UPDATES);
+ 			if (ictx->wp != NULL)
+@@ -2214,6 +2272,9 @@ input_csi_dispatch_sm(struct input_ctx *ictx)
+ 		case 4:		/* IRM */
+ 			screen_write_mode_set(sctx, MODE_INSERT);
+ 			break;
++		case 8:		/* BDSM */
++			screen_write_mode_set(sctx, MODE_BIDI);
++			break;
+ 		case 34:
+ 			screen_write_mode_clear(sctx, MODE_CURSOR_VERY_VISIBLE);
+ 			break;
+@@ -2299,6 +2360,9 @@ input_csi_dispatch_sm_private(struct input_ctx *ictx)
+ 		case 2026:
+ 			screen_write_start_sync(wp);
+ 			break;
++		case 2501:
++			screen_write_mode_set(sctx, MODE_BIDI_AUTO);
++			break;
+ 		default:
+ 			log_debug("%s: unknown '%c'", __func__, ictx->ch);
+ 			break;
+diff --git a/options-table.c b/options-table.c
+index 1e71a5e8..9f9d2000 100644
+--- a/options-table.c
++++ b/options-table.c
+@@ -101,6 +101,9 @@ static const char *options_table_get_clipboard_list[] = {
+ static const char *options_table_window_size_list[] = {
+ 	"largest", "smallest", "manual", "latest", NULL
+ };
++static const char *options_table_bidi_layout_list[] = {
++	"off", "on", "app", NULL
++};
+ static const char *options_table_remain_on_exit_list[] = {
+ 	"off", "on", "failed", "key", "failed-key", NULL
+ };
+@@ -1495,6 +1498,16 @@ const struct options_table_entry options_table[] = {
+ 	  .text = "Format used to automatically rename windows."
+ 	},
+
++	{ .name = "bidi-layout",
++	  .type = OPTIONS_TABLE_CHOICE,
++	  .scope = OPTIONS_TABLE_WINDOW|OPTIONS_TABLE_PANE,
++	  .choices = options_table_bidi_layout_list,
++	  .default_num = 2,
++	  .text = "Whether tmux lays out bidirectional text in the pane: when "
++		  "the application sets the bidi mode ('app'), always ('on') "
++		  "or never ('off')."
++	},
++
+ 	{ .name = "clock-mode-colour",
+ 	  .type = OPTIONS_TABLE_STRING,
+ 	  .scope = OPTIONS_TABLE_WINDOW,
+diff --git a/regress/bidi-column0.sh b/regress/bidi-column0.sh
+new file mode 100755
+index 00000000..56d86f60
+--- /dev/null
++++ b/regress/bidi-column0.sh
+@@ -0,0 +1,82 @@
++#!/bin/sh
++
++# Test that a directional isolate control (U+2066 .. U+2069) printed at
++# column 0 is dropped, with BDSM (SM 8) on or off, as upstream tmux does and as
++# kitty does (kitty_tests/bidi.py test_leading_isolates_dropped): a zero
++# width character joins the cell left of the cursor, and column 0 has none. A
++# control printed after
++# the first character joins that cell.
++
++PATH=/bin:/usr/bin
++TERM=screen
++LC_ALL=C.UTF-8
++export TERM LC_ALL
++
++[ -z "$TEST_TMUX" ] && TEST_TMUX=$(readlink -f ../tmux)
++TMUX="$TEST_TMUX -LtestA$$ -f/dev/null"
++$TMUX kill-server 2>/dev/null
++sleep 1
++
++TMP=$(mktemp)
++trap 'rm -f "$TMP"; $TMUX kill-server 2>/dev/null' 0 1 15
++
++exit_status=0
++
++PDI='\0342\0201\0251'
++LRI='\0342\0201\0246'
++SUN='\0342\0230\0200'
++VS16='\0357\0270\0217'
++A10=aaaaaaaaaa
++A40=$A10$A10$A10$A10
++
++# check <case> <pane_output> <rows> <expected>
++#   Show pane_output in a 40x5 pane, then compare rows (a sed address, 1-based)
++#   of the captured pane with expected (printf format).
++check() {
++	printf '%b' "$2" >"$TMP"
++	$TMUX new -d -x40 -y5 "cat '$TMP'; sleep 100" || exit 1
++	sleep 1
++	captured=$($TMUX capture-pane -p -t0:0.0) || {
++		echo "[FAIL] case $1: capture-pane failed"
++		exit_status=1
++		$TMUX kill-server 2>/dev/null
++		sleep 1
++		return
++	}
++	actual=$(printf '%s\n' "$captured" | sed -n "$3p")
++	expected=$(printf '%b' "$4")
++	$TMUX kill-server 2>/dev/null
++	sleep 1
++	if [ "$actual" != "$expected" ]; then
++		echo "[FAIL] case $1: expected '$expected', got '$actual'"
++		exit_status=1
++	fi
++}
++
++check 1 "\033[8h${PDI}abc" 1 "abc"
++check 2 "${PDI}abc" 1 "abc"
++check 3 "\033[8h${LRI}\r\nx" 1,2 "\nx"
++check 4 "\033[8h\033[5;1H${PDI}\r\nx" 5 "x"
++check 5 "\033[8h${PDI}漢abc" 1 "漢abc"
++check 6 "\033[8h${LRI}${SUN}${VS16}abc" 1 "${SUN}${VS16}abc"
++check 13 "\033[8h${PDI}☝abc" 1 "☝abc"
++check 14 "\033[8h\033(0${LRI}lqk\033(B" 1 "lqk"
++check 15 "\033[8h${LRI}${LRI}${LRI}${LRI}${LRI}${LRI}${LRI}${LRI}${LRI}a" 1 "a"
++
++# After the first character the control joins its cell.
++check 16 "\033[8hx${LRI}a${PDI}" 1 "x${LRI}a${PDI}"
++check 17 "x${LRI}a" 1 "x${LRI}a"
++
++# Column 0 controls followed by operations that touch the row: still dropped.
++check 7 "\033[8h${LRI}\033[La" 1 "a"
++check 8 "\033[8h${LRI}\033[Mb" 1 "b"
++check 9 "\033[8hx\r${LRI}\033[@c" 1 "cx"
++check 10 "\033[8h${LRI}\033[8la" 1 "a"
++check 12 "\033[8h${LRI}\033[Pc" 1 "c"
++
++# A row the cursor reached by wrapping: dropped too.
++check 11 "\033[8h${A40}b\r${LRI}c" 2 "c"
++
++$TMUX kill-server 2>/dev/null
++
++exit $exit_status
+diff --git a/regress/bidi-control-client.sh b/regress/bidi-control-client.sh
+new file mode 100755
+index 00000000..b7abcfeb
+--- /dev/null
++++ b/regress/bidi-control-client.sh
+@@ -0,0 +1,70 @@
++#!/bin/sh
++
++# A control client has no terminal description. A pane switching bidi on,
++# off, or changing auto-detect or SCP while one is attached must not crash
++# the server, and the client must still get the pane output.
++
++PATH=/bin:/usr/bin
++TERM=screen
++
++[ -z "$TEST_TMUX" ] && TEST_TMUX=$(readlink -f ../tmux)
++TMUX="$TEST_TMUX -LtestA$$ -f/dev/null"
++$TMUX kill-server 2>/dev/null
++sleep 1
++
++TMP=$(mktemp -d)
++trap 'rm -rf "$TMP"; $TMUX kill-server 2>/dev/null' 0 1 15
++
++# Emit each sequence followed by a marker the control client must see. The
++# last one comes after the second client has attached.
++cat >"$TMP/pane.sh" <<'EOF'
++sleep 2
++printf '\033[8h'; printf 'MARK1'
++printf '\033[?2501h'; printf 'MARK2'
++printf '\033[8l'; printf 'MARK3'
++printf '\033[1 k'; printf 'MARK4'
++printf '\033[8h'
++sleep 3
++printf '\033[8l'; printf 'MARK5'
++sleep 30
++EOF
++
++$TMUX -f/dev/null new -d -x80 -y24 "sh $TMP/pane.sh" || exit 1
++
++# wait_for <file> <marker>: poll up to 10 seconds.
++wait_for() {
++	n=0
++	while [ $n -lt 10 ]; do
++		grep -q "$2" "$1" 2>/dev/null && return 0
++		sleep 1
++		n=$((n + 1))
++	done
++	return 1
++}
++
++# The first client is attached before the pane writes anything. The second
++# attaches while the pane has bidi on, then sees it switched off.
++(sleep 12) | $TMUX -C attach >"$TMP/out1" 2>&1 &
++wait_for "$TMP/out1" MARK4
++(sleep 8) | $TMUX -C attach >"$TMP/out2" 2>&1 &
++wait_for "$TMP/out2" MARK5
++
++exit_status=0
++
++if ! $TMUX has 2>/dev/null; then
++	echo "server died"
++	exit_status=1
++fi
++for i in 1 2 3 4 5; do
++	for f in out1 out2; do
++		if [ "$f" = out2 ] && [ "$i" -lt 5 ]; then
++			continue
++		fi
++		if ! grep -q "^%output %0 .*MARK$i" "$TMP/$f"; then
++			echo "$f: no output for MARK$i"
++			exit_status=1
++		fi
++	done
++done
++
++exit $exit_status
+diff --git a/regress/bidi-detect.sh b/regress/bidi-detect.sh
+new file mode 100644
+index 00000000..397876d8
+--- /dev/null
++++ b/regress/bidi-detect.sh
+@@ -0,0 +1,209 @@
++#!/bin/sh
++# shellcheck disable=SC1091,SC2086
++
++# Test when a client lays out bidi panes: only after its terminal answers the
++# bidi mode query (DECRQM for mode 8) with a mode it can be in explicitly, or
++# when the bidi terminal feature is forced. It then puts the terminal in
++# explicit mode (CSI 8 l) and nothing it wrote before is laid out. With no
++# reply (or a reply after the query timed out, which is consumed), or with the
++# feature removed (bidi@), it writes panes as they are and no bidi controls. A
++# terminal that was in implicit mode is put back in it on detach.
++#
++# An inner tmux client runs in a pane of an outer tmux, which answers the
++# query unless its server is stopped; the bytes the client writes are
++# captured from the outer pane.
++
++PATH=/bin:/usr/bin
++TERM=screen
++LC_ALL=C.UTF-8
++export TERM LC_ALL
++
++[ -z "$TEST_TMUX" ] && TEST_TMUX=$(readlink -f ../tmux)
++TMUX="$TEST_TMUX -LtestA$$ -f/dev/null"
++TMUX2="$TEST_TMUX -LtestB$$ -f/dev/null"
++
++. ./regress-common.inc
++
++RAW=$(mktemp)
++SGR=$(mktemp)
++KEYS=$(mktemp)
++GO=$(mktemp -u)
++STOPPED=
++trap '[ -n "$STOPPED" ] && kill -CONT "$STOPPED"; rm -f "$RAW" "$SGR" "$KEYS" "$GO"; $TMUX kill-server 2>/dev/null; $TMUX2 kill-server 2>/dev/null' \
++	0 1 15
++
++exit_status=0
++ESC=$(printf '\033')
++
++fail() {
++	echo "[FAIL] $*"
++	exit_status=1
++}
++
++HE='שלום'
++# An RTL bidi pane; anything sent to it as keys is saved in $KEYS.
++PANE="printf '\\033[8h\\033[2 k$HE abc'; stty raw -echo; exec cat -v >'$KEYS'"
++LOGICAL="$HE abc"
++VISUAL="$(printf '%32s' '')abc םולש"
++
++# start <features> <outer setup> [stop]
++#   Start an inner session with the bidi pane and the given terminal-features
++#   entry, then attach a client to it from an outer pane that first prints
++#   the outer setup. With stop, the outer server is stopped while the client
++#   attaches, until its queries have timed out.
++start() {
++	stop_servers
++	: >"$RAW"
++	: >"$KEYS"
++	rm -f "$GO"
++	$TMUX2 new -d -x40 -y3 "$PANE" || exit 1
++	$TMUX2 set -g status off || exit 1
++	if [ -n "$KEEP_SCREEN" ]; then
++		$TMUX2 set -g clear-on-attach off || exit 1
++	fi
++	if [ -n "$1" ]; then
++		$TMUX2 set -as terminal-features "$1" || exit 1
++	fi
++	$TMUX new -d -x40 -y3 "printf '$2'; while [ ! -e '$GO' ]; do sleep 0.01; done; TMUX= exec $TMUX2 attach" ||
++		exit 1
++	$TMUX set -g status off || exit 1
++	$TMUX pipe-pane -O -t0:0.0 "cat >>'$RAW'" || exit 1
++	if [ -n "$3" ]; then
++		STOPPED=$($TMUX display -p '#{pid}')
++		kill -STOP "$STOPPED"
++		touch "$GO"
++		sleep 7
++		kill -CONT "$STOPPED"
++		STOPPED=
++	else
++		touch "$GO"
++	fi
++	wait_for_clients 1 $TMUX2 || exit 1
++}
++
++# shown <case> <expected line 0>
++shown() {
++	if wait_for_output "$2" $TMUX capturep -p -t0:0.0 -S0 -E0 2>/dev/null; then
++		[ -n "$VERBOSE" ] && echo "[PASS] $1"
++	else
++		fail "$1: shows '$($TMUX capturep -p -t0:0.0 -S0 -E0)'"
++	fi
++}
++
++# offset <printf string>
++#   The byte offset of the first string in the captured bytes (SGR removed),
++#   or nothing.
++offset() {
++	sed "s/$ESC\[[0-9;]*m//g" "$RAW" >"$SGR"
++	LC_ALL=C grep -abo -F -- "$(printf '%b' "$1")" "$SGR" | sed -n '1s/:.*//p'
++}
++
++# last <printf string>
++#   The byte offset of the last string, or nothing.
++last() {
++	sed "s/$ESC\[[0-9;]*m//g" "$RAW" >"$SGR"
++	LC_ALL=C grep -abo -F -- "$(printf '%b' "$1")" "$SGR" | sed -n '$s/:.*//p'
++}
++
++# has <case> <yes|no> <printf string>
++has() {
++	sleep 0.5
++	if [ -n "$(offset "$3")" ]; then
++		found=yes
++	else
++		found=no
++	fi
++	if [ "$found" = "$2" ]; then
++		[ -n "$VERBOSE" ] && echo "[PASS] $1"
++	else
++		fail "$1: bytes $3 found: $found"
++	fi
++}
++
++# feature <case> <yes|no>
++#   Whether the client has the bidi feature.
++feature() {
++	case ",$($TMUX2 list-clients -F '#{client_termfeatures}')," in
++	*,bidi,*)
++		found=yes
++		;;
++	*)
++		found=no
++		;;
++	esac
++	if [ "$found" = "$2" ]; then
++		[ -n "$VERBOSE" ] && echo "[PASS] $1"
++	else
++		fail "$1: bidi feature: $found"
++	fi
++}
++
++$TMUX2 new -d "sleep 10" || exit 1
++$TMUX2 set -p bidi-layout on || exit 1
++[ "$($TMUX2 show -pv bidi-layout)" = on ] || exit 1
++if [ "$($TMUX2 display -p '#{pane_bidi_layout}')" != 1 ]; then
++	echo "tmux built without FriBidi: skipped"
++	exit 0
++fi
++
++# 1. The terminal answers (outer tmux, BDSM reset: Ps 2): explicit mode, then
++#    the line laid out; what was drawn before the reply is as written; nothing
++#    is restored on detach.
++start "" ""
++shown "reply: laid out" "$VISUAL"
++feature "reply: feature" yes
++sleep 0.5
++before=$(offset "$LOGICAL")
++mode=$(offset '\033[8l')
++after=$(offset 'abc \327\235\327\225\327\234\327\251')
++if [ -z "$mode" ] || [ -z "$after" ] || [ "$mode" -gt "$after" ]; then
++	fail "reply: explicit mode ($mode) not before the laid out line ($after)"
++elif [ -n "$before" ] && [ "$before" -gt "$mode" ]; then
++	fail "reply: line as written ($before) after explicit mode ($mode)"
++fi
++$TMUX2 detach || exit 1
++sleep 0.5
++has "reply 2: no implicit mode on detach" no '\033[8h'
++
++# 2. No reply before the query times out: written as it is, no bidi
++#    controls, and the late reply is not taken as keys.
++start "" "" stop
++shown "no reply: as written" "$LOGICAL"
++sleep 1
++feature "no reply: feature" no
++has "no reply: no explicit mode" no '\033[8l'
++has "no reply: no implicit mode" no '\033[8h'
++if grep -q '\[8;' "$KEYS"; then
++	fail "no reply: late reply sent to the pane as '$(cat "$KEYS")'"
++fi
++
++# 3. The feature forced, with no reply: explicit mode and laid out.
++start "*:bidi" "" stop
++shown "forced: laid out" "$VISUAL"
++feature "forced: feature" yes
++has "forced: explicit mode" yes '\033[8l'
++
++# 4. The feature removed, with a reply: as written, no bidi controls.
++start "*:bidi@" ""
++shown "removed: as written" "$LOGICAL"
++sleep 1
++feature "removed: feature" no
++has "removed: no explicit mode" no '\033[8l'
++
++# 5. A terminal in implicit mode (Ps 1) is put back in it on detach. The outer
++#    pane keeps the mode only on its main screen, so the client does not
++#    switch to the alternate screen.
++KEEP_SCREEN=1
++start "" '\033[8h'
++shown "reply 1: laid out" "$VISUAL"
++$TMUX2 detach || exit 1
++sleep 0.5
++mode=$(offset '\033[8l')
++restore=$(last '\033[8h')
++if [ -z "$mode" ] || [ -z "$restore" ] || [ "$restore" -lt "$mode" ]; then
++	fail "reply 1: explicit ($mode) then implicit ($restore) mode"
++elif [ -n "$VERBOSE" ]; then
++	echo "[PASS] reply 1: implicit mode on detach"
++fi
++
++exit $exit_status
+diff --git a/regress/bidi-layout.sh b/regress/bidi-layout.sh
+new file mode 100644
+index 00000000..bb640203
+--- /dev/null
++++ b/regress/bidi-layout.sh
+@@ -0,0 +1,195 @@
++#!/bin/sh
++# shellcheck disable=SC1091,SC2086
++
++# Test how a client whose terminal is in explicit bidi mode (the bidi feature)
++# shows panes: a pane whose application set the bidi mode (BDSM, SM 8) is laid
++# out by tmux with FriBidi, one paragraph per line, and written in visual order
++# (RTL lines aligned at the pane's right edge, mirrored brackets, Arabic
++# presentation forms); every other pane is written as it is. The cursor and
++# mouse columns are mapped through the layout, copy mode is laid out but copies
++# logical text, and the bidi-layout option turns the layout off or on per pane.
++#
++# An inner tmux client runs in a pane of an outer tmux, which answers its mode
++# query (so it gets the bidi feature); the outer pane shows what the client
++# wrote, and its bytes are captured with pipe-pane.
++
++PATH=/bin:/usr/bin
++TERM=screen
++LC_ALL=C.UTF-8
++export TERM LC_ALL
++
++[ -z "$TEST_TMUX" ] && TEST_TMUX=$(readlink -f ../tmux)
++TMUX="$TEST_TMUX -LtestA$$ -f/dev/null"
++TMUX2="$TEST_TMUX -LtestB$$ -f/dev/null"
++
++. ./regress-common.inc
++
++RAW=$(mktemp)
++OUT=$(mktemp)
++GO=$(mktemp -u)
++trap 'rm -f "$RAW" "$OUT" "$GO"; $TMUX kill-server 2>/dev/null; $TMUX2 kill-server 2>/dev/null' \
++	0 1 15
++
++exit_status=0
++ESC=$(printf '\033')
++
++fail() {
++	echo "[FAIL] $*"
++	exit_status=1
++}
++
++HE='שלום'
++# The pane text: Hebrew, then English and brackets, in an RTL paragraph.
++RTL_PANE="printf '\\033[8h\\033[2 k$HE abc (x)'; exec sleep 100"
++# Shown right to left at the right edge of the 40 column pane.
++RTL_SHOWN="                            abc (x) םולש"
++PLAIN_PANE="printf '$HE abc'; exec sleep 100"
++PLAIN_SHOWN="$HE abc"
++
++# start <left> <right>
++#   Start an inner window with two 40 column panes running the given shell
++#   commands, and attach a client to it from an outer pane, capturing the
++#   bytes the client writes in $RAW.
++start() {
++	stop_servers
++	: >"$RAW"
++	rm -f "$GO"
++	$TMUX2 new -d -x81 -y6 "$1" || exit 1
++	$TMUX2 set -g status off || exit 1
++	$TMUX2 set -g mouse on || exit 1
++	$TMUX2 splitw -h -l40 "$2" || exit 1
++	$TMUX2 selectp -t:.0 || exit 1
++	$TMUX new -d -x81 -y6 "while [ ! -e '$GO' ]; do sleep 0.01; done; TMUX= exec $TMUX2 attach" ||
++		exit 1
++	$TMUX set -g status off || exit 1
++	$TMUX pipe-pane -O -t0:0.0 "cat >>'$RAW'" || exit 1
++	touch "$GO"
++	wait_for_clients 1 $TMUX2 || exit 1
++}
++
++# line <n>
++#   Line n of what the outer pane shows.
++line() {
++	$TMUX capturep -p -t0:0.0 | sed -n "$(($1 + 1))p"
++}
++
++# check_line <case> <n> <expected>
++check_line() {
++	if wait_for_output "$3" line "$2" 2>/dev/null; then
++		[ -n "$VERBOSE" ] && echo "[PASS] $1"
++	else
++		fail "$1: line $2 is '$(line "$2")', expected '$3'"
++	fi
++}
++
++# holds <printf string>
++#   Whether the captured bytes (SGR removed) hold the string.
++holds() {
++	sed "s/$ESC\[[0-9;]*m//g" "$RAW" >"$OUT"
++	LC_ALL=C grep -Fq -- "$(printf '%b' "$1")" "$OUT"
++}
++
++# has <case> <yes|no> <printf string>
++#   Whether the captured bytes hold the string, waiting for pipe-pane to
++#   write them first.
++has() {
++	if [ "$2" = yes ] && wait_until holds "$3" 2>/dev/null; then
++		found=yes
++	elif sleep 0.5 && holds "$3"; then
++		found=yes
++	else
++		found=no
++	fi
++	if [ "$found" = "$2" ]; then
++		[ -n "$VERBOSE" ] && echo "[PASS] $1"
++	else
++		fail "$1: bytes $3 found: $found"
++	fi
++}
++
++start "$RTL_PANE" "$PLAIN_PANE"
++$TMUX2 set -p -t:.1 bidi-layout on || exit 1
++[ "$($TMUX2 show -pv -t:.1 bidi-layout)" = on ] || exit 1
++if [ "$($TMUX2 display -p -t:.1 '#{pane_bidi_layout}')" != 1 ]; then
++	echo "tmux built without FriBidi: skipped"
++	exit 0
++fi
++$TMUX2 set -pu -t:.1 bidi-layout || exit 1
++
++# 1. A row shared by a bidi pane and a plain pane: the bidi pane's line in
++#    visual order at its right edge, the plain pane's as written, and the
++#    terminal in explicit mode with no other bidi controls.
++check_line "shared row" 0 "$RTL_SHOWN│$PLAIN_SHOWN"
++has "explicit mode" yes '\033[8l'
++has "no implicit mode" no '\033[8h'
++has "no autodetect" no '\033[?2501'
++has "no SCP" no ' k'
++has "no isolates" no '\342\201\246'
++has "no isolates" no '\342\201\247'
++has "no isolates" no '\342\201\250'
++has "no isolates" no '\342\201\251'
++has "visual order written" yes 'abc (x) \327\235\327\225\327\234\327\251'
++has "plain pane written as-is" yes "$HE abc"
++
++# 2. The bidi-layout option: off shows the bidi pane as written, on lays out
++#    a pane that never set the mode (LTR paragraph).
++$TMUX2 set -p -t:.0 bidi-layout off || exit 1
++$TMUX2 set -p -t:.1 bidi-layout on || exit 1
++check_line "bidi-layout off and on" 0 \
++	"$HE abc (x)                            │םולש abc"
++[ "$($TMUX2 display -p -t:.0 '#{pane_bidi_layout}')" = 0 ] ||
++	fail "pane_bidi_layout with bidi-layout off"
++[ "$($TMUX2 display -p -t:.1 '#{pane_bidi_layout}')" = 1 ] ||
++	fail "pane_bidi_layout with bidi-layout on"
++$TMUX2 set -pu -t:.0 bidi-layout || exit 1
++$TMUX2 set -pu -t:.1 bidi-layout || exit 1
++check_line "bidi-layout back to app" 0 "$RTL_SHOWN│$PLAIN_SHOWN"
++
++# 3. Mirrored brackets and Arabic presentation forms in an RTL line.
++start "printf '\\033[8h\\033[2 k($HE) سلام'; exec sleep 100" "$PLAIN_PANE"
++check_line "mirroring and shaping" 0 \
++	"$(printf '%29s\357\273\241\357\272\216\357\273\240\357\272\263 (םולש)' '')│$PLAIN_SHOWN"
++
++# 4. The cursor after the Hebrew word of an RTL line is left of it.
++start "printf '\\033[8h\\033[2 k$HE'; exec sleep 100" "$PLAIN_PANE"
++check_line "cursor line" 0 "$(printf '%36s' '')םולש│$PLAIN_SHOWN"
++if ! wait_for_output 35 $TMUX display -p -t0:0.0 '#{cursor_x}' 2>/dev/null; then
++	fail "cursor at $($TMUX display -p -t0:0.0 '#{cursor_x}'), expected 35"
++fi
++
++# 5. A click on the second letter of the word as shown (column 38) is the
++#    third letter written, reported at column 3.
++start "printf '\\033[8h\\033[2 k\\033[?1000h\\033[?1006h$HE'; stty raw -echo; dd bs=1 count=9 2>/dev/null | cat -v >'$OUT'; exec sleep 100" \
++	"$PLAIN_PANE"
++check_line "mouse line" 0 "$(printf '%36s' '')םולש│$PLAIN_SHOWN"
++$TMUX send -t0:0.0 -l "$(printf '\033[<0;38;1M\033[<0;38;1m')" || exit 1
++if ! wait_for_output '^[[<0;3;1M' cat "$OUT" 2>/dev/null; then
++	fail "mouse reported as '$(cat "$OUT")', expected '^[[<0;3;1M'"
++fi
++
++# 6. Copy mode shows the line laid out and copies it as written.
++start "printf '\\033[8h\\033[2 k\\n$HE abc (x)'; exec sleep 100" "$PLAIN_PANE"
++check_line "before copy mode" 1 "$RTL_SHOWN│"
++$TMUX2 copy-mode -t:.0 || exit 1
++wait_for_text "[0/" line 0 >/dev/null 2>&1 || fail "copy mode not shown"
++check_line "copy mode" 1 "$RTL_SHOWN│"
++$TMUX2 send -t:.0 -X select-line || exit 1
++$TMUX2 send -t:.0 -X copy-selection-and-cancel || exit 1
++if [ "$($TMUX2 show-buffer)" != "$HE abc (x)" ]; then
++	fail "copied '$($TMUX2 show-buffer)', expected '$HE abc (x)'"
++fi
++
++# 7. A mode other than copy mode in a bidi pane is written as it is.
++$TMUX2 choose-tree -t:.0 || exit 1
++wait_for_text "(0)" line 0 >/dev/null 2>&1
++case "$(line 0)" in
++"(0)"*)
++	;;
++*)
++	fail "choose-tree line is '$(line 0)'"
++	;;
++esac
++[ "$($TMUX2 display -p -t:.0 '#{pane_bidi_layout}')" = 0 ] ||
++	fail "pane_bidi_layout in choose-tree"
++
++exit $exit_status
+diff --git a/regress/bidi-modes.sh b/regress/bidi-modes.sh
+new file mode 100644
+index 00000000..6f5d0f90
+--- /dev/null
++++ b/regress/bidi-modes.sh
+@@ -0,0 +1,84 @@
++#!/bin/sh
++
++# Test bidi mode handling: BDSM (SM/RM 8), auto-detect (private mode 2501),
++# and the alternate screen save/restore and RIS for both, all observed through
++# DECRQM.
++
++PATH=/bin:/usr/bin
++TERM=screen
++
++[ -z "$TEST_TMUX" ] && TEST_TMUX=$(readlink -f ../tmux)
++TMUX="$TEST_TMUX -LtestA$$ -f/dev/null"
++$TMUX kill-server 2>/dev/null
++sleep 1
++
++TMP=$(mktemp)
++trap 'rm -f "$TMP"; $TMUX kill-server 2>/dev/null' 0 1 15
++
++$TMUX -f/dev/null new -d -x80 -y24 || exit 1
++sleep 1
++
++# Keep the session alive regardless of pane exits.
++$TMUX set -g remain-on-exit on
++
++exit_status=0
++
++# query_decrpm <outfile> <mode> <setup_seq> <reply_length>
++#   Spawn a pane that sends setup_seq, then DECRQM for mode, and captures
++#   the reply (reply_length bytes) into outfile in cat -v form.
++query_decrpm() {
++	_outfile=$1
++	_mode=$2
++	_setup=$3
++	_n=$4
++
++	$TMUX respawnw -k -t:0 -- sh -c "
++		exec 2>/dev/null
++		stty raw -echo
++		if [ -n \"\$2\" ]; then printf \"\$2\"; sleep 0.2; fi
++		printf '\033[%s\$p' \"\$1\"
++		dd bs=1 count=\"\$3\" 2>/dev/null | cat -v > \"\$4\"
++		sleep 0.2
++	" sh "$_mode" "$_setup" "$_n" "$_outfile" || exit 1
++	sleep 2
++}
++
++# check <name> <mode> <setup_seq> <reply_length> <expected>
++check() {
++	query_decrpm "$TMP" "$2" "$3" "$4"
++
++	actual=$(cat "$TMP")
++	if [ "$actual" = "$5" ]; then
++		if [ -n "$VERBOSE" ]; then
++			echo "[PASS] $1 -> $actual"
++		fi
++	else
++		echo "[FAIL] $1: expected '$5', got '$actual'"
++		exit_status=1
++	fi
++}
++
++# Replies are ESC [ 8 ; Ps $ y (7 bytes) or ESC [ ? 2501 ; Ps $ y (11 bytes).
++check "BDSM default" 8 '' 7 "^[[8;2\$y"
++check "BDSM set" 8 '\033[8h' 7 "^[[8;1\$y"
++check "BDSM set then reset" 8 '\033[8h\033[8l' 7 "^[[8;2\$y"
++check "bidi auto set" '?2501' '\033[?2501h' 11 "^[[?2501;1\$y"
++check "BDSM cleared on alternate screen" 8 '\033[8h\033[?1049h' 7 \
++    "^[[8;2\$y"
++check "BDSM restored on alternate screen exit" 8 \
++    '\033[8h\033[?1049h\033[?1049l' 7 "^[[8;1\$y"
++check "BDSM cleared by RIS" 8 '\033[8h\033c' 7 "^[[8;2\$y"
++check "BDSM not restored after RIS on alternate screen" 8 \
++    '\033[8h\033[?1049h\033c\033[?1049l' 7 "^[[8;2\$y"
++check "bidi auto set then reset" '?2501' '\033[?2501h\033[?2501l' 11 \
++    "^[[?2501;2\$y"
++check "bidi auto cleared on alternate screen" '?2501' \
++    '\033[?2501h\033[?1049h' 11 "^[[?2501;2\$y"
++check "bidi auto restored on alternate screen exit" '?2501' \
++    '\033[?2501h\033[?1049h\033[?1049l' 11 "^[[?2501;1\$y"
++check "bidi auto cleared by RIS" '?2501' '\033[?2501h\033c' 11 \
++    "^[[?2501;2\$y"
++
++$TMUX kill-server 2>/dev/null
++
++exit $exit_status
+diff --git a/screen-redraw.c b/screen-redraw.c
+index 45f8bc73..eb082185 100644
+--- a/screen-redraw.c
++++ b/screen-redraw.c
+@@ -1415,6 +1415,7 @@ redraw_draw_pane_span(struct redraw_draw_ctx *dctx,
+ 	style_ctx.defaults = &defaults;
+ 	style_ctx.palette = &wp->palette;
+ 	style_ctx.hyperlinks = s->hyperlinks;
++	style_ctx.bidi = window_pane_bidi(wp, s);
+
+ 	px = span->data.p.px + (x - dctx->side_left - span->x);
+ 	py = span->data.p.py;
+diff --git a/screen-write.c b/screen-write.c
+index d706a3fb..3891912f 100644
+--- a/screen-write.c
++++ b/screen-write.c
+@@ -342,6 +342,7 @@ screen_write_initctx(struct screen_write_ctx *ctx, struct tty_ctx *ttyctx,
+ 			tty_default_colours(&ttyctx->defaults, ctx->wp,
+ 			    &ttyctx->style_ctx.dim);
+ 			ttyctx->style_ctx.palette = &ctx->wp->palette;
++			ttyctx->style_ctx.bidi = window_pane_bidi(ctx->wp, s);
+ 			ttyctx->set_client_cb = screen_write_set_client_cb;
+ 			ttyctx->arg = ctx->wp;
+ 		}
+@@ -552,6 +553,7 @@ screen_write_reset(struct screen_write_ctx *ctx)
+ 	screen_write_scrollregion(ctx, 0, screen_size_y(s) - 1);
+
+ 	s->mode = MODE_CURSOR|MODE_WRAP;
++	s->saved_bidi = 0;
+
+ 	if (options_get_number(global_options, "extended-keys") == 2)
+ 		s->mode = (s->mode & ~EXTENDED_KEY_MODES)|MODE_KEYS_EXTENDED;
+diff --git a/screen.c b/screen.c
+index 437df42a..1559f753 100644
+--- a/screen.c
++++ b/screen.c
+@@ -79,6 +79,7 @@ screen_init(struct screen *s, u_int sx, u_int sy, u_int hlimit)
+ {
+ 	s->grid = grid_create(sx, sy, hlimit);
+ 	s->saved_grid = NULL;
++	s->saved_bidi = 0;
+
+ 	s->title = xstrdup("");
+ 	s->titles = NULL;
+@@ -117,6 +118,7 @@ screen_reinit(struct screen *s)
+ 	if (options_get_number(global_options, "extended-keys") == 2)
+ 		s->mode = (s->mode & ~EXTENDED_KEY_MODES)|MODE_KEYS_EXTENDED;
+
++	s->saved_bidi = 0;
+ 	if (SCREEN_IS_ALTERNATE(s))
+ 		screen_alternate_off(s, NULL, 0);
+ 	s->saved_cx = UINT_MAX;
+@@ -718,6 +720,9 @@ screen_alternate_on(struct screen *s, struct grid_cell *gc, int cursor)
+ 	u_int		 sx, sy;
+ 	if (SCREEN_IS_ALTERNATE(s))
+ 		return 0;
++	s->saved_bidi = s->mode & BIDI_MODES;
++	s->mode &= ~BIDI_MODES;
++
+ 	sx = screen_size_x(s);
+ 	sy = screen_size_y(s);
+
+@@ -770,6 +775,9 @@ screen_alternate_off(struct screen *s, struct grid_cell *gc, int cursor)
+ 		return 0;
+ 	}
+
++	s->mode = (s->mode & ~BIDI_MODES)|s->saved_bidi;
++	s->saved_bidi = 0;
++
+ 	/* Clamp cursor to the current screen size. */
+ 	if (s->cy > screen_size_y(s) - 1)
+ 		s->cy = screen_size_y(s) - 1;
+@@ -851,6 +859,12 @@ screen_mode_to_string(int mode)
+ 		strlcat(tmp, "THEME_UPDATES,", sizeof tmp);
+ 	if (mode & MODE_SYNC)
+ 		strlcat(tmp, "SYNC,", sizeof tmp);
++	if (mode & MODE_BIDI)
++		strlcat(tmp, "BIDI,", sizeof tmp);
++	if (mode & MODE_BIDI_AUTO)
++		strlcat(tmp, "BIDI_AUTO,", sizeof tmp);
++	if (mode & MODE_BIDI_RTL)
++		strlcat(tmp, "BIDI_RTL,", sizeof tmp);
+ 	if (*tmp != '\0')
+ 		tmp[strlen(tmp) - 1] = '\0';
+ 	return (tmp);
+diff --git a/server-client.c b/server-client.c
+index 9f278b9d..1ef08694 100644
+--- a/server-client.c
++++ b/server-client.c
+@@ -1380,6 +1380,7 @@ have_event:
+ 	m->w = -1;
+ 	m->wp = -1;
+ 	m->ignore = ignore;
++	m->bidi = tty_has_bidi(&c->tty);
+
+ 	if (server_client_check_mouse_status(c, m, type, x, y,
+ 	    &loc, &side) != 0) {
+@@ -2613,9 +2614,9 @@ server_client_reset_state(struct client *c)
+ 	struct screen		*s = NULL, prompt_screen;
+ 	struct options		*oo = c->session->options;
+ 	int			 mode = 0, cursor, flags, pending = 0;
+-	int			 pointer = 0;
++	int			 pointer = 0, bidi;
+ 	u_int			 cx = 0, cy = 0, ox, oy, sx, sy, prompt = 0;
+-	u_int			 sb_w;
++	u_int			 sb_w, px;
+ 	struct visible_ranges	*r;
+
+ 	if (c->flags & (CLIENT_CONTROL|CLIENT_SUSPENDED))
+@@ -2679,14 +2680,20 @@ server_client_reset_state(struct client *c)
+ 			    s->scroll_lines != 0)
+ 				pending = 1;
+
++			/* On a laid out line the cursor goes where its cell is. */
++			px = s->cx;
++			bidi = window_pane_bidi(wp, s);
++			if (bidi != 0 && tty_has_bidi(tty))
++				px = bidi_to_visual(s, s->cy, bidi, s->cx);
++
+ 			tty_window_offset(tty, &ox, &oy, &sx, &sy);
+-			if (wp->xoff + (int)s->cx >= (int)ox &&
+-			    wp->xoff + (int)s->cx <= (int)ox + (int)sx &&
++			if (wp->xoff + (int)px >= (int)ox &&
++			    wp->xoff + (int)px <= (int)ox + (int)sx &&
+ 			    wp->yoff + (int)s->cy >= (int)oy &&
+ 			    wp->yoff + (int)s->cy <= (int)oy + (int)sy) {
+ 				cursor = 1;
+
+-				cx = wp->xoff + (int)s->cx - (int)ox;
++				cx = wp->xoff + (int)px - (int)ox;
+ 				cy = wp->yoff + (int)s->cy - (int)oy;
+
+ 				r = window_visible_ranges(wp, cx, cy, 1, NULL);
+@@ -2699,10 +2706,10 @@ server_client_reset_state(struct client *c)
+ 						sb_w = wp->sx;
+ 					if (sb_w != 0 &&
+ 					    w->sb_pos == PANE_SCROLLBARS_LEFT) {
+-						if (s->cx < sb_w)
++						if (px < sb_w)
+ 							cursor = 0;
+ 					} else if (sb_w != 0 &&
+-					    s->cx >= wp->sx - sb_w)
++					    px >= wp->sx - sb_w)
+ 						cursor = 0;
+ 				}
+
+diff --git a/tmux.1 b/tmux.1
+index fe1ac04c..1a0749c1 100644
+--- a/tmux.1
++++ b/tmux.1
+@@ -5327,6 +5327,15 @@ Supports 256 colours with the SGR escape sequences.
+ .It appesc
+ Supports application escape key mode, where the Escape key sends a sequence
+ that cannot be mistaken for the start of another key.
++.It bidi
++Supports the bidi mode (BDSM, mode 8) reset to explicit, where text is shown
++in the order it is written.
++.Nm
++then lays out the bidirectional text of panes itself, as set by the
++.Ic bidi\-layout
++option.
++This is added if the terminal answers a mode query for mode 8 with set, reset
++or permanently reset.
+ .It clipboard
+ Allows setting the system clipboard.
+ .It ccolour
+@@ -7843,6 +7852,7 @@ The following variables are available, where appropriate:
+ .It Li "pane_at_right" Ta "" Ta "1 if pane is at the right of window"
+ .It Li "pane_at_top" Ta "" Ta "1 if pane is at the top of window"
+ .It Li "pane_bg" Ta "" Ta "Pane background colour"
++.It Li "pane_bidi_layout" Ta "" Ta "1 if pane is laid out on terminals with bidi"
+ .It Li "pane_bottom" Ta "" Ta "Bottom of pane"
+ .It Li "pane_command_duration" Ta "" Ta "Current or most recent OSC 133 command duration in seconds"
+ .It Li "pane_command_end_time" Ta "" Ta "Time most recent OSC 133 command ended"
+diff --git a/tmux.h b/tmux.h
+index 704a4be8..a339ebd9 100644
+--- a/tmux.h
++++ b/tmux.h
+@@ -469,6 +469,7 @@ enum {
+ 	/* Terminal replies, handled in tty-keys.c and never fired. */
+ 	KEYC_REPORT_CLIPBOARD,
+ 	KEYC_REPORT_SYNC,
++	KEYC_REPORT_BIDI,
+ 	KEYC_REPORT_KITTY_GRAPHICS,
+ 	KEYC_REPORT_DA,
+ 	KEYC_REPORT_DA2,
+@@ -530,6 +531,7 @@ enum tty_code_code {
+ 	TTYC_DIM,
+ 	TTYC_DL,
+ 	TTYC_DL1,
++	TTYC_DSBIDI,
+ 	TTYC_DSBP,
+ 	TTYC_DSEKS,
+ 	TTYC_DSESC,
+@@ -541,6 +543,7 @@ enum tty_code_code {
+ 	TTYC_EL,
+ 	TTYC_EL1,
+ 	TTYC_ENACS,
++	TTYC_ENBIDI,
+ 	TTYC_ENBP,
+ 	TTYC_ENEKS,
+ 	TTYC_ENESC,
+@@ -769,12 +772,16 @@ enum tty_code_code {
+ #define MODE_KEYS_EXTENDED_2 0x40000
+ #define MODE_THEME_UPDATES 0x80000
+ #define MODE_SYNC 0x100000
++#define MODE_BIDI 0x200000
++#define MODE_BIDI_AUTO 0x400000
++#define MODE_BIDI_RTL 0x800000
+
+ #define ALL_MODES 0xffffff
+ #define ALL_MOUSE_MODES (MODE_MOUSE_STANDARD|MODE_MOUSE_BUTTON|MODE_MOUSE_ALL)
+ #define MOTION_MOUSE_MODES (MODE_MOUSE_BUTTON|MODE_MOUSE_ALL)
+ #define CURSOR_MODES (MODE_CURSOR|MODE_CURSOR_BLINKING|MODE_CURSOR_VERY_VISIBLE)
+ #define EXTENDED_KEY_MODES (MODE_KEYS_EXTENDED|MODE_KEYS_EXTENDED_2)
++#define BIDI_MODES (MODE_BIDI|MODE_BIDI_AUTO|MODE_BIDI_RTL)
+
+ /* Mouse protocol constants. */
+ #define MOUSE_PARAM_MAX 0xff
+@@ -1186,6 +1193,7 @@ struct screen {
+ 	struct grid			*saved_grid;
+ 	struct grid_cell		 saved_cell;
+ 	int				 saved_flags;
++	int				 saved_bidi;
+
+ 	bitstr_t			*tabs;
+ 	struct screen_sel		*sel;
+@@ -1835,6 +1843,8 @@ struct mouse_event {
+
+ 	u_int		sgr_type;
+ 	u_int		sgr_b;
++
++	int		bidi;
+ };
+
+ /* Key delivery state. */
+@@ -1903,8 +1913,14 @@ struct tty_style_ctx {
+ 	struct colour_palette	*palette;
+ 	u_int			 dim;
+ 	struct hyperlinks	*hyperlinks;
++	int			 bidi;
+ };
+
++/* Bidi layout of a pane screen, from window_pane_bidi. */
++#define BIDI_LAYOUT 0x1
++#define BIDI_RTL 0x2
++#define BIDI_AUTO 0x4
++
+ /* Maximum reported terminal size. */
+ #define CLIENT_MAX_TERM_SIZE 10000
+
+@@ -1942,6 +1958,8 @@ struct tty {
+ 	u_int		 rleft;
+ 	u_int		 rright;
+
++	int		 bidi_reply;
++
+ 	struct event	 event_in;
+ 	struct evbuffer	*in;
+ 	struct event	 event_out;
+@@ -1979,13 +1997,15 @@ struct tty {
+ #define TTY_GRACE 0x100000
+ #define TTY_NOBACKOFF 0x200000
+ #define TTY_HAVEPROGRAMSTATUS 0x400000
++#define TTY_HAVEBIDI 0x800000
+ #define TTY_ALL_REQUEST_FLAGS \
+ 	(TTY_HAVEDA| \
+ 	 TTY_HAVEDA2| \
+ 	 TTY_HAVEXDA| \
+ 	 TTY_HAVESYNC| \
+ 	 TTY_HAVEKITTYGRAPHICS| \
+-	 TTY_HAVEPROGRAMSTATUS)
++	 TTY_HAVEPROGRAMSTATUS| \
++	 TTY_HAVEBIDI)
+ 	int		 flags;
+
+ 	struct tty_term	*term;
+@@ -3109,6 +3129,12 @@ void	environ_push(struct environ *);
+ void printflike(2, 3) environ_log(struct environ *, const char *, ...);
+ struct environ *environ_for_session(struct session *, int);
+
++/* bidi.c */
++int	 window_pane_bidi(struct window_pane *, struct screen *);
++struct grid *bidi_get_line(struct screen *, u_int, int);
++u_int	 bidi_to_visual(struct screen *, u_int, int, u_int);
++u_int	 bidi_to_logical(struct screen *, u_int, int, u_int);
++
+ /* tty-draw.c */
+ void	tty_draw_line(struct tty *, struct screen *, u_int, u_int, u_int,
+ 	    u_int, u_int, const struct tty_style_ctx *);
+@@ -3169,6 +3195,7 @@ int	tty_open(struct tty *, char **);
+ void	tty_close(struct tty *);
+ void	tty_free(struct tty *);
+ void	tty_update_features(struct tty *);
++int	tty_has_bidi(struct tty *);
+ void	tty_set_selection(struct tty *, const char *, const char *, size_t);
+ void	tty_write(void (*)(struct tty *, const struct tty_ctx *),
+ 	    struct tty_ctx *);
+diff --git a/tty-draw.c b/tty-draw.c
+index 96784aaa..26cb8599 100644
+--- a/tty-draw.c
++++ b/tty-draw.c
+@@ -216,7 +216,7 @@ void
+ tty_draw_line(struct tty *tty, struct screen *s, u_int px, u_int py, u_int nx,
+     u_int atx, u_int aty, const struct tty_style_ctx *style_ctx)
+ {
+-	struct grid		*gd = s->grid;
++	struct grid		*gd = s->grid, *bidi = NULL;
+ 	const struct grid_cell	*gcp;
+ 	struct grid_cell	 gc, ngc, last;
+ 	struct grid_line	*gl, *pgl;
+@@ -255,6 +255,18 @@ tty_draw_line(struct tty *tty, struct screen *s, u_int px, u_int py, u_int nx,
+ 	if (nx == 0)
+ 		return;
+
++	/*
++	 * A laid out line is drawn from a copy in visual order, so px and nx are
++	 * visual columns.
++	 */
++	if (style_ctx->bidi != 0 && tty_has_bidi(tty)) {
++		bidi = bidi_get_line(s, py, style_ctx->bidi);
++		if (bidi != NULL) {
++			gd = bidi;
++			py = 0;
++		}
++	}
++
+ 	/*
+ 	 * Clamp the width to cellsize - note this is not cellused, because
+ 	 * there may be empty background cells after it (from BCE).
+@@ -472,6 +484,8 @@ tty_draw_line(struct tty *tty, struct screen *s, u_int px, u_int py, u_int nx,
+ 	}
+
+ out:
++	if (bidi != NULL)
++		grid_destroy(bidi);
+ 	tty->flags = (tty->flags & ~TTY_NOCURSOR)|flags;
+ 	tty_update_mode(tty, tty->mode, s);
+ }
+diff --git a/tty-features.c b/tty-features.c
+index 0a32b224..2f7f2707 100644
+--- a/tty-features.c
++++ b/tty-features.c
+@@ -247,6 +247,21 @@ static const struct tty_feature tty_feature_strikethrough = {
+ 	0
+ };
+
++/*
++ * Terminal supports the bidi mode (BDSM, mode 8): reset, the terminal shows
++ * text in the order written (explicit), so tmux lays out bidi panes itself.
++ */
++static const char *const tty_feature_bidi_capabilities[] = {
++	"Dsbidi=\\E[8l",
++	"Enbidi=\\E[8h",
++	NULL
++};
++static const struct tty_feature tty_feature_bidi = {
++	"bidi",
++	tty_feature_bidi_capabilities,
++	0
++};
++
+ /* Terminal supports synchronized updates. */
+ static const char *const tty_feature_sync_capabilities[] = {
+ 	"Sync=\\E[?2026%?%p1%{1}%-%tl%eh%;",
+@@ -438,6 +453,7 @@ static const struct tty_feature tty_feature_utf8 = {
+ static const struct tty_feature *const tty_features[] = {
+ 	&tty_feature_256,
+ 	&tty_feature_appesc,
++	&tty_feature_bidi,
+ 	&tty_feature_bpaste,
+ 	&tty_feature_ccolour,
+ 	&tty_feature_clipboard,
+diff --git a/tty-keys.c b/tty-keys.c
+index 34ce9c17..f6941d70 100644
+--- a/tty-keys.c
++++ b/tty-keys.c
+@@ -77,6 +77,8 @@ static int	tty_keys_program_status(struct tty *, const char *, size_t,
+ 		    size_t *, int);
+ static int	tty_keys_sync(struct tty *, const char *, size_t, size_t *,
+ 		    int);
++static int	tty_keys_bidi(struct tty *, const char *, size_t, size_t *,
++		    int);
+ #ifdef ENABLE_IMAGES
+ static int	tty_keys_kitty_graphics(struct tty *, const char *, size_t,
+ 		    size_t *, int);
+@@ -98,6 +100,7 @@ static const struct {
+ 	{ KEYC_REPORT_CLIPBOARD, tty_keys_clipboard },
+ 	{ KEYC_REPORT_PROGRAM_STATUS, tty_keys_program_status },
+ 	{ KEYC_REPORT_SYNC, tty_keys_sync },
++	{ KEYC_REPORT_BIDI, tty_keys_bidi },
+ 	{ KEYC_REPORT_DA, tty_keys_device_attributes },
+ 	{ KEYC_REPORT_DA2, tty_keys_device_attributes2 },
+ 	{ KEYC_REPORT_XDA, tty_keys_extended_device_attributes },
+@@ -1619,6 +1622,62 @@ tty_keys_sync(struct tty *tty, const char *buf, size_t len, size_t *size,
+ 	return (0);
+ }
+
++/*
++ * Handle a bidi mode (BDSM) response, \033[8;Ps$y. A terminal that can be in
++ * explicit mode (Ps 1, 2 or 4) gets the bidi feature. A reply after the
++ * request timed out is consumed but not used. Returns 0 for success, -1 for
++ * failure, 1 for partial.
++ */
++static int
++tty_keys_bidi(struct tty *tty, const char *buf, size_t len, size_t *size,
++    int apply)
++{
++	struct client		*c = tty->client;
++	static const char	 prefix[] = "\033[8;";
++	size_t			 i;
++	int			 status, had;
++
++	*size = 0;
++
++	for (i = 0; i < (sizeof prefix) - 1; i++) {
++		if (i == len)
++			return (1);
++		if (buf[i] != prefix[i])
++			return (-1);
++	}
++	if (i == len)
++		return (1);
++	if (buf[i] < '0' || buf[i] > '4')
++		return (-1);
++	status = buf[i++] - '0';
++	if (i == len)
++		return (1);
++	if (buf[i++] != '$')
++		return (-1);
++	if (i == len)
++		return (1);
++	if (buf[i++] != 'y')
++		return (-1);
++	*size = i;
++	if (!apply)
++		return (0);
++
++	log_debug("%s: received DECRPM %.*s", c->name, (int)*size, buf);
++	if (tty->flags & TTY_HAVEBIDI)
++		return (0);
++	tty->flags |= TTY_HAVEBIDI;
++	tty->bidi_reply = status;
++	if (status != 1 && status != 2 && status != 4)
++		return (0);
++
++	had = tty_has_bidi(tty);
++	tty_parse_client_features(c, "bidi", ",");
++	tty_update_features(tty);
++	if (!had && tty_has_bidi(tty))
++		tty_putcode(tty, TTYC_DSBIDI);
++	return (0);
++}
++
+ #ifdef ENABLE_IMAGES
+ /*
+  * Handle a Kitty graphics query response. Returns 0 for success, -1 for
+diff --git a/tty-term.c b/tty-term.c
+index d4d21512..8107f2ae 100644
+--- a/tty-term.c
++++ b/tty-term.c
+@@ -92,6 +92,7 @@ static const struct tty_term_code_entry tty_term_codes[] = {
+ 	[TTYC_DSEKS] = { TTYCODE_STRING, "Dseks" },
+ 	[TTYC_DSESC] = { TTYCODE_STRING, "Dsesc" },
+ 	[TTYC_DSFCS] = { TTYCODE_STRING, "Dsfcs" },
++	[TTYC_DSBIDI] = { TTYCODE_STRING, "Dsbidi" },
+ 	[TTYC_DSBP] = { TTYCODE_STRING, "Dsbp" },
+ 	[TTYC_DSMG] = { TTYCODE_STRING, "Dsmg" },
+ 	[TTYC_E3] = { TTYCODE_STRING, "E3" },
+@@ -100,6 +101,7 @@ static const struct tty_term_code_entry tty_term_codes[] = {
+ 	[TTYC_EL1] = { TTYCODE_STRING, "el1" },
+ 	[TTYC_EL] = { TTYCODE_STRING, "el" },
+ 	[TTYC_ENACS] = { TTYCODE_STRING, "enacs" },
++	[TTYC_ENBIDI] = { TTYCODE_STRING, "Enbidi" },
+ 	[TTYC_ENBP] = { TTYCODE_STRING, "Enbp" },
+ 	[TTYC_ENEKS] = { TTYCODE_STRING, "Eneks" },
+ 	[TTYC_ENESC] = { TTYCODE_STRING, "Enesc" },
+diff --git a/tty.c b/tty.c
+index 066df710..6baf7c01 100644
+--- a/tty.c
++++ b/tty.c
+@@ -70,6 +70,8 @@ static void	tty_redraw_region(struct tty *, const struct tty_ctx *);
+ static void	tty_emulate_repeat(struct tty *, enum tty_code_code,
+ 		    enum tty_code_code, u_int);
+ static void	tty_draw_pane(struct tty *, const struct tty_ctx *, u_int);
++static int	tty_bidi_redraw(struct tty *, const struct tty_ctx *, u_int,
++		    u_int);
+
+ #define tty_use_margin(tty) \
+ 	(tty->term->flags & TERM_DECSLRM)
+@@ -88,7 +90,7 @@ static void	tty_draw_pane(struct tty *, const struct tty_ctx *, u_int);
+ 	"\033_Gi=31,s=1,v=1,a=q,t=d,f=24,o=z;eJxjYGAAAAADAAE=\033\\"
+
+ static struct tty_style_ctx tty_default_style_ctx = {
+-	&grid_default_cell, NULL, 0, NULL
++	&grid_default_cell, NULL, 0, NULL, 0
+ };
+
+ void
+@@ -421,6 +423,8 @@ tty_start_tty(struct tty *tty)
+ 			tty_putcode(tty, TTYC_CLEAR);
+ 	}
+ 	tty_putcode(tty, TTYC_SMKX);
++	if (tty_has_bidi(tty))
++		tty_putcode(tty, TTYC_DSBIDI);
+
+ 	if (tty_acs_needed(tty))
+ 		log_debug("%s: using capabilities for ACS", c->name);
+@@ -478,6 +482,10 @@ tty_send_requests(struct tty *tty)
+ 		tty_puts(tty, "\033[?2026$p");
+ 	if (~flags & TTY_HAVEPROGRAMSTATUS)
+ 		tty_puts(tty, "\033]7501;?\033\\");
++#ifdef HAVE_FRIBIDI
++	if (~flags & TTY_HAVEBIDI)
++		tty_puts(tty, "\033[8$p");
++#endif
+
+ #ifdef ENABLE_IMAGES
+ 	if (tty_term_flag(term, TTYC_XT) && (~flags & TTY_HAVEKITTYGRAPHICS))
+@@ -599,6 +607,14 @@ tty_stop_tty(struct tty *tty)
+
+ 	if (tty_use_margin(tty))
+ 		tty_raw(tty, tty_term_string(tty->term, TTYC_DSMG));
++
++	/*
++	 * Put a terminal that was in implicit bidi mode back in it, on the
++	 * screen where it was asked.
++	 */
++	if (tty_has_bidi(tty) && tty->bidi_reply == 1)
++		tty_raw(tty, tty_term_string(tty->term, TTYC_ENBIDI));
++
+ 	if (options_get_number(global_options, "clear-on-attach"))
+ 		tty_raw(tty, tty_term_string(tty->term, TTYC_RMCUP));
+ 	else
+@@ -672,6 +688,23 @@ tty_update_features(struct tty *tty)
+ 	}
+ }
+
++/* Does this client lay out panes that use bidi? */
++#ifdef HAVE_FRIBIDI
++int
++tty_has_bidi(struct tty *tty)
++{
++	if (tty->term == NULL || (~tty->client->flags & CLIENT_UTF8))
++		return (0);
++	return (tty_term_has(tty->term, TTYC_DSBIDI));
++}
++#else
++int
++tty_has_bidi(__unused struct tty *tty)
++{
++	return (0);
++}
++#endif
++
+ void
+ tty_raw(struct tty *tty, const char *s)
+ {
+@@ -1248,7 +1281,9 @@ tty_redraw_region(struct tty *tty, const struct tty_ctx *ctx)
+ 	 * If region is large, schedule a redraw. In most cases this is likely
+ 	 * to be followed by some more scrolling.
+ 	 */
+-	if (tty_large_region(tty, ctx) || ctx->flags & TTY_CTX_PANE_OBSCURED) {
++	if (tty_large_region(tty, ctx) ||
++	    (ctx->flags & TTY_CTX_PANE_OBSCURED) ||
++	    tty_bidi_redraw(tty, ctx, 0, 0)) {
+ 		log_debug("%s: %s large region redraw", __func__, c->name);
+ 		ctx->redraw_cb(ctx, ctx->orupper, ctx->orlower - ctx->orupper + 1);
+ 		return;
+@@ -1586,11 +1621,31 @@ tty_draw_pane(struct tty *tty, const struct tty_ctx *ctx, u_int py)
+ 		tty_draw_line(tty, s, i, py, rx, x, ry, &ctx->style_ctx);
+ }
+
++/*
++ * A pane laid out for this client does not match the screen column for column,
++ * so changed lines are redrawn (as damage, through the scene) instead of
++ * written. Returns 1 if the pane is laid out; ny 0 only checks.
++ */
++static int
++tty_bidi_redraw(struct tty *tty, const struct tty_ctx *ctx, u_int py, u_int ny)
++{
++	if (ctx->style_ctx.bidi == 0 ||
++	    ctx->redraw_cb == NULL ||
++	    !tty_has_bidi(tty))
++		return (0);
++	if (ny != 0)
++		ctx->redraw_cb(ctx, py, ny);
++	return (1);
++}
++
+ void
+ tty_cmd_redrawline(struct tty *tty, const struct tty_ctx *ctx)
+ {
+ 	u_int			 i, x, rx, ry;
+
++	if (tty_bidi_redraw(tty, ctx, ctx->ocy, 1))
++		return;
++
+ 	if (tty_clamp_line(tty, ctx, ctx->ocx, ctx->ocy, ctx->n,
+ 	    &i, &x, &rx, &ry))
+ 		tty_draw_line(tty, ctx->s, ctx->ocx + i, ctx->ocy, rx, x, ry,
+@@ -1708,6 +1763,8 @@ tty_write(void (*cmdfn)(struct tty *, const struct tty_ctx *),
+ void
+ tty_cmd_insertcharacter(struct tty *tty, const struct tty_ctx *ctx)
+ {
++	if (tty_bidi_redraw(tty, ctx, ctx->ocy, 1))
++		return;
+ 	if ((ctx->flags & TTY_CTX_WINDOW_BIGGER) ||
+ 	    !tty_full_width(tty, ctx) ||
+ 	    tty_fake_bce(tty, &ctx->defaults, ctx->bg) ||
+@@ -1727,6 +1784,8 @@ tty_cmd_insertcharacter(struct tty *tty, const struct tty_ctx *ctx)
+ void
+ tty_cmd_deletecharacter(struct tty *tty, const struct tty_ctx *ctx)
+ {
++	if (tty_bidi_redraw(tty, ctx, ctx->ocy, 1))
++		return;
+ 	if ((ctx->flags & TTY_CTX_WINDOW_BIGGER) ||
+ 	    !tty_full_width(tty, ctx) ||
+ 	    tty_fake_bce(tty, &ctx->defaults, ctx->bg) ||
+@@ -1746,6 +1805,8 @@ tty_cmd_deletecharacter(struct tty *tty, const struct tty_ctx *ctx)
+ void
+ tty_cmd_clearcharacter(struct tty *tty, const struct tty_ctx *ctx)
+ {
++	if (tty_bidi_redraw(tty, ctx, ctx->ocy, 1))
++		return;
+ 	tty_clear_pane_line(tty, ctx, ctx->ocy, ctx->ocx, ctx->n, ctx->bg);
+ }
+
+@@ -1753,6 +1814,7 @@ void
+ tty_cmd_insertline(struct tty *tty, const struct tty_ctx *ctx)
+ {
+ 	if ((ctx->flags & TTY_CTX_WINDOW_BIGGER) ||
++	    tty_bidi_redraw(tty, ctx, 0, 0) ||
+ 	    !tty_full_width(tty, ctx) ||
+ 	    tty_fake_bce(tty, &ctx->defaults, ctx->bg) ||
+ 	    !tty_term_has(tty->term, TTYC_CSR) ||
+@@ -1777,6 +1839,7 @@ void
+ tty_cmd_deleteline(struct tty *tty, const struct tty_ctx *ctx)
+ {
+ 	if ((ctx->flags & TTY_CTX_WINDOW_BIGGER) ||
++	    tty_bidi_redraw(tty, ctx, 0, 0) ||
+ 	    !tty_full_width(tty, ctx) ||
+ 	    tty_fake_bce(tty, &ctx->defaults, ctx->bg) ||
+ 	    !tty_term_has(tty->term, TTYC_CSR) ||
+@@ -1800,6 +1863,8 @@ tty_cmd_deleteline(struct tty *tty, const struct tty_ctx *ctx)
+ void
+ tty_cmd_clearline(struct tty *tty, const struct tty_ctx *ctx)
+ {
++	if (tty_bidi_redraw(tty, ctx, ctx->ocy, 1))
++		return;
+ 	tty_clear_pane_line(tty, ctx, ctx->ocy, 0, ctx->sx, ctx->bg);
+ }
+
+@@ -1808,12 +1873,16 @@ tty_cmd_clearendofline(struct tty *tty, const struct tty_ctx *ctx)
+ {
+ 	u_int	nx = ctx->sx - ctx->ocx;
+
++	if (tty_bidi_redraw(tty, ctx, ctx->ocy, 1))
++		return;
+ 	tty_clear_pane_line(tty, ctx, ctx->ocy, ctx->ocx, nx, ctx->bg);
+ }
+
+ void
+ tty_cmd_clearstartofline(struct tty *tty, const struct tty_ctx *ctx)
+ {
++	if (tty_bidi_redraw(tty, ctx, ctx->ocy, 1))
++		return;
+ 	tty_clear_pane_line(tty, ctx, ctx->ocy, 0, ctx->ocx + 1, ctx->bg);
+ }
+
+@@ -1824,6 +1893,7 @@ tty_cmd_reverseindex(struct tty *tty, const struct tty_ctx *ctx)
+ 		return;
+
+ 	if ((ctx->flags & TTY_CTX_WINDOW_BIGGER) ||
++	    tty_bidi_redraw(tty, ctx, 0, 0) ||
+ 	    (!tty_full_width(tty, ctx) && !tty_use_margin(tty)) ||
+ 	    tty_fake_bce(tty, &ctx->defaults, 8) ||
+ 	    !tty_term_has(tty->term, TTYC_CSR) ||
+@@ -1860,6 +1930,7 @@ tty_cmd_linefeed(struct tty *tty, const struct tty_ctx *ctx)
+ 		return;
+
+ 	if ((ctx->flags & TTY_CTX_WINDOW_BIGGER) ||
++	    tty_bidi_redraw(tty, ctx, 0, 0) ||
+ 	    (!tty_full_width(tty, ctx) && !tty_use_margin(tty)) ||
+ 	    tty_fake_bce(tty, &ctx->defaults, 8) ||
+ 	    !tty_term_has(tty->term, TTYC_CSR) ||
+@@ -1904,6 +1975,7 @@ tty_cmd_scrollup(struct tty *tty, const struct tty_ctx *ctx)
+ 	u_int			 i;
+
+ 	if ((ctx->flags & TTY_CTX_WINDOW_BIGGER) ||
++	    tty_bidi_redraw(tty, ctx, 0, 0) ||
+ 	    (!tty_full_width(tty, ctx) && !tty_use_margin(tty)) ||
+ 	    tty_fake_bce(tty, &ctx->defaults, 8) ||
+ 	    !tty_term_has(tty->term, TTYC_CSR) ||
+@@ -1946,6 +2018,7 @@ tty_cmd_scrolldown(struct tty *tty, const struct tty_ctx *ctx)
+ 	u_int		 i;
+
+ 	if ((ctx->flags & TTY_CTX_WINDOW_BIGGER) ||
++	    tty_bidi_redraw(tty, ctx, 0, 0) ||
+ 	    (!tty_full_width(tty, ctx) && !tty_use_margin(tty)) ||
+ 	    tty_fake_bce(tty, &ctx->defaults, 8) ||
+ 	    !tty_term_has(tty->term, TTYC_CSR) ||
+@@ -1982,6 +2055,8 @@ tty_cmd_clearendofscreen(struct tty *tty, const struct tty_ctx *ctx)
+ {
+ 	u_int	px, py, nx, ny;
+
++	if (tty_bidi_redraw(tty, ctx, 0, ctx->sy))
++		return;
+ 	tty_default_attributes(tty, ctx->bg, &ctx->style_ctx);
+
+ 	tty_region_pane(tty, ctx, 0, ctx->sy - 1);
+@@ -2006,6 +2081,8 @@ tty_cmd_clearstartofscreen(struct tty *tty, const struct tty_ctx *ctx)
+ {
+ 	u_int	px, py, nx, ny;
+
++	if (tty_bidi_redraw(tty, ctx, 0, ctx->sy))
++		return;
+ 	tty_default_attributes(tty, ctx->bg, &ctx->style_ctx);
+
+ 	tty_region_pane(tty, ctx, 0, ctx->sy - 1);
+@@ -2030,6 +2107,8 @@ tty_cmd_clearscreen(struct tty *tty, const struct tty_ctx *ctx)
+ {
+ 	u_int	px, py, nx, ny;
+
++	if (tty_bidi_redraw(tty, ctx, 0, ctx->sy))
++		return;
+ 	tty_default_attributes(tty, ctx->bg, &ctx->style_ctx);
+
+ 	tty_region_pane(tty, ctx, 0, ctx->sy - 1);
+@@ -2048,6 +2127,8 @@ tty_cmd_alignmenttest(struct tty *tty, const struct tty_ctx *ctx)
+ {
+ 	u_int		 i, j;
+
++	if (tty_bidi_redraw(tty, ctx, 0, ctx->sy))
++		return;
+ 	if (ctx->flags & TTY_CTX_WINDOW_BIGGER) {
+ 		ctx->redraw_cb(ctx, 0, ctx->sy);
+ 		return;
+@@ -2068,6 +2149,8 @@ tty_cmd_alignmenttest(struct tty *tty, const struct tty_ctx *ctx)
+ void
+ tty_cmd_cell(struct tty *tty, const struct tty_ctx *ctx)
+ {
++	if (tty_bidi_redraw(tty, ctx, ctx->ocy, 1))
++		return;
+ 	if (!tty_is_visible(tty, ctx, ctx->ocx, ctx->ocy, 1, 1))
+ 		return;
+
+@@ -2093,6 +2176,8 @@ tty_cmd_cells(struct tty *tty, const struct tty_ctx *ctx)
+ 	const char		*cp = ctx->data.data;
+ 	size_t			 n = ctx->data.size;
+
++	if (tty_bidi_redraw(tty, ctx, ctx->ocy, 1))
++		return;
+ 	if (!tty_is_visible(tty, ctx, ctx->ocx, ctx->ocy, n, 1))
+ 		return;
+
+diff --git a/window.c b/window.c
+index 77a4e5bc..08816fbb 100644
+--- a/window.c
++++ b/window.c
+@@ -2096,6 +2096,7 @@ window_pane_prompt_key(struct window_pane *wp, struct client *c, key_code key,
+ 	struct prompt			*prompt = wp->prompt;
+ 	struct window_pane_prompt	*wpp = wp->prompt_data;
+ 	enum prompt_key_result		 result;
++	struct mouse_event		 pm;
+ 	u_int				 wp_id = wp->id, x, y, py;
+ 	int				 redraw = 0;
+
+@@ -2105,11 +2106,16 @@ window_pane_prompt_key(struct window_pane *wp, struct client *c, key_code key,
+ 	if (wpp != NULL)
+ 		wpp->c = c;
+ 	if (KEYC_IS_MOUSE(key)) {
++		/* The prompt is drawn as it is over any bidi layout. */
++		if (m != NULL) {
++			memcpy(&pm, m, sizeof pm);
++			pm.bidi = 0;
++		}
+ 		if (m == NULL ||
+ 		    MOUSE_BUTTONS(m->b) != MOUSE_BUTTON_1 ||
+ 		    MOUSE_DRAG(m->b) ||
+ 		    MOUSE_RELEASE(m->b) ||
+-		    cmd_mouse_at(wp, m, &x, &y, 0) != 0)
++		    cmd_mouse_at(wp, &pm, &x, &y, 0) != 0)
+ 			result = PROMPT_KEY_NOT_HANDLED;
+ 		else {
+ 			if (options_get_number(oo, "status-position") == 0)

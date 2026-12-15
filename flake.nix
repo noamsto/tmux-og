@@ -71,14 +71,24 @@
         # popup a remote shell opens inside a bridged session resolves to the
         # daemon's control client and silently opens nothing (#738). Drop once
         # upstream takes it.
-        patches = (old.patches or []) ++ [./patches/tmux-display-popup-control-client.patch];
+        # FriBidi layout of panes that set BDSM, for terminals in explicit bidi
+        # mode (kitty): the net change of noamsto/tmux#20 against upstream.
+        # --enable-bidi makes a missing FriBidi fail configure instead of
+        # silently building without it. Drop once upstream or the fork's
+        # pinned rev carries it.
+        patches =
+          (old.patches or [])
+          ++ [
+            ./patches/tmux-display-popup-control-client.patch
+            ./patches/tmux-bidi-fribidi.patch
+          ];
         configureFlags =
           old.configureFlags
-          ++ ["--disable-asan"]
+          ++ ["--disable-asan" "--enable-bidi"]
           ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isDarwin ["--enable-jemalloc"];
         buildInputs =
           old.buildInputs
-          ++ [pkgs.libpng pkgs.zlib]
+          ++ [pkgs.libpng pkgs.zlib pkgs.fribidi]
           ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isDarwin [pkgs.jemalloc];
       });
   in
@@ -458,7 +468,11 @@
           };
 
           # General
-          typos.enable = true;
+          typos = {
+            enable = true;
+            # Carried upstream tmux source keeps its own identifiers.
+            excludes = ["^patches/"];
+          };
           check-merge-conflicts.enable = true;
           trim-trailing-whitespace = {
             enable = true;
