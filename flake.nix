@@ -74,8 +74,7 @@
         # FriBidi layout of panes that set BDSM, for terminals in explicit bidi
         # mode (kitty): the net change of noamsto/tmux#20 against upstream.
         # --enable-bidi makes a missing FriBidi fail configure instead of
-        # silently building without it. Drop once upstream or the fork's
-        # pinned rev carries it.
+        # silently building without it. Drop once upstream takes it.
         patches =
           (old.patches or [])
           ++ [
