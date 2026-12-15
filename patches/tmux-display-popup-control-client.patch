@@ -17,18 +17,21 @@ has no other client for cmd_find_best_client() to pick, so every popup-based
 tool in a bridged session opens nothing at all.
 
 Dropping only that bail is not enough on its own: past it, the function sets
-new_wp->wait_item and returns CMD_RETURN_WAIT, which parks the queuing item
-until the popup pane exits. For an ordinary command client that is the whole
-point of -E — it blocks the shell that asked for the popup. But when the
-command reached here off a control client's own queue (a remote `set-hook
-after-split-window "display-popup -E ..."` fired by something the client
-itself sent, or a display-popup the client sent directly), that is the same
-queue the control client depends on for every other command it sends — so
-waiting there wedges the client, including the keystrokes the popup needs to
-make progress. Only that item's queuing client (cmdq_get_client(), not the
-possibly-different target client used for placement) determines whether to
-wait: return CMD_RETURN_NORMAL without setting wait_item when it is a control
-client, and wait as before otherwise.
+new_wp->wait_item and returns CMD_RETURN_WAIT_DEFER, which parks the queuing
+item until the popup pane exits (cmd-queue.c still parks queue->waiting for
+CLIENT_CONTROL clients even under CMD_RETURN_WAIT_DEFER, so the
+CMD_RETURN_NORMAL path for control clients is still required). For an
+ordinary command client that is the whole point of -E — it blocks the shell
+that asked for the popup. But when the command reached here off a control
+client's own queue (a remote `set-hook after-split-window "display-popup -E
+..."` fired by something the client itself sent, or a display-popup the client
+sent directly), that is the same queue the control client depends on for
+every other command it sends — so waiting there wedges the client, including
+the keystrokes the popup needs to make progress. Only that item's queuing
+client (cmdq_get_client(), not the possibly-different target client used for
+placement) determines whether to wait: return CMD_RETURN_NORMAL without
+setting wait_item when it is a control client, and return
+CMD_RETURN_WAIT_DEFER otherwise.
 
 Not submitted upstream: tmux/tmux#5551 only made popups a no-op for control
 clients and left this bail in place, so drop this file only if upstream removes
@@ -36,7 +39,7 @@ the bail itself.
 
 --- a/cmd-display-menu.c
 +++ b/cmd-display-menu.c
-@@ -392,6 +392,7 @@ cmd_display_popup_exec(struct cmd *self, struct cmdq_item *item)
+@@ -450,6 +450,7 @@ cmd_display_popup_exec(struct cmd *self, struct cmdq_item *item)
  	struct cmd_find_state	*target = cmdq_get_target(item);
  	struct session		*s = target->s;
  	struct client		*tc = cmdq_get_target_client(item);
@@ -44,7 +47,7 @@ the bail itself.
  	struct winlink		*wl = target->wl;
  	struct window		*w = wl->window;
  	struct window_pane	*wp = target->wp, *new_wp = NULL;
-@@ -404,6 +405,7 @@ cmd_display_popup_exec(struct cmd *self, struct cmdq_item *item)
+@@ -462,6 +463,7 @@ cmd_display_popup_exec(struct cmd *self, struct cmdq_item *item)
  	const char		*border_style = args_get(args, 'S');
  	char			*cause = NULL, *title = NULL;
  	enum pane_lines		 lines = PANE_LINES_SINGLE;
@@ -52,7 +55,7 @@ the bail itself.
  	u_int			 px, py, sx, sy, count = args_count(args);
  	struct args_value	*av;
  	long long		 ll;
-@@ -413,8 +415,6 @@ cmd_display_popup_exec(struct cmd *self, struct cmdq_item *item)
+@@ -471,8 +473,6 @@ cmd_display_popup_exec(struct cmd *self, struct cmdq_item *item)
  			server_kill_pane(w->modal);
  		return (CMD_RETURN_NORMAL);
  	}
@@ -61,7 +64,7 @@ the bail itself.
  	if (w->modal != NULL)
  		return (CMD_RETURN_NORMAL);
 
-@@ -560,13 +560,27 @@ cmd_display_popup_exec(struct cmd *self, struct cmdq_item *item)
+@@ -618,13 +618,27 @@ cmd_display_popup_exec(struct cmd *self, struct cmdq_item *item)
  		events_fire("pane-title-changed", ep);
  	}
 
@@ -79,14 +82,14 @@ the bail itself.
 +		retval = CMD_RETURN_NORMAL;
 +	else {
 +		new_wp->wait_item = item;
-+		retval = CMD_RETURN_WAIT;
++		retval = CMD_RETURN_WAIT_DEFER;
 +	}
  	server_redraw_session(s);
  	if (sc.argv != NULL)
  		cmd_free_argv(sc.argc, sc.argv);
  	environ_free(sc.environ);
  	free(title);
--	return (CMD_RETURN_WAIT);
+-	return (CMD_RETURN_WAIT_DEFER);
 +	return (retval);
 
  out:
