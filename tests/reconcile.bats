@@ -135,6 +135,19 @@ wait_for() {
 	[ ! -f "$STATE/setlog" ]
 }
 
+@test "pane that left every work tree with only @branch and @git_root clears both" {
+	# #1540: tmux-worktree-match can unset @worktree alone, leaving @branch and
+	# @git_root behind with neither guard option set; the clear must still fire.
+	printf '%s' "feat/95-test" >"$STATE/opt_@branch"
+	printf '%s' "$TOP" >"$STATE/opt_@git_root"
+	FAKE_CWD="$PLAIN" run bash "$RECONCILE" @1
+	[ "$status" -eq 0 ]
+	grep -q 'unset @branch' "$STATE/setlog"
+	grep -q 'unset @git_root' "$STATE/setlog"
+	[ ! -f "$STATE/opt_@branch" ]
+	[ ! -f "$STATE/opt_@git_root" ]
+}
+
 @test "pane that left every work tree with --cwd-move fires the reflow fake exactly once with --force" {
 	# The badge is a reflow-written copy of @pr_*, so the clear path must force
 	# a reflow or the stale badge stays on screen (#1534).
