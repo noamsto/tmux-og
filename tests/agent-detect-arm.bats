@@ -118,3 +118,72 @@ setup() {
 	[ "$status" -eq 0 ]
 	grep -q 'pipe-pane.*%11.*agent-detect 11' "$BATS_TEST_TMPDIR/pipe.log"
 }
+
+# #1531: agent panes get `bidi-layout on`; everything else keeps the default.
+# Row: id|cmd|pipe|win|bridge|has|manual|birth|seen|path|float|wt|root|branch|
+# head|ai|task|sid|drole|crole|bidi|og_bidi|session.
+bidi_row() {
+	printf '%s|%s|0|@1|%s||||||||||||||||%s|%s|s\n' "$1" "$2" "$3" "$4" "${5:-}"
+}
+
+bidi_setup() {
+	cat >"$FAKEBIN/tmux" <<-EOF
+		#!/bin/sh
+		case "\$*" in
+		*"list-panes"*) cat "$BATS_TEST_TMPDIR/rows" ;;
+		*"set -qp"*) echo "\$@" >>"$BATS_TEST_TMPDIR/set.log" ;;
+		esac
+	EOF
+	: >"$BATS_TEST_TMPDIR/set.log"
+}
+
+@test "bidi: agent panes on the default layout are switched to on" {
+	bidi_setup
+	{
+		bidi_row %3 codex "" app
+		bidi_row %7 .claude-wrapped "" app
+		bidi_row %11 agent-host-2.0.9-linux-x86_64 "" app
+	} >"$BATS_TEST_TMPDIR/rows"
+	run bash -c 'source scripts/tmux-update-icons.sh; arm_agent_detect force'
+	[ "$status" -eq 0 ]
+	grep -q -- '-t %3 bidi-layout on' "$BATS_TEST_TMPDIR/set.log"
+	grep -q -- '-t %7 bidi-layout on' "$BATS_TEST_TMPDIR/set.log"
+	grep -q -- '-t %11 bidi-layout on' "$BATS_TEST_TMPDIR/set.log"
+}
+
+@test "bidi: shell and editor panes keep the default" {
+	bidi_setup
+	{
+		bidi_row %5 fish "" app
+		bidi_row %9 .nvim-wrapped "" app
+	} >"$BATS_TEST_TMPDIR/rows"
+	run bash -c 'source scripts/tmux-update-icons.sh; arm_agent_detect force'
+	[ "$status" -eq 0 ]
+	[ ! -s "$BATS_TEST_TMPDIR/set.log" ]
+}
+
+@test "bidi: already-on, user-set, unpatched and mirror agent panes are left alone" {
+	bidi_setup
+	{
+		bidi_row %3 codex "" on
+		bidi_row %4 codex "" off
+		bidi_row %6 codex "" ""
+		bidi_row %8 codex 1 app
+	} >"$BATS_TEST_TMPDIR/rows"
+	run bash -c 'source scripts/tmux-update-icons.sh; arm_agent_detect force'
+	[ "$status" -eq 0 ]
+	[ ! -s "$BATS_TEST_TMPDIR/set.log" ]
+}
+
+@test "bidi: our own on is removed once the pane no longer hosts an agent" {
+	bidi_setup
+	{
+		bidi_row %5 fish "" on 1
+		bidi_row %9 .nvim-wrapped "" on ""
+	} >"$BATS_TEST_TMPDIR/rows"
+	run bash -c 'source scripts/tmux-update-icons.sh; arm_agent_detect force'
+	[ "$status" -eq 0 ]
+	grep -q -- '-qpu -t %5 bidi-layout' "$BATS_TEST_TMPDIR/set.log"
+	run grep -q '%9' "$BATS_TEST_TMPDIR/set.log"
+	[ "$status" -ne 0 ]
+}

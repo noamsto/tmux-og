@@ -174,7 +174,7 @@ arm_agent_detect() {
 	# task/session_name with nothing left to catch it. #{session_name} is last
 	# because it may contain '|'.
 	local rows
-	rows=$(tmux list-panes -a -F '#{pane_id}|#{pane_current_command}|#{pane_pipe}|#{window_id}|#{@bridge_win}|#{@window_has_agent}|#{@window_manual_name}|#{@og_birth_size}|#{@og_birth_seen}|#{s/[|]/ /:pane_current_path}|#{pane_floating_flag}|#{s/[|]/ /:@worktree}|#{s/[|]/ /:@git_root}|#{s/[|]/ /:@branch}|#{s/[|]/ /:@window_head_seen}|#{s/[|]/ /:@window_ai_name}|#{s/[|]/ /:@window_task}|#{session_id}|#{@window_dispatcher_role}|#{s/[|]/ /:@crew_role}|#{session_name}' 2>/dev/null) || return 0
+	rows=$(tmux list-panes -a -F '#{pane_id}|#{pane_current_command}|#{pane_pipe}|#{window_id}|#{@bridge_win}|#{@window_has_agent}|#{@window_manual_name}|#{@og_birth_size}|#{@og_birth_seen}|#{s/[|]/ /:pane_current_path}|#{pane_floating_flag}|#{s/[|]/ /:@worktree}|#{s/[|]/ /:@git_root}|#{s/[|]/ /:@branch}|#{s/[|]/ /:@window_head_seen}|#{s/[|]/ /:@window_ai_name}|#{s/[|]/ /:@window_task}|#{session_id}|#{@window_dispatcher_role}|#{s/[|]/ /:@crew_role}|#{bidi-layout}|#{@og_bidi}|#{session_name}' 2>/dev/null) || return 0
 	# claude_reap_dead_panes deletes under CLAUDE_STATUS_DIR -- a per-user dir
 	# shared by every tmux server of this uid, which TMUX_TMPDIR/-L isolation
 	# does not touch -- by checking each pane id against THIS CALLER's own
@@ -208,7 +208,7 @@ arm_agent_detect() {
 	# its session id.
 	local -A win_role_cur=() win_role_rank=() win_sid=()
 	local -A win_head_cwd=() win_head_pane=() win_head_wt=() win_head_root=() win_head_br=() win_head_memo=()
-	local pid cmd piped wid bridge ha manual birth seen pcur_path pfloat worktree git_root branch head_seen ai task sid drole crole sname rank
+	local pid cmd piped wid bridge ha manual birth seen pcur_path pfloat worktree git_root branch head_seen ai task sid drole crole bidi ogbidi sname rank
 	# This server's pid for the launcher-hosted evidence check (#1091): $SERVER_PID
 	# on the per-tick path, else parsed out of $TMUX (`sock,pid,idx`), which the
 	# run-shell sweep inherits. Empty fails closed against a `server=` line.
@@ -222,7 +222,7 @@ arm_agent_detect() {
 	}
 	# Guarded so a suite sourcing this script without lib-claude stays quiet.
 	declare -F claude_pane_hosts_agent >/dev/null && hosted_ok=1
-	while IFS='|' read -r pid cmd piped wid bridge ha manual birth seen pcur_path pfloat worktree git_root branch head_seen ai task sid drole crole sname; do
+	while IFS='|' read -r pid cmd piped wid bridge ha manual birth seen pcur_path pfloat worktree git_root branch head_seen ai task sid drole crole bidi ogbidi sname; do
 		# A here-string of an empty result still yields one blank line.
 		[[ -n $pid ]] || continue
 		# A shifted row (see the format comment above) leaves nothing here, so
@@ -276,9 +276,13 @@ arm_agent_detect() {
 				# every sweep would re-fork it), and no birth repaint or grace.
 				if ((hosted_ok)) && [[ $bridge != 1 ]] && claude_pane_hosts_agent "$pid" "$srv"; then
 					[[ $wid =~ ^@[0-9]+$ ]] && win_has[$wid]=1
+					[[ $bidi == app ]] && tmux set -qp -t "$pid" bidi-layout on \; set -qp -t "$pid" @og_bidi 1
 					((stamp)) && printf '%s\n' "$CLAUDE_NOW" >"$CLAUDE_LIVE_DIR/${pid#%}"
 					continue
 				fi
+				# Our own bidi-layout write is undone once the agent is gone, so a
+				# vim started in the pane is not reordered by tmux (#1531).
+				[[ $ogbidi == 1 ]] && tmux set -qpu -t "$pid" bidi-layout \; set -qpu -t "$pid" @og_bidi
 				# Sweep only: a stamped pane seen running a non-agent command for
 				# BIRTH_GRACE_SWEEPS sweeps loses its stamp, so an agent started late
 				# in an old, resized pane is not nudged.
@@ -295,6 +299,11 @@ arm_agent_detect() {
 			esac
 		fi
 		[[ $wid =~ ^@[0-9]+$ ]] && win_has[$wid]=1
+		# Agent TUIs never set BDSM, so the default `app` layout leaves their
+		# Hebrew in the terminal's LTR order (#1531). `app` is the effective
+		# default and is empty on a tmux without the FriBidi patch, so an
+		# explicit user value and an unpatched server are both left alone.
+		[[ $bridge != 1 && $bidi == app ]] && tmux set -qp -t "$pid" bidi-layout on \; set -qp -t "$pid" @og_bidi 1
 		# Sweep caller only: the per-tick caller runs once per attached client in
 		# the same second and would race itself. The claim is one command list
 		# inside the server, so two overlapping sweeps can't both win it.
