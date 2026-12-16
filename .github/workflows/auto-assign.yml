@@ -9,4 +9,4 @@ permissions:
 
 jobs:
   assign:
-    uses: noamsto/.github/.github/workflows/auto-assign.yml@v1
+    uses: noamsto/.github/.github/workflows/auto-assign.yml@v2

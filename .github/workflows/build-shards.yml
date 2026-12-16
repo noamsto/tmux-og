@@ -64,7 +64,7 @@ jobs:
         if: steps.scope.outputs.docs_only != 'true'
       # Read-only, like lint: no authToken, so cachix-action never writes the
       # token into the runner's config where PR-controlled builds could read it.
-      - uses: cachix/cachix-action@v17
+      - uses: cachix/cachix-action@v18
         if: steps.scope.outputs.docs_only != 'true'
         with:
           name: lazytmux
