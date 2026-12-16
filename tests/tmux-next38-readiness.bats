@@ -117,7 +117,15 @@ wait_for_client() {
 # check, so detach both before stamping: the label text is then the fixture.
 stamps_stay() {
 	t set-hook -gu 'after-new-window[10]'
+	t set-hook -gu 'after-new-session[10]'
 	t set-hook -g -u -B '@og-sweep-tick'
+	# The reconcile setup()'s new-session already queued runs in the background;
+	# let it exit so it cannot read the stamps below.
+	local i
+	for i in {1..50}; do
+		grep -qa "tmux-reconcile-[w]indow" /proc/[0-9]*/cmdline 2>/dev/null || return 0
+		sleep 0.1
+	done
 }
 
 @test "wrapper runs the pinned upstream tmux and catppuccin renders theme variables" {
