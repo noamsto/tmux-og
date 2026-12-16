@@ -42,7 +42,6 @@ type Data struct {
 	// in, and carry no trailing newline; see carouselBind for the contract.
 	CarouselBind   string
 	PrdashBind     string
-	LazygitBind    string
 	BtopBind       string
 	K9sBind        string
 	YaziBind       string
@@ -106,7 +105,6 @@ func Build(cfg *config.Config, p *paths.Paths) Data {
 		BridgeCtl:          bridgeCtl(p),
 		CarouselBind:       carouselBind(p),
 		PrdashBind:         prdashBind(p),
-		LazygitBind:        lazygitBind(p),
 		BtopBind:           btopBind(p),
 		K9sBind:            k9sBind(p),
 		YaziBind:           yaziBind(p),

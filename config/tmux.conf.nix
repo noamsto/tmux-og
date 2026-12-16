@@ -1170,7 +1170,7 @@
   wrapperBinPkgs =
     [tmuxPkg]
     ++ scripts
-    ++ [picker-generate pkgs.bash pkgs.lazygit pkgs.yazi pkgs.btop pkgs.zoxide pkgs.jq pkgs.util-linux pkgs.coreutils pkgs.xdg-utils pkgs.chafa pkgs.socat]
+    ++ [picker-generate pkgs.bash pkgs.yazi pkgs.btop pkgs.zoxide pkgs.jq pkgs.util-linux pkgs.coreutils pkgs.xdg-utils pkgs.chafa pkgs.socat]
     ++ lib.optional (carousel-toggle != null) carousel-toggle
     ++ lib.optional (prdash != null) prdash;
 

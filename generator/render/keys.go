@@ -184,17 +184,12 @@ func prdashBind(p *paths.Paths) string {
 
 const prdashMirrorGate = "#{&&:#{&&:#{@bridge_win},#{@bridge_pane}},#{@bridge_repo}}"
 
-func lazygitBind(p *paths.Paths) string {
-	return bridgedFloatTool(p, "g", "Open lazygit", "lazygit", floatFull, "-c '#{pane_current_path}' ",
-		"lazygit \\; set -p @pane_label lazygit")
-}
-
 func yaziBind(p *paths.Paths) string {
 	return bridgedFloatTool(p, "y", "Open yazi file manager", "yazi", floatFull, "-c '#{pane_current_path}' ",
 		"yazi \\; set -p @pane_label yazi")
 }
 
-// btop takes no -c prefix on the local leg: unlike prdash/lazygit/yazi it does
+// btop takes no -c prefix on the local leg: unlike prdash/yazi it does
 // not depend on cwd. The remote leg still receives @bridge_dir like every
 // bridgedFloatTool bind, so the remote float opens in the remote window's dir.
 func btopBind(p *paths.Paths) string {
