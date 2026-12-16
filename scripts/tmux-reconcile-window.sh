@@ -28,6 +28,38 @@ target="${1:-}"
 # Empty when enrich is disabled (Nix build-time substitution).
 issue_stamp="@issue_stamp@"
 
+# Unset the twelve @pr_* options a re-tag clears; shared by the re-tag block
+# below and clear_repo_stamps so the list exists once.
+clear_pr_stamps() {
+	tmux set-option -t "$target" -wu @pr_number 2>/dev/null
+	tmux set-option -t "$target" -wu @pr_title 2>/dev/null
+	tmux set-option -t "$target" -wu @pr_state 2>/dev/null
+	tmux set-option -t "$target" -wu @pr_check_state 2>/dev/null
+	tmux set-option -t "$target" -wu @pr_url 2>/dev/null
+	tmux set-option -t "$target" -wu @pr_mergeable 2>/dev/null
+	tmux set-option -t "$target" -wu @pr_draft 2>/dev/null
+	tmux set-option -t "$target" -wu @pr_review 2>/dev/null
+	tmux set-option -t "$target" -wu @pr_auto_merge 2>/dev/null
+	tmux set-option -t "$target" -wu @pr_check_progress 2>/dev/null
+	tmux set-option -t "$target" -wu @pr_glyph 2>/dev/null
+	tmux set-option -t "$target" -wu @pr_branch 2>/dev/null
+}
+
+# Drop the repo stamps when the pane's cwd is no longer a work tree (#1534).
+# Idempotent: a window that never carried stamps (no @worktree and no
+# @pr_number) returns without a single tmux write, so the per-tick path stays
+# write-free.
+clear_repo_stamps() {
+	local wt pr
+	wt=$(tmux show-options -t "$target" -wqv @worktree 2>/dev/null)
+	pr=$(tmux show-options -t "$target" -wqv @pr_number 2>/dev/null)
+	[[ -z $wt && -z $pr ]] && return 0
+	tmux set-option -t "$target" -wu @worktree 2>/dev/null
+	tmux set-option -t "$target" -wu @git_root 2>/dev/null
+	tmux set-option -t "$target" -wu @branch 2>/dev/null
+	clear_pr_stamps
+}
+
 cwd_move=0
 if [[ -n ${2:-} && -n ${3:-} ]]; then
 	# Explicit mode: the caller (worktrunk) knows the worktree/branch
@@ -43,7 +75,11 @@ else
 	# attached client's active window, not the just-created one.
 	cwd=$(tmux display-message -t "$target" -p '#{pane_current_path}' 2>/dev/null) || exit 0
 	[[ -z $cwd ]] && exit 0
-	git -C "$cwd" rev-parse --is-inside-work-tree >/dev/null 2>&1 || exit 0
+	if ! git -C "$cwd" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+		# A pane that left every work tree must not keep the old repo's PR badge; with no @worktree the PR poll stops, so a kept badge freezes.
+		clear_repo_stamps
+		exit 0
+	fi
 	top=$(git -C "$cwd" rev-parse --show-toplevel 2>/dev/null) || exit 0
 	[[ -z $top ]] && exit 0
 	# Real branch name (matches tmux-update-icons / tmux-branch-display); empty on
@@ -83,18 +119,7 @@ if [[ -n $cur_wt && ($cur_wt != "$top" || $cur_br != "$br" || $stale_pr -eq 1) ]
 	# and @pr_check_state specifically also keeps notify_pr_change from firing a
 	# false "PR merged"/"checks failed" toast on the next fetch, since it reads
 	# an empty prior field as discovery.
-	tmux set-option -t "$target" -wu @pr_number 2>/dev/null
-	tmux set-option -t "$target" -wu @pr_title 2>/dev/null
-	tmux set-option -t "$target" -wu @pr_state 2>/dev/null
-	tmux set-option -t "$target" -wu @pr_check_state 2>/dev/null
-	tmux set-option -t "$target" -wu @pr_url 2>/dev/null
-	tmux set-option -t "$target" -wu @pr_mergeable 2>/dev/null
-	tmux set-option -t "$target" -wu @pr_draft 2>/dev/null
-	tmux set-option -t "$target" -wu @pr_review 2>/dev/null
-	tmux set-option -t "$target" -wu @pr_auto_merge 2>/dev/null
-	tmux set-option -t "$target" -wu @pr_check_progress 2>/dev/null
-	tmux set-option -t "$target" -wu @pr_glyph 2>/dev/null
-	tmux set-option -t "$target" -wu @pr_branch 2>/dev/null
+	clear_pr_stamps
 fi
 
 # Derive @issue_* from the branch (enrich only; placeholder empty when disabled).
