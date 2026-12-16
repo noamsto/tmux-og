@@ -111,6 +111,15 @@ wait_for_client() {
 	return 1
 }
 
+# These tests stamp fake @branch values on windows whose cwd is the build dir,
+# which is outside every git work tree. The reconciler clears repo stamps in such
+# a window (#1543), from the creation hook and from the sweep monitor's cwd-move
+# check, so detach both before stamping: the label text is then the fixture.
+stamps_stay() {
+	t set-hook -gu 'after-new-window[10]'
+	t set-hook -g -u -B '@og-sweep-tick'
+}
+
 @test "wrapper runs the pinned upstream tmux and catppuccin renders theme variables" {
 	run t -V
 	[ "$status" -eq 0 ]
@@ -123,6 +132,7 @@ wait_for_client() {
 }
 
 @test "status-format 0-4 parse and the W loop expands after reflow" {
+	stamps_stay
 	t set-option -t s:1 -w @branch "feat/next38-one"
 	for idx in 2 3 4 5 6 7 8 9 10; do
 		t new-window -t s -c "$PWD"
@@ -544,6 +554,7 @@ wait_for_client() {
 }
 
 @test "multi-row separators respect row boundaries and omit only at each row's last window" {
+	stamps_stay
 	t set-option -t s:1 -w @branch "feat/next38-one"
 	for idx in 2 3 4 5 6 7 8 9 10; do
 		t new-window -t s -c "$PWD"
