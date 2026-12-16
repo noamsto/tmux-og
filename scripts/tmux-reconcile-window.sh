@@ -28,8 +28,7 @@ target="${1:-}"
 # Empty when enrich is disabled (Nix build-time substitution).
 issue_stamp="@issue_stamp@"
 
-# Unset the twelve @pr_* options a re-tag clears; shared by the re-tag block
-# below and clear_repo_stamps so the list exists once.
+# Unset the twelve @pr_* options a re-tag clears, so the list exists once.
 clear_pr_stamps() {
 	tmux set-option -t "$target" -wu @pr_number 2>/dev/null
 	tmux set-option -t "$target" -wu @pr_title 2>/dev/null
@@ -48,8 +47,8 @@ clear_pr_stamps() {
 # Drop the repo stamps when the pane's cwd is no longer a work tree (#1534).
 # Idempotent: a window that never carried stamps (no @worktree and no
 # @pr_number) returns without a single tmux write, so the per-tick path stays
-# write-free. Sets repo_stamps_cleared=1 when it actually cleared, so the
-# caller can force a reflow only for a real clear.
+# write-free. Also sets repo_stamps_cleared, an out-param the caller reads to
+# tell a real clear from that no-op.
 clear_repo_stamps() {
 	local wt pr
 	wt=$(tmux show-options -t "$target" -wqv @worktree 2>/dev/null)
@@ -82,11 +81,10 @@ else
 		repo_stamps_cleared=0
 		clear_repo_stamps
 		if [[ $cwd_move -eq 1 && $repo_stamps_cleared -eq 1 ]]; then
-			# The on-screen badge renders @window_pr_*, a reflow-written copy of
-			# @pr_* (tmux-reflow-windows), so clearing the options alone leaves the
-			# rendered badge stale — and nothing else re-triggers a reflow (the
-			# tmux-update-icons memos are settled). Force one, gated on cwd_move so
-			# a creation-hook call stays write-free, per the block below.
+			# The badge on screen renders @window_pr_*, a reflow-written copy of
+			# @pr_* (tmux-reflow-windows), so clearing the options alone leaves it
+			# stale and nothing else re-triggers a reflow. Gated on cwd_move so a
+			# creation-hook call stays write-free, per the block below.
 			@reflow@ "$(tmux display-message -t "$target" -p '#{session_name}')" --force >/dev/null 2>&1 &
 			disown
 		fi
