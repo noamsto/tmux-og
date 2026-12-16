@@ -45,15 +45,17 @@ clear_pr_stamps() {
 }
 
 # Drop the repo stamps when the pane's cwd is no longer a work tree (#1534).
-# Idempotent: a window that never carried stamps (no @worktree and no
-# @pr_number) returns without a single tmux write, so the per-tick path stays
-# write-free. Also sets repo_stamps_cleared, an out-param the caller reads to
-# tell a real clear from that no-op.
+# Idempotent: a window that never carried stamps (no @worktree, @pr_number,
+# @branch or @git_root) returns without a single tmux write, so the per-tick
+# path stays write-free. Also sets repo_stamps_cleared, an out-param the
+# caller reads to tell a real clear from that no-op.
 clear_repo_stamps() {
-	local wt pr
+	local wt pr br gr
 	wt=$(tmux show-options -t "$target" -wqv @worktree 2>/dev/null)
 	pr=$(tmux show-options -t "$target" -wqv @pr_number 2>/dev/null)
-	[[ -z $wt && -z $pr ]] && return 0
+	br=$(tmux show-options -t "$target" -wqv @branch 2>/dev/null)
+	gr=$(tmux show-options -t "$target" -wqv @git_root 2>/dev/null)
+	[[ -z $wt && -z $pr && -z $br && -z $gr ]] && return 0
 	repo_stamps_cleared=1
 	tmux set-option -t "$target" -wu @worktree 2>/dev/null
 	tmux set-option -t "$target" -wu @git_root 2>/dev/null
