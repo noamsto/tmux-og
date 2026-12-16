@@ -1,0 +1,330 @@
+diff --git a/bidi.c b/bidi.c
+index 14599a40..37f9c3e4 100644
+--- a/bidi.c
++++ b/bidi.c
+@@ -31,7 +31,9 @@
+  * Lay out a line of a pane screen whose application asked for implicit bidi
+  * (BDSM set), for a terminal in explicit mode: the cells are reordered into
+  * visual order with FriBidi, characters at RTL levels are mirrored and Arabic
+- * is shaped into presentation forms. Each pane row is one paragraph.
++ * is shaped into presentation forms. Each pane row is one paragraph, except
++ * that box-drawing borders stay at their columns and the text between them is
++ * a paragraph of its own, so an RTL table row keeps its columns in place.
+  */
+
+ #ifdef HAVE_FRIBIDI
+@@ -54,10 +56,15 @@ window_pane_bidi(struct window_pane *wp, struct screen *s)
+ 	if (layout == 0 || (layout == 2 && (~mode & MODE_BIDI)))
+ 		return (0);
+
++	/*
++	 * An application that set the bidi mode chooses the direction; for
++	 * any other it comes from the text, with the direction set by SCP (LTR
++	 * by default) for a line without a strong character.
++	 */
+ 	flags = BIDI_LAYOUT;
+ 	if (mode & MODE_BIDI_RTL)
+ 		flags |= BIDI_RTL;
+-	if (mode & MODE_BIDI_AUTO)
++	if ((mode & MODE_BIDI_AUTO) || (~mode & MODE_BIDI))
+ 		flags |= BIDI_AUTO;
+ 	return (flags);
+ }
+@@ -99,6 +106,96 @@ bidi_is_control(int wc)
+ 	    wc == 0x061c);				/* ALM */
+ }
+
++/* Is this a box-drawing character with a vertical stroke (a table border)? */
++static int
++bidi_is_border(int wc)
++{
++	if (wc < 0x2500 || wc > 0x257f)
++		return (0);
++	switch (wc) {
++	case 0x2500:	/* horizontal lines */
++	case 0x2501:
++	case 0x2504:
++	case 0x2505:
++	case 0x2508:
++	case 0x2509:
++	case 0x254c:
++	case 0x254d:
++	case 0x2550:
++	case 0x2574:	/* horizontal half lines */
++	case 0x2576:
++	case 0x2578:
++	case 0x257a:
++	case 0x257c:
++	case 0x257e:
++	case 0x2571:	/* diagonals */
++	case 0x2572:
++	case 0x2573:
++		return (0);
++	}
++	return (1);
++}
++
++/*
++ * Lay out n characters of a line as one paragraph and place them in visual
++ * order from visual column *v.
++ */
++static void
++bidi_layout_run(FriBidiChar *str, u_int *col, u_int n, FriBidiParType base,
++    u_int *width, struct bidi_line *bl, u_int *v)
++{
++	FriBidiCharType		*types;
++	FriBidiBracketType	*btypes;
++	FriBidiLevel		*levels;
++	FriBidiArabicProp	*props;
++	FriBidiStrIndex		*map;
++	u_int			 i, j, w, x;
++	int			 shaped = 0;
++
++	types = xcalloc(n, sizeof *types);
++	btypes = xcalloc(n, sizeof *btypes);
++	levels = xcalloc(n, sizeof *levels);
++	props = xcalloc(n, sizeof *props);
++	map = xcalloc(n, sizeof *map);
++
++	for (i = 0; i < n; i++)
++		map[i] = i;
++	fribidi_get_bidi_types(str, n, types);
++	fribidi_get_bracket_types(str, n, types, btypes);
++	if (fribidi_get_par_embedding_levels_ex(types, btypes, n, &base,
++	    levels) == 0)
++		goto place;
++	fribidi_get_joining_types(str, n, props);
++	fribidi_join_arabic(types, n, levels, props);
++	fribidi_shape(FRIBIDI_FLAG_SHAPE_MIRRORING|FRIBIDI_FLAG_SHAPE_ARAB_PRES,
++	    levels, n, props, str);
++	if (fribidi_reorder_line(0, types, n, 0, base, levels, NULL,
++	    map) == 0) {
++		for (i = 0; i < n; i++)
++			map[i] = i;
++		goto place;
++	}
++	shaped = 1;
++
++place:
++	for (i = 0; i < n; i++) {
++		j = map[i];
++		x = col[j];
++		if (x == UINT_MAX)
++			continue;
++		if (shaped)
++			bl->wc[x] = str[j];
++		for (w = 0; w < width[x]; w++)
++			bl->v2l[(*v)++] = x + w;
++	}
++
++	free(types);
++	free(btypes);
++	free(levels);
++	free(props);
++	free(map);
++}
++
+ /* Lay out line py of a screen. */
+ static void
+ bidi_layout(struct screen *s, u_int py, int flags, struct bidi_line *bl)
+@@ -107,13 +204,9 @@ bidi_layout(struct screen *s, u_int py, int flags, struct bidi_line *bl)
+ 	struct bidi_text	  bt = { 0 };
+ 	FriBidiChar		 *str;
+ 	FriBidiCharType		 *types;
+-	FriBidiBracketType	 *btypes;
+-	FriBidiLevel		 *levels;
+-	FriBidiArabicProp	 *props;
+-	FriBidiStrIndex		 *map;
+-	FriBidiParType		  base;
++	FriBidiParType		  base, dir;
+ 	u_int			  sx = screen_size_x(s), *col, *width;
+-	u_int			  n, x, v, i, j, w, offset;
++	u_int			  n, x, v, i, a, w, offset;
+ 	int			  wc;
+
+ 	bl->sx = sx;
+@@ -151,56 +244,44 @@ bidi_layout(struct screen *s, u_int py, int flags, struct bidi_line *bl)
+ 	col = bt.col;
+ 	n = bt.n;
+
+-	types = xcalloc(n, sizeof *types);
+-	btypes = xcalloc(n, sizeof *btypes);
+-	levels = xcalloc(n, sizeof *levels);
+-	props = xcalloc(n, sizeof *props);
+-	map = xcalloc(n, sizeof *map);
++	/*
++	 * The direction is the application's, or with autodetection that of
++	 * the first strong character of the line; each cell then takes that of
++	 * its own first strong character, or the line's if it has none.
++	 */
++	base = (flags & BIDI_RTL) ? FRIBIDI_PAR_RTL : FRIBIDI_PAR_LTR;
++	if (flags & BIDI_AUTO) {
++		types = xcalloc(n, sizeof *types);
++		fribidi_get_bidi_types(str, n, types);
++		dir = fribidi_get_par_direction(types, n);
++		free(types);
++		if (dir != FRIBIDI_PAR_ON)
++			base = dir;
++		if (base == FRIBIDI_PAR_RTL)
++			base = FRIBIDI_PAR_WRTL;
++		else
++			base = FRIBIDI_PAR_WLTR;
++	}
+
+-	fribidi_get_bidi_types(str, n, types);
+-	fribidi_get_bracket_types(str, n, types, btypes);
+-	if (flags & BIDI_AUTO)
+-		base = (flags & BIDI_RTL) ? FRIBIDI_PAR_WRTL : FRIBIDI_PAR_WLTR;
+-	else
+-		base = (flags & BIDI_RTL) ? FRIBIDI_PAR_RTL : FRIBIDI_PAR_LTR;
+-	for (i = 0; i < n; i++)
+-		map[i] = i;
+-	if (fribidi_get_par_embedding_levels_ex(types, btypes, n, &base,
+-	    levels) == 0)
+-		goto identity;
+-	fribidi_get_joining_types(str, n, props);
+-	fribidi_join_arabic(types, n, levels, props);
+-	fribidi_shape(FRIBIDI_FLAG_SHAPE_MIRRORING|FRIBIDI_FLAG_SHAPE_ARAB_PRES,
+-	    levels, n, props, str);
+-	if (fribidi_reorder_line(0, types, n, 0, base, levels, NULL, map) == 0)
+-		goto identity;
+-
+-	/* Lay the characters out left to right in visual order. */
++	/* Borders stay at their columns; each run between them is laid out. */
+ 	v = 0;
+-	for (i = 0; i < n; i++) {
+-		j = map[i];
+-		x = col[j];
+-		if (x == UINT_MAX)
++	for (a = 0, i = 0; i <= n; i++) {
++		if (i < n && (col[i] == UINT_MAX || !bidi_is_border(str[i])))
+ 			continue;
+-		bl->wc[x] = str[j];
+-		for (w = 0; w < width[x]; w++)
+-			bl->v2l[v++] = x + w;
++		if (i > a) {
++			bidi_layout_run(str + a, col + a, i - a, base, width,
++			    bl, &v);
++		}
++		if (i < n) {
++			for (w = 0; w < width[col[i]]; w++)
++				bl->v2l[v++] = col[i] + w;
++		}
++		a = i + 1;
+ 	}
+-	goto out;
+
+-identity:
+-	for (x = 0; x < sx; x++)
+-		bl->v2l[x] = x;
+-
+-out:
+ 	free(width);
+ 	free(col);
+ 	free(str);
+-	free(types);
+-	free(btypes);
+-	free(levels);
+-	free(props);
+-	free(map);
+ }
+
+ /* Free a laid out line. */
+diff --git a/options-table.c b/options-table.c
+index 9f9d2000..bf7d632c 100644
+--- a/options-table.c
++++ b/options-table.c
+@@ -1505,7 +1505,9 @@ const struct options_table_entry options_table[] = {
+ 	  .default_num = 2,
+ 	  .text = "Whether tmux lays out bidirectional text in the pane: when "
+ 		  "the application sets the bidi mode ('app'), always ('on') "
+-		  "or never ('off')."
++		  "or never ('off'). If the application has not set the mode, "
++		  "each line's direction comes from its first strong "
++		  "character (or the direction set by SCP if it has none)."
+ 	},
+
+ 	{ .name = "clock-mode-colour",
+diff --git a/regress/bidi-layout.sh b/regress/bidi-layout.sh
+index bb640203..6eaa7606 100644
+--- a/regress/bidi-layout.sh
++++ b/regress/bidi-layout.sh
+@@ -3,9 +3,10 @@
+
+ # Test how a client whose terminal is in explicit bidi mode (the bidi feature)
+ # shows panes: a pane whose application set the bidi mode (BDSM, SM 8) is laid
+-# out by tmux with FriBidi, one paragraph per line, and written in visual order
+-# (RTL lines aligned at the pane's right edge, mirrored brackets, Arabic
+-# presentation forms); every other pane is written as it is. The cursor and
++# out by tmux with FriBidi, one paragraph per line or per table cell between
++# box-drawing borders, and written in visual order (RTL lines aligned at the
++# pane's right edge, mirrored brackets, Arabic presentation forms); every other
++# pane is written as it is. The cursor and
+ # mouse columns are mapped through the layout, copy mode is laid out but copies
+ # logical text, and the bidi-layout option turns the layout off or on per pane.
+ #
+@@ -132,11 +133,12 @@ has "visual order written" yes 'abc (x) \327\235\327\225\327\234\327\251'
+ has "plain pane written as-is" yes "$HE abc"
+
+ # 2. The bidi-layout option: off shows the bidi pane as written, on lays out
+-#    a pane that never set the mode (LTR paragraph).
++#    a pane that never set the mode, each line in the direction of its first
++#    strong character (RTL here).
+ $TMUX2 set -p -t:.0 bidi-layout off || exit 1
+ $TMUX2 set -p -t:.1 bidi-layout on || exit 1
+ check_line "bidi-layout off and on" 0 \
+-	"$HE abc (x)                            │םולש abc"
++	"$HE abc (x)                            │$(printf '%32s' '')abc םולש"
+ [ "$($TMUX2 display -p -t:.0 '#{pane_bidi_layout}')" = 0 ] ||
+ 	fail "pane_bidi_layout with bidi-layout off"
+ [ "$($TMUX2 display -p -t:.1 '#{pane_bidi_layout}')" = 1 ] ||
+@@ -192,4 +194,49 @@ esac
+ [ "$($TMUX2 display -p -t:.0 '#{pane_bidi_layout}')" = 0 ] ||
+ 	fail "pane_bidi_layout in choose-tree"
+
++# start_on <command>
++#   Start with the left pane running the command and laid out with
++#   bidi-layout on.
++start_on() {
++	start "$1" "$PLAIN_PANE"
++	$TMUX2 set -p -t:.0 bidi-layout on || exit 1
++}
++
++# 8. Box-drawing borders stay at their columns and the text between two
++#    borders is laid out on its own, so each cell keeps its text: with the
++#    direction from the text, in an RTL paragraph (where the whole row would
++#    be mirrored) and in an LTR one (where two Hebrew cells would swap).
++TABLE="│ $HE world │ abc │"
++TABLE_SHOWN="│ world םולש │ abc │$(printf '%20s' '')│$PLAIN_SHOWN"
++start_on "printf '$TABLE'; exec sleep 100"
++check_line "table, bidi-layout on" 0 "$TABLE_SHOWN"
++start "printf '\\033[8h\\033[2 k$TABLE\\r\\n├────────────┼─────┤'; exec sleep 100" \
++	"$PLAIN_PANE"
++check_line "table, RTL" 0 "$TABLE_SHOWN"
++check_line "table rule, RTL" 1 "├────────────┼─────┤$(printf '%20s' '')│"
++start "printf '\\033[8h│ $HE │ עולם │'; exec sleep 100" "$PLAIN_PANE"
++check_line "table, LTR" 0 "│ םולש │ םלוע │$(printf '%25s' '')│$PLAIN_SHOWN"
++
++# 9. With bidi-layout on, a line whose first strong character is Hebrew is
++#    RTL even after a neutral prompt symbol (mirrored), and one whose first
++#    strong character is Latin is LTR.
++start_on "printf '❯ $HE עולם nix-amd-ai'; exec sleep 100"
++check_line "prompt" 0 \
++	"$(printf '%18s' '')nix-amd-ai םלוע םולש ❮│$PLAIN_SHOWN"
++start_on "printf 'abc $HE'; exec sleep 100"
++check_line "LTR line" 0 "abc םולש$(printf '%32s' '')│$PLAIN_SHOWN"
++
++# 10. A space typed after a Hebrew word puts the cursor left of the word.
++start_on "printf '$HE '; exec sleep 100"
++check_line "trailing space line" 0 "$(printf '%36s' '')םולש│$PLAIN_SHOWN"
++if ! wait_for_output 34 $TMUX display -p -t0:0.0 '#{cursor_x}' 2>/dev/null; then
++	fail "trailing space cursor at $($TMUX display -p -t0:0.0 '#{cursor_x}'), expected 34"
++fi
++start_on "printf '❯ $HE '; exec sleep 100"
++check_line "prompt trailing space line" 0 \
++	"$(printf '%34s' '')םולש ❮│$PLAIN_SHOWN"
++if ! wait_for_output 32 $TMUX display -p -t0:0.0 '#{cursor_x}' 2>/dev/null; then
++	fail "prompt trailing space cursor at $($TMUX display -p -t0:0.0 '#{cursor_x}'), expected 32"
++fi
++
+ exit $exit_status

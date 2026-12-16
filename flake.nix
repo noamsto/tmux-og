@@ -73,6 +73,8 @@
         # upstream takes it.
         # FriBidi layout of panes that set BDSM, for terminals in explicit bidi
         # mode (kitty): the net change of noamsto/tmux#20 against upstream.
+        # Plus noamsto/tmux#22: table cells stay inside box-drawing borders,
+        # and RTL is picked past a leading prompt symbol.
         # --enable-bidi makes a missing FriBidi fail configure instead of
         # silently building without it. Drop once upstream takes it.
         patches =
@@ -80,6 +82,7 @@
           ++ [
             ./patches/tmux-display-popup-control-client.patch
             ./patches/tmux-bidi-fribidi.patch
+            ./patches/tmux-bidi-layout-cells.patch
           ];
         configureFlags =
           old.configureFlags
