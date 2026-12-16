@@ -107,6 +107,8 @@ wait_for() {
 	# #1534: the cwd is no longer a work tree, but the window still carries the
 	# old repo's stamps — they must be dropped, or the PR badge freezes.
 	printf '%s' "$TOP" >"$STATE/opt_@worktree"
+	printf '%s' "$TOP" >"$STATE/opt_@git_root"
+	printf '%s' "feat/95-test" >"$STATE/opt_@branch"
 	printf '%s' "42" >"$STATE/opt_@pr_number"
 	for opt in @pr_title @pr_state @pr_check_state @pr_url @pr_mergeable @pr_draft @pr_branch @pr_review @pr_auto_merge @pr_check_progress @pr_glyph; do
 		printf 'x' >"$STATE/opt_$opt"
@@ -114,8 +116,12 @@ wait_for() {
 	FAKE_CWD="$PLAIN" run bash "$RECONCILE" @1
 	[ "$status" -eq 0 ]
 	grep -q 'unset @worktree' "$STATE/setlog"
+	grep -q 'unset @git_root' "$STATE/setlog"
+	grep -q 'unset @branch' "$STATE/setlog"
 	grep -q 'unset @pr_number' "$STATE/setlog"
 	grep -q 'unset @pr_glyph' "$STATE/setlog"
+	[ ! -f "$STATE/opt_@git_root" ]
+	[ ! -f "$STATE/opt_@branch" ]
 	for opt in @pr_number @pr_title @pr_state @pr_check_state @pr_url @pr_mergeable @pr_draft @pr_branch @pr_review @pr_auto_merge @pr_check_progress @pr_glyph; do
 		[ ! -f "$STATE/opt_$opt" ]
 	done
@@ -127,6 +133,35 @@ wait_for() {
 	FAKE_CWD="$PLAIN" run bash "$RECONCILE" @1
 	[ "$status" -eq 0 ]
 	[ ! -f "$STATE/setlog" ]
+}
+
+@test "pane that left every work tree with --cwd-move fires the reflow fake exactly once with --force" {
+	# The badge is a reflow-written copy of @pr_*, so the clear path must force
+	# a reflow or the stale badge stays on screen (#1534).
+	printf '%s' "$TOP" >"$STATE/opt_@worktree"
+	printf '%s' "42" >"$STATE/opt_@pr_number"
+	FAKE_CWD="$PLAIN" run bash "$RECONCILE" @1 --cwd-move
+	[ "$status" -eq 0 ]
+	wait_for "$STATE/reflowlog"
+	[ "$(wc -l <"$STATE/reflowlog")" -eq 1 ]
+	grep -q -- '--force' "$STATE/reflowlog"
+}
+
+@test "pane that left every work tree without --cwd-move does not fire the reflow" {
+	# Creation-hook shape: the clear must not pay a reflow, same gate as the
+	# success path below.
+	printf '%s' "$TOP" >"$STATE/opt_@worktree"
+	printf '%s' "42" >"$STATE/opt_@pr_number"
+	FAKE_CWD="$PLAIN" run bash "$RECONCILE" @1
+	[ "$status" -eq 0 ]
+	[ ! -f "$STATE/reflowlog" ]
+}
+
+@test "pane that left every work tree with nothing to clear does not fire the reflow even with --cwd-move" {
+	# The no-op guard: no stamps means no reflow, or every non-git tick pays one.
+	FAKE_CWD="$PLAIN" run bash "$RECONCILE" @1 --cwd-move
+	[ "$status" -eq 0 ]
+	[ ! -f "$STATE/reflowlog" ]
 }
 
 @test "idempotent: matching @worktree/@branch skips writes and stamp" {

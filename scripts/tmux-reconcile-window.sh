@@ -48,12 +48,14 @@ clear_pr_stamps() {
 # Drop the repo stamps when the pane's cwd is no longer a work tree (#1534).
 # Idempotent: a window that never carried stamps (no @worktree and no
 # @pr_number) returns without a single tmux write, so the per-tick path stays
-# write-free.
+# write-free. Sets repo_stamps_cleared=1 when it actually cleared, so the
+# caller can force a reflow only for a real clear.
 clear_repo_stamps() {
 	local wt pr
 	wt=$(tmux show-options -t "$target" -wqv @worktree 2>/dev/null)
 	pr=$(tmux show-options -t "$target" -wqv @pr_number 2>/dev/null)
 	[[ -z $wt && -z $pr ]] && return 0
+	repo_stamps_cleared=1
 	tmux set-option -t "$target" -wu @worktree 2>/dev/null
 	tmux set-option -t "$target" -wu @git_root 2>/dev/null
 	tmux set-option -t "$target" -wu @branch 2>/dev/null
@@ -77,7 +79,17 @@ else
 	[[ -z $cwd ]] && exit 0
 	if ! git -C "$cwd" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
 		# A pane that left every work tree must not keep the old repo's PR badge; with no @worktree the PR poll stops, so a kept badge freezes.
+		repo_stamps_cleared=0
 		clear_repo_stamps
+		if [[ $cwd_move -eq 1 && $repo_stamps_cleared -eq 1 ]]; then
+			# The on-screen badge renders @window_pr_*, a reflow-written copy of
+			# @pr_* (tmux-reflow-windows), so clearing the options alone leaves the
+			# rendered badge stale — and nothing else re-triggers a reflow (the
+			# tmux-update-icons memos are settled). Force one, gated on cwd_move so
+			# a creation-hook call stays write-free, per the block below.
+			@reflow@ "$(tmux display-message -t "$target" -p '#{session_name}')" --force >/dev/null 2>&1 &
+			disown
+		fi
 		exit 0
 	fi
 	top=$(git -C "$cwd" rev-parse --show-toplevel 2>/dev/null) || exit 0
