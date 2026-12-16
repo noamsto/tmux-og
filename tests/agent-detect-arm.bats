@@ -121,9 +121,9 @@ setup() {
 
 # #1531: agent panes get `bidi-layout on`; everything else keeps the default.
 # Row: id|cmd|pipe|win|bridge|has|manual|birth|seen|path|float|wt|root|branch|
-# head|ai|task|sid|drole|crole|bidi|session.
+# head|ai|task|sid|drole|crole|bidi|og_bidi|session.
 bidi_row() {
-	printf '%s|%s|0|@1|%s||||||||||||||||%s|s\n' "$1" "$2" "$3" "$4"
+	printf '%s|%s|0|@1|%s||||||||||||||||%s|%s|s\n' "$1" "$2" "$3" "$4" "${5:-}"
 }
 
 bidi_setup() {
@@ -173,4 +173,17 @@ bidi_setup() {
 	run bash -c 'source scripts/tmux-update-icons.sh; arm_agent_detect force'
 	[ "$status" -eq 0 ]
 	[ ! -s "$BATS_TEST_TMPDIR/set.log" ]
+}
+
+@test "bidi: our own on is removed once the pane no longer hosts an agent" {
+	bidi_setup
+	{
+		bidi_row %5 fish "" on 1
+		bidi_row %9 .nvim-wrapped "" on ""
+	} >"$BATS_TEST_TMPDIR/rows"
+	run bash -c 'source scripts/tmux-update-icons.sh; arm_agent_detect force'
+	[ "$status" -eq 0 ]
+	grep -q -- '-qpu -t %5 bidi-layout' "$BATS_TEST_TMPDIR/set.log"
+	run grep -q '%9' "$BATS_TEST_TMPDIR/set.log"
+	[ "$status" -ne 0 ]
 }
