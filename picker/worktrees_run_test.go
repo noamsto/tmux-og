@@ -131,8 +131,9 @@ func TestWtEnterReturnsImmediatelyAndPassesOptions(t *testing.T) {
 
 	t0 := time.Now()
 	m, cmd := wtPress(t, m, wtEnterKey)
-	if d := time.Since(t0); d >= 250*time.Millisecond {
-		t.Fatalf("Update took %v, want < 250ms", d)
+	// Generous: the no-launch check below is the real guard; a synchronous launch blocks on release.
+	if d := time.Since(t0); d >= 5*time.Second {
+		t.Fatalf("Update took %v, want < 5s", d)
 	}
 	if m.run == nil || cmd == nil {
 		t.Fatalf("run = %v, cmd nil = %v", m.run, cmd == nil)

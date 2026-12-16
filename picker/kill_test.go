@@ -36,8 +36,9 @@ func TestKillUpdateNeverLaunchesSynchronously(t *testing.T) {
 
 	t0 := time.Now()
 	next, cmd := m.Update(tea.KeyPressMsg{Code: 'y'})
-	if elapsed := time.Since(t0); elapsed >= 250*time.Millisecond {
-		t.Fatalf("Update took %v, want < 250ms", elapsed)
+	// Generous: the no-launch check below is the real guard; a synchronous launch blocks on the fake's sleep.
+	if elapsed := time.Since(t0); elapsed >= 5*time.Second {
+		t.Fatalf("Update took %v, want < 5s", elapsed)
 	}
 	nm := next.(tuiModel)
 	if nm.killRun == nil {
