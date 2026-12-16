@@ -10,7 +10,6 @@ var splashTips = []tip{
 	{Key: "prefix + w", Label: "Windows"},
 	{Key: "prefix + a", Label: "Claude windows"},
 	{Key: "prefix + i", Label: "Issues / PRs"},
-	{Key: "prefix + g", Label: "LazyGit"},
 	{Key: "prefix + b", Label: "btop"},
 	{Key: "prefix + R", Label: "Restore snapshot"},
 	{Key: "prefix + u", Label: "Undo close"},

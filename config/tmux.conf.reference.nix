@@ -1179,7 +1179,6 @@
     # Floating panes (window-scoped; see the yazi comment below for why floats
     # over popups — full escape-sequence passthrough, and a pane is mirrorable
     # across the remote bridge in principle where a popup can never be).
-    ${bridgedFloatTool "g" "Open lazygit" "lazygit" floatFull "-c '#{pane_current_path}' " "lazygit \\; set -p @pane_label lazygit"}
     ${bridgedFloatTool "b" "Open btop" "btop" floatFull "" "btop \\; set -p @pane_label btop"}
     # PATH only, unlike the binds above: falling back to a pkgs.k9s store path
     # dragged k9s + kubectl into every closure — 237 MB, its largest single

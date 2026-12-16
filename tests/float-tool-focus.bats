@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # shellcheck disable=SC2016 # the #{...} fixtures are literal tmux formats
 bats_require_minimum_version 1.5.0 # run !
-# Behavioural coverage for the tool binds (#679): `prefix + p/g/y` must focus
+# Behavioural coverage for the tool binds (#679): `prefix + p/y` must focus
 # the float the window already holds for that tool instead of stacking another
 # one at the same geometry. new-pane -A is a Z-ORDER flag — the float stays
 # visible above a zoomed pane — not attach-if-exists, so nothing about the old

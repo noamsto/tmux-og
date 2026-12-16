@@ -828,10 +828,6 @@ in {
             label = "Issues / PRs";
           }
           {
-            key = "prefix + g";
-            label = "LazyGit";
-          }
-          {
             key = "prefix + b";
             label = "btop";
           }
@@ -994,11 +990,11 @@ in {
 
     popupTools = lib.mkOption {
       type = lib.types.listOf lib.types.package;
-      default = [pkgs.sesh pkgs.lazygit pkgs.yazi pkgs.btop];
-      defaultText = lib.literalExpression "[pkgs.sesh pkgs.lazygit pkgs.yazi pkgs.btop]";
+      default = [pkgs.sesh pkgs.yazi pkgs.btop];
+      defaultText = lib.literalExpression "[pkgs.sesh pkgs.yazi pkgs.btop]";
       description = ''
         Tools installed via home.packages so popup keybindings
-        (prefix+g → lazygit, prefix+b → btop, prefix+y → yazi) resolve in
+        (prefix+b → btop, prefix+y → yazi) resolve in
         shells that don't inherit the tmux wrapper's PATH prepends — e.g.
         fish login shells opened by display-popup, or direnv-loaded
         devshells. sesh has no binding anymore but stays

@@ -224,7 +224,6 @@ Press <kbd>prefix</kbd> then <kbd>C-Space</kbd> for the in-terminal cheatsheet.
 | <kbd>n</kbd> | Notification history |
 | <kbd>i</kbd> | Issue / PR enrich card (Linear/GitHub + PR state) |
 | <kbd>p</kbd> | PR dashboard (prdash) |
-| <kbd>g</kbd> | LazyGit popup |
 | <kbd>b</kbd> | btop popup |
 | <kbd>y</kbd> | yazi file manager (floating pane) |
 | <kbd>S</kbd> | Scratchpad session |

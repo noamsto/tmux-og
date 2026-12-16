@@ -4170,12 +4170,12 @@
                 # against (same technique as float-conf-assertions).
                 sed -e :a -e '/\\$/N; s/\\\n//; ta' "$CONF" >joined
 
-                for k in p g y; do
+                for k in p y; do
                   grep -qE "bind-key( -N '[^']*')? $k if-shell -F .*@bridge_win" "$CONF"
                   grep -qE "bind-key( -N '[^']*')? $k if-shell -F .*bridge-ctl .*tool #\{q:@bridge_pane\} [a-z]+ #\{qs:@bridge_dir\}" "$CONF"
                 done
                 grep -qE "new-pane -c '#\{pane_current_path\}'.*prdash" "$CONF"
-                for label in prdash lazygit yazi; do
+                for label in prdash yazi; do
                   grep -qE "set -p @pane_label $label" "$CONF"
                 done
 
@@ -4186,8 +4186,8 @@
                 # on the bind's whole (joined) line, not on the file: a gate whose
                 # label disagreed with the stamp would look right and never match,
                 # which is the failure this is here to catch.
-                for k in p g y; do
-                  case $k in p) t=prdash ;; g) t=lazygit ;; y) t=yazi ;; esac
+                for k in p y; do
+                  case $k in p) t=prdash ;; y) t=yazi ;; esac
                   line=$(grep -E "^bind-key( -N '[^']*')? $k " joined)
                   printf '%s' "$line" | grep -qF "if-shell -F \"#{P:#{?#{&&:#{==:#{@pane_label},$t},#{pane_floating_flag}},#{pane_id},}}\""
                   printf '%s' "$line" | grep -qF "set -wF @og_float_target_$t"

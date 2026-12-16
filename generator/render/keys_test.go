@@ -54,7 +54,6 @@ func TestBridgedFloatToolsReuseTheirOwnLabel(t *testing.T) {
 		tool string
 	}{
 		{"prdash", prdashBind(p), "prdash"},
-		{"lazygit", lazygitBind(p), "lazygit"},
 		{"yazi", yaziBind(p), "yazi"},
 		{"btop", btopBind(p), "btop"},
 		{"k9s", k9sBind(p), "k9s"},
