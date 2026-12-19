@@ -9,11 +9,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1797332203,
-        "narHash": "sha256-EUSc6jKLPkDW2MrsurKHZZk+XqLoMJKavX7IQatGBLw=",
+        "lastModified": 1797706459,
+        "narHash": "sha256-b8qCHG0yRp/W4pRvz67E2Bn2gKen5KXooZZzHhjRghs=",
         "owner": "noamsto",
         "repo": "aeye",
-        "rev": "8e02443e724f4ffc38bf5268d4ffa9672dd1c15b",
+        "rev": "581d53a3d14e09852d2b9e190ee17a7febca33d6",
         "type": "github"
       },
       "original": {
@@ -201,11 +201,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1795742716,
-        "narHash": "sha256-ddfB/7u6gJk6VjxNOZit/MZssPhnFzC8BI5lfp6TuIk=",
+        "lastModified": 1796777749,
+        "narHash": "sha256-qcyNjaO/v0malsq7dh6Q8xyRVg1Q5GuRKPokD8iQVCM=",
         "owner": "cachix",
         "repo": "git-hooks.nix",
-        "rev": "26f3f17f0d64137a569aa30ad953a59ab6662be2",
+        "rev": "98ad280009bf252197b1ea9f47830b1792c48659",
         "type": "github"
       },
       "original": {
