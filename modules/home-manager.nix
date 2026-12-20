@@ -169,7 +169,7 @@
       then emulatorCfg.term
       else null;
     inherit (cfg) sixelTerminals;
-    extraConfText = cfg.extraConfig;
+    extraConfText = cfg.extraConfig + startupPickerConf;
     persistWireScript = tmuxRemuxWireScript;
     enrichEnable = cfg.enrich.enable;
     enrichProviders = cfg.enrich.providers;
@@ -191,6 +191,17 @@
     resumeClaudeEnable = cfg.persist.enable && cfg.persist.package != null && cfg.persist.resumeClaude;
     inherit resumeCarouselEnable;
   };
+
+  # Appended to extraConfText so it lands after the reload-time
+  # `set-hook -gu client-attached` and leaves the config byte-identical when off.
+  # The name rides in a user option, never in the hook string, so no character in
+  # it can break the format.
+  startupPickerConf = lib.optionalString (cfg.startupSession.enable && cfg.startupSession.openPicker) ''
+
+    # startupSession.openPicker: session picker on attach to the landing session.
+    set -g @og_startup_picker_session ${lib.escapeShellArg cfg.startupSession.name}
+    set-hook -g client-attached[70] 'if -F "#{==:#{hook_session_name},#{@og_startup_picker_session}}" { run-shell -b "${tmuxConfig.script.tmux-session-picker}/bin/tmux-session-picker --client #{q:hook_client} --current #{qs:hook_session_name}" }'
+  '';
 
   inherit (pkgs.stdenv.hostPlatform) isLinux isDarwin;
 
@@ -1131,6 +1142,21 @@ in {
         '';
       };
 
+      openPicker = lib.mkOption {
+        type = lib.types.bool;
+        default = false;
+        description = ''
+          Open the session picker (the `prefix + s` one) on every client that
+          attaches to the startup session, so a new terminal lands on a choice
+          of sessions instead of one fixed project. Picking a session switches
+          that client; dismissing the picker leaves a plain shell in the
+          startup session. Attaching to any other session does not open it.
+
+          The startup session stays as the landing spot; it is never removed.
+          Point `name`/`directory` at something neutral such as `home` and `~`.
+        '';
+      };
+
       terminal = {
         emulator = lib.mkOption {
           type = lib.types.nullOr (lib.types.enum ["ghostty" "kitty"]);
@@ -1182,7 +1208,14 @@ in {
       '';
 
       assertions =
-        lib.optional (
+        lib.optional (cfg.startupSession.openPicker && builtins.match ".*[.:].*" cfg.startupSession.name != null) {
+          assertion = false;
+          message = ''
+            programs.tmux-og.startupSession.name = "${cfg.startupSession.name}" contains `.` or `:`,
+            which tmux rewrites to `_`, so openPicker would never match the session. Rename it.
+          '';
+        }
+        ++ lib.optional (
           cfg.startupSession.terminal.emulator
           != null
           && !emulatorCfg.available

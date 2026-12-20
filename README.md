@@ -286,6 +286,28 @@ wt merge                # merge the current branch into its target
 
 ---
 
+## Startup session
+
+`programs.tmux-og.startupSession.enable` starts a tmux session at login
+(`name`, `directory`). Add `openPicker = true` and every terminal that attaches
+to that session opens the session picker (the `prefix + s` one) right away:
+pick a session to switch to it, or dismiss the picker to stay in a plain shell
+in the startup session. Attaching to any other session never opens it. The
+startup session is kept as the landing spot, so give it a neutral
+`name`/`directory`, e.g. `name = "home"; directory = "~";`. Off by default,
+and then the generated config is unchanged.
+
+```nix
+programs.tmux-og.startupSession = {
+  enable = true;
+  name = "home";
+  directory = "~";
+  openPicker = true;
+};
+```
+
+---
+
 ## Remote tmux bridge
 
 Open a remote host's tmux session as **native local windows** (one per remote
