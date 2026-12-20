@@ -1210,7 +1210,14 @@ in {
       '';
 
       assertions =
-        lib.optional (
+        lib.optional (cfg.startupSession.openPicker && builtins.match ".*[.:].*" cfg.startupSession.name != null) {
+          assertion = false;
+          message = ''
+            programs.tmux-og.startupSession.name = "${cfg.startupSession.name}" contains `.` or `:`,
+            which tmux rewrites to `_`, so openPicker would never match the session. Rename it.
+          '';
+        }
+        ++ lib.optional (
           cfg.startupSession.terminal.emulator
           != null
           && !emulatorCfg.available
