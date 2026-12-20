@@ -147,5 +147,6 @@
   "a pane closed through the mirror is balanced by the remote's dwindle (#1039)": 913,
   "a pane closed directly on the remote is balanced and mirrored (#1039)": 906,
   "a mirror resize back-to-back with a close still balances (#1039)": 907,
-  "a close right after the daemon resizes the remote still balances (#1039)": 1832
+  "a close right after the daemon resizes the remote still balances (#1039)": 1832,
+  "a mirror viewed back from its source does not resize the source (#1491)": 9943
 }

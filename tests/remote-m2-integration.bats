@@ -1558,6 +1558,52 @@ wait_bridge_disconnected() {
 	return 1
 }
 
+# #1491: a mirror viewed back from its own source. d1 places SRC rem's window W
+# into DST host, where nobody is attached; d2 mirrors DST host, M included,
+# back into SRC halo, shown by a small real client. tmux clamps even a
+# window-size manual window by a control client's per-window cap, so d2's cap
+# shrinks M below its pin; d1's detached fallback must keep asserting the pin,
+# not carry the clamp back onto W.
+@test "a mirror viewed back from its source does not resize the source (#1491)" {
+	local m w0 mw deadline
+	$SRC new-session -d -s rem -x 120 -y 40
+	$SRC split-window -h -t rem
+	into_host_up
+	bridge_up_into sz-d1 rem
+	m="$(placed_wins "$sock")"
+	[ -n "$m" ]
+	deadline=$((SECONDS + RESIZE_CONVERGE_BUDGET_SECS))
+	until [ "$(src_sizes)" = "$($DST display-message -p -t "$m" '#{window_width}x#{window_height}')" ]; do
+		[ "$SECONDS" -lt "$deadline" ] || {
+			size_failed "M never matched W"
+			return 1
+		}
+		sleep 0.1
+	done
+	w0="$(src_sizes)"
+
+	$SRC new-session -d -s halo -x 100 -y 30 'sleep 600'
+	obs_attach obs-v 60 20 "$SRC" halo
+	"$DAEMON" --test-local --src-socket m2dst --dst-socket m2src \
+		--session host --window 1 --local-sess halo \
+		--renderer "$RENDERER" --sock "$BATS_TEST_TMPDIR/sz-d2.sock" \
+		>"$BATS_TEST_TMPDIR/sz-d2.log" 2>&1 &
+	echo "$!" >>"$BATS_TEST_TMPDIR/size-daemons.pids"
+
+	# The loop is live: d2's per-window cap reached M and clamped it.
+	deadline=$((SECONDS + BRIDGE_UP_BUDGET_SECS))
+	until mw="$($DST display-message -p -t "$m" '#{window_width}')" && [ "$mw" -lt "${w0%x*}" ]; do
+		[ "$SECONDS" -lt "$deadline" ] || {
+			size_failed "d2's cap never clamped M (width ${mw:-?}, W $w0)"
+			return 1
+		}
+		sleep 0.1
+	done
+	hold_src_all "$w0" 6
+	[ "$($DST display-message -p -t "$m" '#{window_manual_width}x#{window_manual_height}')" = "$w0" ]
+	size_daemons_stop
+}
+
 # A window add's local execs must not hold live output for the panes already
 # mirrored (#808): the daemon routes %output while addWindow's `new-window`
 # runs. slowbin/tmux stalls only the daemon's own `new-window` against m2dst;

@@ -928,8 +928,8 @@ func TestReadClientsFormatCarriesSidebarWidthLast(t *testing.T) {
 		t.Fatal(err)
 	}
 	const want = "#{client_width} #{client_height} #{status} #{client_activity} " + clientarea.SidebarWidthFormat
-	if got := strings.TrimSpace(string(b)); got != "list-clients -F "+want {
-		t.Errorf("argv = %q, want the sidebar width as the last field", got)
+	if got := strings.TrimSpace(string(b)); got != "list-clients -f #{!=:#{client_control_mode},1} -F "+want {
+		t.Errorf("argv = %q, want control clients filtered and the sidebar width as the last field", got)
 	}
 }
 
@@ -1018,7 +1018,7 @@ list-clients) exit 0 ;;
 display-message) echo "138 40" ;;
 list-windows)
 	case "$*" in
-	*'-a -F #{window_width} #{window_height}|#{@bridge_sock}'*) printf '200 50|/other\n120 30|\n100 40|/s|1\n90 20|/s|1\n' ;;
+	*'-a -F #{window_width} #{window_height} #{window_manual_width} #{window_manual_height}|#{@bridge_sock}'*) printf '200 50|/other\n120 30|\n100 40|/s|1\n90 20|/s|1\n' ;;
 	esac
 	;;
 esac
@@ -1037,6 +1037,8 @@ func TestOwnWinSize(t *testing.T) {
 		w, h      int
 	}{
 		{"first own row wins", "200 50|/other\n100 40|/s|1\n90 20|/s|1\n", 100, 40},
+		{"manual pin over a clamped size", "60 18 100 40|/s|1\n", 100, 40},
+		{"three fields", "60 18 100|/s|1\n", 0, 0},
 		{"no own row", "200 50|/other\n120 30|\n", 0, 0},
 		{"malformed own row", "abc|/s|1\n", 0, 0},
 		{"no output", "", 0, 0},
@@ -1064,11 +1066,39 @@ func TestOwnPaneMap(t *testing.T) {
 func TestSessionWinSizePlacedListsEveryWindow(t *testing.T) {
 	tmux := fakeTmuxScript(t, `
 case "$*" in
-'list-windows -a -F #{window_width} #{window_height}|#{@bridge_sock}') printf '10 11|/other\n120 40|/s\n' ;;
+'list-windows -a -F #{window_width} #{window_height} #{window_manual_width} #{window_manual_height}|#{@bridge_sock}') printf '10 11|/other\n120 40|/s\n' ;;
 esac
 `)
 	if w, h := sessionWinSize([]string{tmux}, "$4", "/s"); w != 120 || h != 40 {
 		t.Errorf("sessionWinSize = %dx%d, want 120x40", w, h)
+	}
+}
+
+// Another bridge's per-window cap clamps a window-size manual mirror below its
+// pin (#1491); the detached fallback asserts the pin, or the clamp would reach
+// the remote and ratchet it down. A window that is not manual has empty pin
+// fields and keeps its own dims.
+func TestSessionWinSizeReadsTheManualPin(t *testing.T) {
+	tmux := fakeTmuxScript(t, `
+case "$*" in
+'list-windows -a -F #{window_width} #{window_height} #{window_manual_width} #{window_manual_height}|#{@bridge_sock}') printf '60 18 100 40|/s\n' ;;
+'display-message -p -t mirror -F #{window_width} #{window_height} #{window_manual_width} #{window_manual_height}') echo '60 18 100 40' ;;
+'display-message -p -t plain -F #{window_width} #{window_height} #{window_manual_width} #{window_manual_height}') echo '138 40  ' ;;
+esac
+`)
+	for _, tc := range []struct {
+		name, target, sock string
+		w, h               int
+	}{
+		{"placed mirror", "$4", "/s", 100, 40},
+		{"dedicated mirror", "mirror", "", 100, 40},
+		{"dedicated non-manual window", "plain", "", 138, 40},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if w, h := sessionWinSize([]string{tmux}, tc.target, tc.sock); w != tc.w || h != tc.h {
+				t.Errorf("sessionWinSize = %dx%d, want %dx%d", w, h, tc.w, tc.h)
+			}
+		})
 	}
 }
 
