@@ -506,11 +506,11 @@
         "tmux-upstream": "tmux-upstream"
       },
       "locked": {
-        "lastModified": 1797403994,
-        "narHash": "sha256-gorHX1SZl/U426MIRP7aa15AXRSVgboYfE1QnF2HXbE=",
+        "lastModified": 1797799059,
+        "narHash": "sha256-wx5jk0IPN8L0DVQrlhGlDhO7YMFPZpn8xOsRVDESlWo=",
         "owner": "noamsto",
         "repo": "tmux-remux",
-        "rev": "7a6c3ffce0eaf20f1faa2b7ad47474ce398bd1cb",
+        "rev": "cdd5d41777a6fdf1cc2c5b07a8185516b049d887",
         "type": "github"
       },
       "original": {
