@@ -987,3 +987,20 @@ change; this one shows it costs the keystroke path nothing.
 `after-new-window[50]`, `window-linked[50]`, `window-unlinked[50]`, and `after-swap-window[50]` (swap fires none of the link hooks; move-window fires `window-linked`/`window-unlinked`) each evaluate one zero-fork `if -F` over `#{W:...}`: non-empty only when a window carrying `@window_dispatcher_role` is not at `base-index`. Only then do they fork `tmux-pin-dispatcher` (`run-shell -b`). A settled session forks nothing; the move the script makes re-fires the hooks, which find the dispatcher first and exit at the gate. Set below the `set-hook -gu` clear block (which gains a bare clear for `after-swap-window`); [0]/[10]/[30]/[60] are never replaced.
 
 The `window-unlinked[50]` gate (#1486) is `#{||:<pin gate>,#{&&:#{@og_disp_session},#{!:#{W:#{?@window_dispatcher_role,x,}}}}}`: still zero forks, it additionally fires `tmux-pin-dispatcher` when the session stamp outlives its dispatcher window, so the stamp is cleared. The whole gate sits in `#{S:#{?#{==:#{session_id},#{hook_session}},<gate>,}}` and the script gets `#{q:hook_session}` (#1510, `tmux-gotchas.md`, Session Targeting). `tmux-group-windows` costs one `list-windows` per session holding a stamped dispatcher window every 5s (from the `tmux-update-icons` sweep, background, no swap on a grouped session), and nothing in sessions without one. The label fragment adds no forks: it is pure format expansion. It does add side-status row expansion work (the `idx` piece is expanded per `#{E:}` use), so `sideRowExpansionBudget`/`sideRowExpansionCalls` in `generator/render/sidebar_test.go` went from 430 KB/4800 to 440 KB/4900 (measured 434 KB/4858 against 427 KB/4733).
+
+## Output batching `e644e74b` (#1226)
+
+`e644e74b` flushes pane output at once when no 5 ms batch timer is pending and
+batches only the writes that follow. Measured with `keystroke-latency.sh busy`
+(400 samples, the pane streaming under the full agent load), alternating builds
+on a shared host; "before" is upstream `17c01675` (the merge before `f8afa001`)
+without the three tmux-og patches, "after" is the pin `9c427b7d`:
+
+| Build | p50 | p95 | p99 | max |
+| --- | --- | --- | --- | --- |
+| before (2 rounds) | 0.7–0.8 | 10.6–13.2 | 13.3–19.9 | 18.6–41.4 |
+| after (5 rounds) | 0.5–0.7 | 11.3–14.5 | 15.2–23.1 | 17.5–46.3 |
+
+The p95 ranges overlap, so there is no regression a 5 ms tick would show (it
+would shift p50 or the whole distribution by about 5 ms). `quiet` on the pin:
+p50 1.0, p95 2.4, p99 4.6, max 9.1.
