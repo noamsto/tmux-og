@@ -186,6 +186,11 @@ type probeParser struct {
 // ParseProbe keeps only the well-formed, safe rows of ProbeScript's output; everything a host
 // returns is untrusted. Every snapshot comes back Stale: no ls-remote has run yet.
 func ParseProbe(host, out string) HostProbe {
+	hp, _ := parseProbeIdentified(host, out)
+	return hp
+}
+
+func parseProbeIdentified(host, out string) (HostProbe, bool) {
 	p := probeParser{hp: HostProbe{Host: host}, byDir: map[string]*repoState{}, dropped: map[string]bool{}}
 	for line := range strings.SplitSeq(out, "\n") {
 		if line == "" {
@@ -195,7 +200,7 @@ func ParseProbe(host, out string) HostProbe {
 			p.hp.Skipped++
 		}
 	}
-	return p.finish()
+	return p.finish(), p.identified
 }
 
 func (p *probeParser) row(line string) bool {

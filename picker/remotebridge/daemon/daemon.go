@@ -1392,6 +1392,7 @@ func runMirror(cfg Config) error {
 	var (
 		labels   *labelShipper
 		res      *resShipper
+		projSnap *projectSnapShipper
 		opener   *urlOpener
 		loopTick *time.Ticker
 	)
@@ -1414,6 +1415,9 @@ func runMirror(cfg Config) error {
 		}
 		if res != nil {
 			res.clear(cfg)
+		}
+		if projSnap != nil {
+			projSnap.clear()
 		}
 		if loopTick != nil {
 			loopTick.Stop()
@@ -1589,6 +1593,7 @@ func runMirror(cfg Config) error {
 	agents = newAgentShipper(cfg.LocalSess, skew)
 	labels = newLabelShipper()
 	res = newResShipper(pin.id, skew)
+	projSnap = newProjectSnapShipper(cfg.RemoteHost, skew)
 	opener = newURLOpener(cfg, pin.id, cfg.OpenURL)
 	// Subscriptions are per control client, so this runs once per attach — here
 	// for the first one, and at the end of repair for every reconnect. The two
@@ -1598,6 +1603,7 @@ func runMirror(cfg Config) error {
 	// og_open subscription the same way.
 	subscribe := func() {
 		labels.subscribed, agents.subscribed, _ = subscribeFormats(rt)
+		sendSubscription(rt, projectSnapSubName, "", projectSnapFormat)
 		opener.connect(rt)
 		if ownerOn {
 			sendSubscription(rt, ownerSubName, "", ownerSelfFormat)
@@ -1707,6 +1713,9 @@ func runMirror(cfg Config) error {
 			}
 			if v, ok := subscriptionValue(l, resSubName); ok && len(l.Args) > 1 {
 				res.queue(l.Args[1], v)
+			}
+			if v, ok := subscriptionValue(l, projectSnapSubName); ok {
+				projSnap.queue(v)
 			}
 			// Handled immediately — opener.handle issues no round-trip, unlike
 			// the shippers above, which queue for the coalescing loop.
@@ -1840,6 +1849,7 @@ func runMirror(cfg Config) error {
 				}
 			}
 			res.flush(cfg)
+			projSnap.flush()
 			sweeper.sweep(cfg, send, router, waitHellosFn, cst, reg, cv, rt)
 			reseedDropped(router, rt)
 			reseedReshaped(router, rt)
@@ -2011,10 +2021,12 @@ func runMirror(cfg Config) error {
 		skew := remoteClockSkew(rt)
 		agents.reskew(skew)
 		res.reskew(skew)
+		projSnap.reskew(skew)
 		// Before the re-subscribe below, whose re-report is the only thing that
 		// puts the figures back: reattach dropped the stamp, and a shipper that
 		// still remembered writing it would suppress the write as unchanged.
 		res.reset()
+		projSnap.reset()
 		// Last, and after the registry has settled: the fresh client carries no
 		// subscriptions, and re-subscribing re-reports every window and pane —
 		// so this doubles as the label/agent-state half of the repair.
@@ -2131,6 +2143,7 @@ attach:
 			if !reconnect {
 				break attach
 			}
+			projSnap.clear()
 			if c, ending = reattach(cfg, router, hold, pin.identity, repair, park); c == nil {
 				// A reset or tombstone is for this mirror's own session only;
 				// with it gone there is nothing to rebuild into, so end as for

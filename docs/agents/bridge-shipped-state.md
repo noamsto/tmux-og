@@ -127,6 +127,32 @@ the ssh `ps` leg survives only as the version-skew fallback
   rebuilt, so an older remote stamps nothing and degrades silently to the
   fallback.
 
+## Remote Project Snapshots
+
+Host project discovery rides the bridge control stream instead of a separate
+`ssh` probe when a mirror is live (`projects.md`, "Bridge-shipped snapshots
+(P4)"). On any host with a control-mode client attached, `@og-project-tick`
+encodes raw `ProbeScript` output into global `@og_project_snap` as
+`"v1 <tick> <raw-base64(gzip)>"`, trimmed at newline boundaries to stay under
+12288 bytes (`ShippedMaxWireLen`, below tmux's 16 KiB `MAX_IMSGSIZE` limit).
+
+- **Subscription and bounds.** Both dedicated and placed (`--into`) daemons
+  (`picker/remotebridge/daemon/projectsnap.go`) subscribe session-scoped to
+  `og_project_snap` with
+  `#{?#{e|<=:#{n:@og_project_snap},12288},#{@og_project_snap},!oversized}`,
+  `ctlSafe`-wrapped. `DecodeShipped` rejects `!oversized`, wire payloads over
+  12288 bytes, remote ticks over 180s old or over 30s in the future after clock
+  skew, invalid strict base64/gzip, decompressed bodies over 512 KiB, and missing
+  `I|` rows, then parses every row through `ParseProbe`.
+- **Shipped file and lifecycle.** Unchanged payloads are deduplicated within a
+  50s refresh floor (`ShippedRefreshFloor`), and valid updates write
+  `$XDG_CACHE_HOME/tmux-og/projects/shipped/<HostFileName>.json` via
+  `WriteOwnerOnlyJSON` with the daemon's local `ReceivedAt` timestamp. The
+  daemon clears the file on an empty report, disconnect (`reattach`), or
+  teardown (only if this daemon wrote it). Local `Refresh` accepts the file only
+  when `ReceivedAt` is ≤ 180s old (and ≤ 2s future), falling back to `ssh`
+  whenever the file is absent, stale, untrusted, or malformed.
+
 ## URL Opens (remote → controller)
 
 `o` on a PR/issue/check in a mirrored prdash (the remote-leg fallback; the local prdash of #1236 opens URLs with the local `BROWSER` and never crosses the bridge), and any other `$BROWSER`-aware
@@ -637,8 +663,8 @@ row: a label row is skipped and its previous stamp persists
 (`labelShipper.apply`); an empty `og_res` value unsets `@bridge_res`
 (`resShipper.flush`); and a skipped agent row makes
 `agentShipper.apply` reap that pane's agent status.
-Wrapped: all four subscriptions (`og_labels`, `og_agents`, `og_res`,
-`og_open`) at their one choke point `sendSubscription`, the label
+Wrapped: all five subscriptions (`og_labels`, `og_agents`, `og_res`,
+`og_open`, `og_project_snap`) at their one choke point `sendSubscription`, the label
 and agent polls (`list-windows`/`list-panes -s -F`), `og_open`'s seed, and
 `readSessionPath` (`session_path` measured to carry a raw `\n` from a `-c`
 dir holding one). Deliberately not wrapped: `windowListFormat` (tmux rejects
