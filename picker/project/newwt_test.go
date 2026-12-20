@@ -6,7 +6,9 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -191,7 +193,7 @@ case "$1" in
 symbolic-ref) printf '%s\n' "${FAKE_DEFAULT:-origin/main}"; exit 0;;
 worktree) printf '%s\n' "$FAKE_PORCELAIN"; exit 0;;
 rev-parse) case "$*" in
-	*--git-path*) printf '%s\n' "${FAKE_FETCH_HEAD:-}"; exit 0;;
+	*--git-common-dir*) printf '%s\n' "${FAKE_COMMON:-/nonexistent}"; exit 0;;
 	*) printf '%s\n' "${FAKE_SHA-abc1234}"; [ -n "${FAKE_SHA-abc1234}" ]; exit $?;;
 	esac;;
 esac
@@ -948,19 +950,25 @@ func TestNewOfflinePrepScript(t *testing.T) {
 	e := newWtScriptEnv(t)
 	script, _ := newOfflinePrepScript(e.path("repo"))
 	if got := strings.TrimSpace(e.runStdin(script)); got != "ok|offline|main|abc1234|-" {
-		t.Errorf("no FETCH_HEAD: output %q", got)
+		t.Errorf("no ref file: output %q", got)
 	}
-	fh := e.path("FETCH_HEAD")
-	if err := os.WriteFile(fh, nil, 0o600); err != nil {
+	common := e.path("common")
+	rf := filepath.Join(common, "refs", "remotes", "origin", "main")
+	if err := os.MkdirAll(filepath.Dir(rf), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(rf, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	old := time.Now().Add(-90 * time.Second)
-	if err := os.Chtimes(fh, old, old); err != nil {
+	if err := os.Chtimes(rf, old, old); err != nil {
 		t.Fatal(err)
 	}
-	out := strings.TrimSpace(e.runStdin(script, "FAKE_FETCH_HEAD="+fh))
-	if !strings.HasPrefix(out, "ok|offline|main|abc1234|") || out == "ok|offline|main|abc1234|-" {
-		t.Errorf("with FETCH_HEAD: output %q", out)
+	out := strings.TrimSpace(e.runStdin(script, "FAKE_COMMON="+common))
+	rest, ok := strings.CutPrefix(out, "ok|offline|main|abc1234|")
+	age, err := strconv.Atoi(rest)
+	if !ok || err != nil || age < 89 || age > 100 {
+		t.Errorf("with the ref file: output %q, want an age near 90", out)
 	}
 	if got := strings.TrimSpace(e.runStdin(script, "FAKE_SHA=")); got != "err|no-origin-ref" {
 		t.Errorf("missing ref: output %q", got)

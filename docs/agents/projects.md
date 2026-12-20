@@ -203,7 +203,7 @@ current session's `@og_project`, else the cwd's origin).
   `refs/remotes/origin/$d` to resolve to a commit (`git rev-parse --verify
   --short`, else `err|no-origin-ref`: "no local origin/<default branch> on
   <host> ..."; nothing is created) and prints
-  `ok|offline|<d>|<sha>|<age>` where age is seconds since `FETCH_HEAD`'s mtime
+  `ok|offline|<d>|<sha>|<age>` where age is seconds since the loose ref file `<common-dir>/refs/remotes/origin/<d>` last changed (a fetch that moves nothing leaves it unchanged, so it can understate freshness, never overstate; `FETCH_HEAD` is per-worktree and touched by any fetch, so it is not used)
   (`stat -c %Y`, else `stat -f %m`; `-` when absent or unreadable). Go prints
   `offline: <host> branching from origin/<d> at <sha> (last fetched <age> ago|unknown)`
   on stderr before the create phase. The same-branch refusal, the create script
