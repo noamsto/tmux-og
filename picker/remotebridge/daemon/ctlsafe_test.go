@@ -163,6 +163,17 @@ func TestRemoteFormatsAreCtlSafe(t *testing.T) {
 		}
 	})
 
+	t.Run("projectSnap", func(t *testing.T) {
+		var issued []string
+		sendSubscription(replyRT(&issued, body("")), projectSnapSubName, "", projectSnapFormat)
+		if len(issued) != 1 {
+			t.Fatalf("issued %d commands, want 1: %q", len(issued), issued)
+		}
+		if want := wrapCtlSafe(projectSnapFormat); !strings.Contains(issued[0], want) {
+			t.Errorf("subscription = %q, want it to carry %q", issued[0], want)
+		}
+	})
+
 	t.Run("urlOpener.connect", func(t *testing.T) {
 		p := &openerProbe{}
 		o := p.opener("$1")

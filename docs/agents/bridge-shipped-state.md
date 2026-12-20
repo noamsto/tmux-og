@@ -127,6 +127,21 @@ the ssh `ps` leg survives only as the version-skew fallback
   rebuilt, so an older remote stamps nothing and degrades silently to the
   fallback.
 
+## Remote Project Snapshots
+
+Host project discovery rides the bridge control stream instead of a separate
+`ssh` probe when a mirror is live. On a remote host with a control-mode client
+attached, `@og-project-tick` stamps global `@og_project_snap`; both dedicated
+and placed (`--into`) daemons (`picker/remotebridge/daemon/projectsnap.go`)
+subscribe session-scoped to `og_project_snap` with a `#{n:}` `<= 12288` byte cap
+(`!oversized` sentinel when exceeded), `ctlSafe`-wrapped.
+
+Valid updates are written to `$XDG_CACHE_HOME/tmux-og/projects/shipped/`
+stamped with the daemon's local receive time, and cleared on an empty report,
+disconnect (`reattach`), or teardown (only when this daemon wrote the file). See
+`projects.md` ("Bridge-shipped snapshots (P4)") for the wire format, size/age
+bounds, and validation rules.
+
 ## URL Opens (remote → controller)
 
 `o` on a PR/issue/check in a mirrored prdash (the remote-leg fallback; the local prdash of #1236 opens URLs with the local `BROWSER` and never crosses the bridge), and any other `$BROWSER`-aware
@@ -637,8 +652,8 @@ row: a label row is skipped and its previous stamp persists
 (`labelShipper.apply`); an empty `og_res` value unsets `@bridge_res`
 (`resShipper.flush`); and a skipped agent row makes
 `agentShipper.apply` reap that pane's agent status.
-Wrapped: all four subscriptions (`og_labels`, `og_agents`, `og_res`,
-`og_open`) at their one choke point `sendSubscription`, the label
+Wrapped: all five subscriptions (`og_labels`, `og_agents`, `og_res`,
+`og_open`, `og_project_snap`) at their one choke point `sendSubscription`, the label
 and agent polls (`list-windows`/`list-panes -s -F`), `og_open`'s seed, and
 `readSessionPath` (`session_path` measured to carry a raw `\n` from a `-c`
 dir holding one). Deliberately not wrapped: `windowListFormat` (tmux rejects

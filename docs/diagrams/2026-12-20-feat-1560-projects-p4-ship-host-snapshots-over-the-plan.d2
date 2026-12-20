@@ -1,0 +1,40 @@
+direction: down
+
+remote: "Remote host\n(@og-project-tick, 60s)" {
+  pub: "project.Refresh (bridged)\nEncodeShipped (v1, <=12 KiB)" {
+    style.fill: "#e6f4ea"
+  }
+  opt: "tmux -g @og_project_snap\n(gzip + raw base64)" {
+    style.fill: "#e6f4ea"
+  }
+  pub -> opt: "set-option -g\n(no ssh)"
+}
+
+bridge: "Live bridge daemon\npicker/remotebridge/daemon" {
+  sub: "og_project_snap sub\n(ctlSafe, #{n:}<=12288)" {
+    style.fill: "#e6f4ea"
+  }
+  ship: "projectSnapShipper\nDecodeShipped + 50s floor" {
+    style.fill: "#e6f4ea"
+  }
+  sub -> ship: "%subscription-changed"
+}
+
+local: "Local host\n(@og-project-tick, 60s)" {
+  disk: "shipped/<host>.json\n(owner-only, local clock)" {
+    style.fill: "#e6f4ea"
+  }
+  refresh: "project.Refresh\nReadShipped (<=180s)" {
+    style.fill: "#e6f4ea"
+  }
+  cache: "HostCache JSON\npicker/project/cache.go"
+  ssh: "ProbeHost (ssh fallback)\nstale / absent / malformed"
+  disk -> refresh: "fresh hit\n(0 ssh)"
+  refresh -> ssh: "fallback only" {
+    style.stroke-dash: 4
+  }
+  refresh -> cache: "WriteCache"
+}
+
+remote.opt -> bridge.sub: "control-mode\nstream"
+bridge.ship -> local.disk: "WriteShipped\n(ClearShipped on drop)"

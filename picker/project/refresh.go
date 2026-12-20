@@ -27,21 +27,52 @@ func Refresh(ctx context.Context, stdout, stderr io.Writer, c Config, r Runner, 
 		}
 		return 1
 	}
-	if len(c.Projects) == 0 && len(hubKeys(ctx, r)) == 0 {
-		return 0
-	}
 	now := time.Now
 	if opt.Now != nil {
 		now = opt.Now
 	}
+	stamp := now()
+
+	var bridged bool
+	if len(c.Projects) == 0 {
+		var hubs []string
+		hubs, bridged = serverState(ctx, r)
+		if len(hubs) == 0 {
+			if opt.Tick && opt.Host == "" && bridged {
+				hp, raw := probeHostRaw(ctx, r, LocalHost, nil)
+				if hp.Err == nil {
+					publishShipped(ctx, r, raw, stamp)
+				}
+			}
+			return 0
+		}
+	} else if opt.Tick && opt.Host == "" {
+		bridged = controlClientAttached(ctx, r)
+	}
 
 	hosts := refreshHosts(c, opt)
-	remotes := slices.DeleteFunc(slices.Clone(hosts), func(h string) bool { return h == LocalHost })
-	var offline []string
-	if peers := TailscalePeers(ctx, c.Tailscale, r); len(peers) > 0 {
-		offline, _ = MatchPeers(peers, remotes, func(a string) string { return SSHHostname(ctx, r, a) })
+	shipped := map[string]HostProbe{}
+	for _, h := range hosts {
+		if h == LocalHost {
+			continue
+		}
+		if hp, ok := ReadShipped(h, stamp); ok {
+			shipped[h] = hp
+		}
 	}
-	stamp := now()
+	remotes := slices.DeleteFunc(slices.Clone(hosts), func(h string) bool {
+		if h == LocalHost {
+			return true
+		}
+		_, ok := shipped[h]
+		return ok
+	})
+	var offline []string
+	if len(remotes) > 0 {
+		if peers := TailscalePeers(ctx, c.Tailscale, r); len(peers) > 0 {
+			offline, _ = MatchPeers(peers, remotes, func(a string) string { return SSHHostname(ctx, r, a) })
+		}
+	}
 	code := 0
 	for _, h := range offline {
 		prev, had := ReadCache(h)
@@ -64,11 +95,29 @@ func Refresh(ctx context.Context, stdout, stderr io.Writer, c Config, r Runner, 
 	hosts = slices.DeleteFunc(hosts, func(h string) bool { return slices.Contains(offline, h) })
 
 	probes := make([]HostProbe, len(hosts))
+	var localProbe HostProbe
+	var localRaw string
 	var wg sync.WaitGroup
 	for i, h := range hosts {
-		wg.Go(func() { probes[i] = ProbeHost(ctx, r, h, c.PathsFor(h)) })
+		wg.Go(func() {
+			if h == LocalHost {
+				hp, raw := probeHostRaw(ctx, r, h, c.PathsFor(h))
+				probes[i] = hp
+				localProbe = hp
+				localRaw = raw
+				return
+			}
+			if hp, ok := shipped[h]; ok {
+				probes[i] = hp
+				return
+			}
+			probes[i] = ProbeHost(ctx, r, h, c.PathsFor(h))
+		})
 	}
 	wg.Wait()
+	if opt.Tick && opt.Host == "" && bridged && localProbe.Err == nil {
+		publishShipped(ctx, r, localRaw, stamp)
+	}
 
 	merged := probes
 	if opt.Host == "" {
@@ -151,19 +200,52 @@ func refreshHosts(c Config, opt RefreshOptions) []string {
 	return hosts
 }
 
-// hubKeys lists the project keys of the sessions tmux reports as project hubs. No server or any
-// failure means no hubs; a key that does not survive NormalizeKey unchanged is ignored.
-func hubKeys(ctx context.Context, r Runner) []string {
-	out, _, err := r.Run(ctx, []string{"tmux", "list-sessions", "-F", "#{session_id}|#{@og_project}"})
+// serverState lists the project keys of tmux project hubs and whether any control-mode client is
+// attached. No server or any failure returns nil, false; invalid hub keys are ignored.
+func serverState(ctx context.Context, r Runner) ([]string, bool) {
+	out, _, err := r.Run(ctx, []string{
+		"tmux", "list-sessions", "-F", "#{session_id}|#{@og_project}",
+		";", "list-clients", "-F", "C|#{client_control_mode}",
+	})
 	if err != nil {
-		return nil
+		return nil, false
 	}
 	var keys []string
+	bridged := false
 	for line := range strings.Lines(out) {
-		_, v, _ := strings.Cut(strings.TrimRight(line, "\r\n"), "|")
+		trimmed := strings.TrimRight(line, "\r\n")
+		if strings.HasPrefix(trimmed, "C|") {
+			if trimmed == "C|1" {
+				bridged = true
+			}
+			continue
+		}
+		_, v, _ := strings.Cut(trimmed, "|")
 		if key, ok := NormalizeKey(v); ok && key == v {
 			keys = append(keys, v)
 		}
 	}
-	return keys
+	return keys, bridged
+}
+
+func controlClientAttached(ctx context.Context, r Runner) bool {
+	out, _, err := r.Run(ctx, []string{"tmux", "list-clients", "-F", "C|#{client_control_mode}"})
+	if err != nil {
+		return false
+	}
+	for line := range strings.Lines(out) {
+		if strings.TrimRight(line, "\r\n") == "C|1" {
+			return true
+		}
+	}
+	return false
+}
+
+func publishShipped(ctx context.Context, r Runner, raw string, now time.Time) {
+	wire, ok := EncodeShipped(raw, now)
+	if !ok {
+		_, _, _ = r.Run(ctx, []string{"tmux", "set-option", "-gu", ShippedOption})
+		return
+	}
+	_, _, _ = r.Run(ctx, []string{"tmux", "set-option", "-g", ShippedOption, wire})
 }

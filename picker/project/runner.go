@@ -90,8 +90,13 @@ func (b *cappedBuffer) String() string {
 // probekit.SnapshotProbeTimeout. Whatever stdout arrived is parsed even when the probe failed:
 // ClassifyProbeErr reads it for a Tailscale check URL. Merge still ignores a probe with Err set.
 func ProbeHost(ctx context.Context, r Runner, host string, paths []string) HostProbe {
+	hp, _ := probeHostRaw(ctx, r, host, paths)
+	return hp
+}
+
+func probeHostRaw(ctx context.Context, r Runner, host string, paths []string) (HostProbe, string) {
 	if !validHostAlias(host) {
-		return HostProbe{Host: host, Err: fmt.Errorf("%w %q", ErrInvalidHost, host)}
+		return HostProbe{Host: host, Err: fmt.Errorf("%w %q", ErrInvalidHost, host)}, ""
 	}
 	ctx, cancel := context.WithTimeout(ctx, probekit.SnapshotProbeTimeout)
 	defer cancel()
@@ -100,7 +105,7 @@ func ProbeHost(ctx context.Context, r Runner, host string, paths []string) HostP
 	if err != nil {
 		hp.Err = probekit.ClassifyProbeErr(err, stdout, stderr, errors.Is(ctx.Err(), context.DeadlineExceeded))
 	}
-	return hp
+	return hp, stdout
 }
 
 // FetchHeads runs HeadsScript on host under probekit.HeadsProbeTimeout. A failed or partial run still

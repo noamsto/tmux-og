@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -463,5 +464,177 @@ func TestRefreshTickStaysSilentAndZeroOnFailures(t *testing.T) {
 				t.Errorf("code %d, stdout %q, stderr %q", code, out, errOut)
 			}
 		})
+	}
+}
+
+func setSnapPayloads(r *refreshRunner) []string {
+	var vals []string
+	for _, c := range r.argvs() {
+		if len(c) == 5 && c[0] == "tmux" && c[1] == "set-option" && c[2] == "-g" && c[3] == ShippedOption {
+			vals = append(vals, c[4])
+		}
+	}
+	return vals
+}
+
+func TestRefreshPrefersFreshShippedSnapshot(t *testing.T) {
+	useCache(t)
+	shippedRaw := "I|m-lab-shipped|u\n" +
+		"R|/srv/widget/.git|main|https://github.com/acme/widget\n" +
+		"W|/srv/widget/.git|" + shaMoved + "|/srv/widget|feat/ship\n" +
+		"W|/srv/widget/.git|" + shaMoved + "|/srv/widget-ship|feat/ship2\n" +
+		"D|/srv/widget/.git|1|1|" + shaMoved + "\n"
+	WriteShipped("lab", ParseProbe("lab", shippedRaw), fixedNow)
+
+	r := newRefreshRunner()
+	_, errOut, code := runRefresh(t, declaredLab(), r, RefreshOptions{Tick: true})
+	if code != 0 || errOut != "" {
+		t.Fatalf("code %d, stderr %q", code, errOut)
+	}
+	if got, want := r.probedHosts(), []string{LocalHost}; !slices.Equal(got, want) {
+		t.Errorf("probed %v, want %v (0 ssh calls for lab)", got, want)
+	}
+	lab, ok := ReadCache("lab")
+	if !ok || lab.State != CacheOK || len(lab.Snapshots) != 1 {
+		t.Fatalf("lab cache = %+v, %v", lab, ok)
+	}
+	snap := lab.Snapshots[0]
+	if snap.RepoPath != "/srv/widget" || len(snap.Worktrees) != 2 || snap.Worktrees[1].Path != "/srv/widget-ship" || snap.Worktrees[0].Head != shaMoved {
+		t.Errorf("lab snapshot = %+v, want shipped worktrees", snap)
+	}
+}
+
+func TestRefreshFallsBackToSSHWhenShippedStaleOrAbsent(t *testing.T) {
+	for name, seed := range map[string]bool{"stale": true, "absent": false} {
+		t.Run(name, func(t *testing.T) {
+			useCache(t)
+			if seed {
+				WriteShipped("lab", ParseProbe("lab", labProbe("m-lab")), fixedNow.Add(-ShippedLocalMaxAge-time.Second))
+			}
+			r := newRefreshRunner()
+			_, errOut, code := runRefresh(t, declaredLab(), r, RefreshOptions{Tick: true})
+			if code != 0 || errOut != "" {
+				t.Fatalf("code %d, stderr %q", code, errOut)
+			}
+			if got := r.probedHosts(); !slices.Contains(got, "lab") {
+				t.Errorf("probed %v, want lab probed via ssh fallback", got)
+			}
+		})
+	}
+}
+
+func TestRefreshFallsBackToSSHWhenShippedMalformed(t *testing.T) {
+	cases := map[string]string{
+		"corrupt":  "{not-valid-json",
+		"tampered": `{"host":"other","received_at":1800000000000,"snapshots":[]}`,
+	}
+	for name, payload := range cases {
+		t.Run(name, func(t *testing.T) {
+			useCache(t)
+			dir := ShippedDir()
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, cacheName("lab")), []byte(payload), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			r := newRefreshRunner()
+			_, errOut, code := runRefresh(t, declaredLab(), r, RefreshOptions{Tick: true})
+			if code != 0 || errOut != "" {
+				t.Fatalf("code %d, stderr %q", code, errOut)
+			}
+			if got := r.probedHosts(); !slices.Contains(got, "lab") {
+				t.Errorf("probed %v, want lab probed via ssh fallback", got)
+			}
+			if lab, ok := ReadCache("lab"); !ok || lab.State != CacheOK {
+				t.Errorf("lab cache = %+v, %v", lab, ok)
+			}
+		})
+	}
+}
+
+func TestRefreshTickPublishesWhenBridgedUnconfigured(t *testing.T) {
+	t.Run("publishes local when Host empty", func(t *testing.T) {
+		dir := useCache(t)
+		r := newRefreshRunner()
+		r.hubs = "$1|\nC|1\n"
+		out, errOut, code := runRefresh(t, Config{}, r, RefreshOptions{Tick: true, Host: ""})
+		if code != 0 || out != "" || errOut != "" {
+			t.Fatalf("code %d, stdout %q, stderr %q", code, out, errOut)
+		}
+		if got, want := r.probedHosts(), []string{LocalHost}; !slices.Equal(got, want) {
+			t.Errorf("probed %v, want %v", got, want)
+		}
+		vals := setSnapPayloads(r)
+		if len(vals) != 1 || !strings.HasPrefix(vals[0], "v1 ") {
+			t.Fatalf("set-option payloads = %v, want one v1 payload", vals)
+		}
+		hp, _, ok := DecodeShipped("origin", vals[0], fixedNow, 0)
+		if !ok || len(hp.Snapshots) != 1 {
+			t.Errorf("DecodeShipped = (%+v, %v), want valid decoded probe", hp, ok)
+		}
+		if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("cache dir created: %v", err)
+		}
+	})
+
+	t.Run("skips when Host set", func(t *testing.T) {
+		dir := useCache(t)
+		r := newRefreshRunner()
+		r.hubs = "$1|\nC|1\n"
+		out, errOut, code := runRefresh(t, Config{}, r, RefreshOptions{Tick: true, Host: "lab"})
+		if code != 0 || out != "" || errOut != "" {
+			t.Fatalf("code %d, stdout %q, stderr %q", code, out, errOut)
+		}
+		if got := r.probedHosts(); len(got) != 0 {
+			t.Errorf("probed %v, want none", got)
+		}
+		if vals := setSnapPayloads(r); len(vals) != 0 {
+			t.Errorf("set-option payloads = %v, want none", vals)
+		}
+		if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("cache dir created: %v", err)
+		}
+	})
+
+	t.Run("unsets option when raw exceeds limits", func(t *testing.T) {
+		useCache(t)
+		r := newRefreshRunner()
+		r.hubs = "$1|\nC|1\n"
+		r.probes[LocalHost] = "I|0123456789abcdef|noams\n" +
+			strings.Repeat("R|/srv/work/alpha/.git|main|https://github.com/org/alpha\n", 12000)
+		out, errOut, code := runRefresh(t, Config{}, r, RefreshOptions{Tick: true, Host: ""})
+		if code != 0 || out != "" || errOut != "" {
+			t.Fatalf("code %d, stdout %q, stderr %q", code, out, errOut)
+		}
+		if vals := setSnapPayloads(r); len(vals) != 0 {
+			t.Errorf("set-option payloads = %v, want none", vals)
+		}
+		if n := r.count(func(c []string) bool {
+			return slices.Equal(c, []string{"tmux", "set-option", "-gu", ShippedOption})
+		}); n != 1 {
+			t.Errorf("unset calls = %d, want 1; argvs = %v", n, r.argvs())
+		}
+	})
+}
+
+func TestRefreshTickReusesLocalProbeWhenConfiguredAndBridged(t *testing.T) {
+	useCache(t)
+	r := newRefreshRunner()
+	r.hubs = "C|1\n"
+	out, errOut, code := runRefresh(t, declaredLab(), r, RefreshOptions{Tick: true})
+	if code != 0 || out != "" || errOut != "" {
+		t.Fatalf("code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	if n := r.count(func(c []string) bool { return c[0] == "sh" }); n != 1 {
+		t.Errorf("local sh probe ran %d times, want 1", n)
+	}
+	vals := setSnapPayloads(r)
+	if len(vals) != 1 || !strings.HasPrefix(vals[0], "v1 ") {
+		t.Fatalf("set-option payloads = %v, want one v1 payload", vals)
+	}
+	hp, _, ok := DecodeShipped("origin", vals[0], fixedNow, 0)
+	if !ok || len(hp.Snapshots) != 1 {
+		t.Errorf("DecodeShipped = (%+v, %v), want valid decoded probe", hp, ok)
 	}
 }
