@@ -1,0 +1,25 @@
+direction: down
+
+local: "Local host\n(@og-project-tick, 60s)" {
+  refresh: "project.Refresh\npicker/project/refresh.go"
+  probe: "project.ProbeHost\npicker/project/runner.go"
+  cache: "HostCache JSON\npicker/project/cache.go"
+  refresh -> probe: "every tick\nfor every host"
+  probe -> cache: "WriteCache"
+}
+
+bridge: "Live bridge daemon\npicker/remotebridge/daemon" {
+  subs: "subscribeFormats\n(og_labels, og_agents, og_res)"
+  note: "No project snapshot\nsubscription"
+}
+
+remote: "Remote host" {
+  tmux: "Remote tmux server\n(control client attached)"
+  repos: "Local git repos\n& tmux windows"
+}
+
+local.probe -> remote.repos: "SSH round-trip\nper tick (costly,\nfails if bridge-only)" {
+  style.stroke: "#cc3333"
+  style.stroke-dash: 4
+}
+bridge.subs -> remote.tmux: "Already connected\n(control mode)"
