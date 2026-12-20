@@ -6,7 +6,9 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -190,6 +192,10 @@ func newWtScriptEnv(t *testing.T) *scriptEnv {
 case "$1" in
 symbolic-ref) printf '%s\n' "${FAKE_DEFAULT:-origin/main}"; exit 0;;
 worktree) printf '%s\n' "$FAKE_PORCELAIN"; exit 0;;
+rev-parse) case "$*" in
+	*--git-common-dir*) printf '%s\n' "${FAKE_COMMON:-/nonexistent}"; exit 0;;
+	*) printf '%s\n' "${FAKE_SHA-abc1234}"; [ -n "${FAKE_SHA-abc1234}" ]; exit $?;;
+	esac;;
 esac
 exit 0
 `)
@@ -872,5 +878,113 @@ func TestNewCreateUnknownKeepsTheCLIText(t *testing.T) {
 	}
 	if got, want := y.stderr.String(), "og project: refusing an unsafe worktree path on lab\n"; got != want {
 		t.Errorf("New printed %q, want %q", got, want)
+	}
+}
+
+const offlinePrepMark = "ok|offline"
+
+func (x *newFixture) onOfflinePrep(out string) {
+	x.f.on([]string{"ssh"}, offlinePrepMark, fakeOut(out))
+}
+
+func TestNewOfflineSkipsFetchAndPrintsNotice(t *testing.T) {
+	x := newNewFixture(t, newLabProbe("trunk"))
+	x.opt.Host = "lab"
+	x.opt.Offline = true
+	x.onOfflinePrep("ok|offline|main|abc1234|7200\n")
+	x.f.on([]string{"ssh"}, createScriptMark, fakeOut(newPorcelain("/srv/wt/created-wt", "feat/x")))
+	x.hub()
+	x.focusOK()
+	x.scan(fakeOut(""), fakeOut(openScanRow(openHubID, leafMirrorWindow, "%30", "lab", openLeaf, "%1", "/srv/wt/created-wt")))
+	x.f.on([]string{openRO}, "", fakeOut(""))
+	x.f.on([]string{"ssh"}, leafScriptMark, fakeOut("created|@1|%1\n"))
+	if code := x.run(); code != 0 {
+		t.Fatalf("exit %d; stderr %q", code, x.stderr.String())
+	}
+	if want := "offline: lab branching from origin/main at abc1234 (last fetched 2h ago)"; !strings.Contains(x.stderr.String(), want) {
+		t.Errorf("stderr %q lacks %q", x.stderr.String(), want)
+	}
+	if n := x.scriptCount("git fetch"); n != 0 {
+		t.Errorf("%d scripts fetch in offline mode", n)
+	}
+	if x.scriptCount(createScriptMark) != 1 {
+		t.Error("the create script did not run")
+	}
+}
+
+func TestNewOfflineUnknownAge(t *testing.T) {
+	note, err := parseOfflinePrep("ok|offline|main|abc1234|-\n", "lab", "/r")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "offline: lab branching from origin/main at abc1234 (last fetched unknown)"; note != want {
+		t.Errorf("note = %q, want %q", note, want)
+	}
+}
+
+func TestNewOfflineMissingRefRefuses(t *testing.T) {
+	x := newNewFixture(t, newLabProbe("trunk"))
+	x.opt.Host = "lab"
+	x.opt.Offline = true
+	x.onOfflinePrep("err|no-origin-ref\n")
+	x.f.on([]string{"ssh"}, createScriptMark, fakeOut(newPorcelain("/srv/wt/created-wt", "feat/x")))
+	if code := x.run(); code != 1 {
+		t.Fatalf("exit %d, want 1; stderr %q", code, x.stderr.String())
+	}
+	if want := "no local origin/<default branch> on lab"; !strings.Contains(x.stderr.String(), want) {
+		t.Errorf("stderr %q lacks %q", x.stderr.String(), want)
+	}
+	if x.scriptCount(createScriptMark) != 0 {
+		t.Error("a worktree was created without an origin ref")
+	}
+}
+
+func TestNewOfflinePrepScript(t *testing.T) {
+	s, err := newOfflinePrepScript("/srv/tmux-og")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(s, "git fetch") {
+		t.Error("offline prep script fetches")
+	}
+	e := newWtScriptEnv(t)
+	script, _ := newOfflinePrepScript(e.path("repo"))
+	if got := strings.TrimSpace(e.runStdin(script)); got != "ok|offline|main|abc1234|-" {
+		t.Errorf("no ref file: output %q", got)
+	}
+	common := e.path("common")
+	rf := filepath.Join(common, "refs", "remotes", "origin", "main")
+	if err := os.MkdirAll(filepath.Dir(rf), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(rf, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-90 * time.Second)
+	if err := os.Chtimes(rf, old, old); err != nil {
+		t.Fatal(err)
+	}
+	out := strings.TrimSpace(e.runStdin(script, "FAKE_COMMON="+common))
+	rest, ok := strings.CutPrefix(out, "ok|offline|main|abc1234|")
+	age, err := strconv.Atoi(rest)
+	if !ok || err != nil || age < 89 || age > 100 {
+		t.Errorf("with the ref file: output %q, want an age near 90", out)
+	}
+	if got := strings.TrimSpace(e.runStdin(script, "FAKE_SHA=")); got != "err|no-origin-ref" {
+		t.Errorf("missing ref: output %q", got)
+	}
+	if glog := e.readLog("git.log"); strings.Contains(glog, "fetch") {
+		t.Errorf("git log %q fetched", glog)
+	}
+	if !strings.Contains(e.readLog("wt.log"), "config approvals list") {
+		t.Error("the approvals pre-check was skipped")
+	}
+}
+
+func TestNewOfflineScriptRefusesHostileDefault(t *testing.T) {
+	e := newWtScriptEnv(t)
+	script, _ := newOfflinePrepScript(e.path("repo"))
+	if got := strings.TrimSpace(e.runStdin(script, "FAKE_DEFAULT=origin/$(evil)")); got != "err|bad-default-branch" {
+		t.Errorf("output %q", got)
 	}
 }

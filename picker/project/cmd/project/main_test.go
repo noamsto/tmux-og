@@ -106,12 +106,12 @@ func TestParseNewArgs(t *testing.T) {
 		{"--host", "lab", "--force", "feat/x", "--project", "demo"},
 		{"--project=demo", "--force", "feat/x", "--host=lab"},
 	} {
-		branch, proj, host, force, err := parseNewArgs(args)
+		branch, proj, host, force, _, err := parseNewArgs(args)
 		if err != nil || branch != "feat/x" || proj != "demo" || host != "lab" || !force {
 			t.Errorf("%q: got %q %q %q %v, err %v", args, branch, proj, host, force, err)
 		}
 	}
-	if _, _, _, force, err := parseNewArgs([]string{"feat/x"}); err != nil || force {
+	if _, _, _, force, _, err := parseNewArgs([]string{"feat/x"}); err != nil || force {
 		t.Errorf("no --force: got force %v, err %v", force, err)
 	}
 	for name, args := range map[string][]string{
@@ -119,9 +119,19 @@ func TestParseNewArgs(t *testing.T) {
 		"none":            {"--project", "demo"},
 		"unknown flag":    {"--bogus", "a"},
 	} {
-		if _, _, _, _, err := parseNewArgs(args); err == nil {
+		if _, _, _, _, _, err := parseNewArgs(args); err == nil {
 			t.Errorf("%s: no error", name)
 		}
+	}
+}
+
+func TestParseNewArgsOffline(t *testing.T) {
+	b, _, _, _, off, err := parseNewArgs([]string{"--offline", "feat/x"})
+	if err != nil || b != "feat/x" || !off {
+		t.Errorf("got %q offline=%v err=%v", b, off, err)
+	}
+	if _, _, _, _, off, _ = parseNewArgs([]string{"feat/x"}); off {
+		t.Error("offline set without the flag")
 	}
 }
 
