@@ -9,11 +9,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1797709420,
-        "narHash": "sha256-rdbCsVZN2GsbjCYj2Weqi0dBwfUbEBd47ohLIbDdduw=",
+        "lastModified": 1797799052,
+        "narHash": "sha256-veMbA4KdHvqRUKTq5AXX5dBedZTJFISUfLeQkT1EJhQ=",
         "owner": "noamsto",
         "repo": "aeye",
-        "rev": "1504a8fa6e072c003638f42b89e1a2f6cd557891",
+        "rev": "1fb4363baddc3668dcba496afb8f15a0177815a8",
         "type": "github"
       },
       "original": {
