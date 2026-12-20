@@ -596,6 +596,26 @@ func TestRefreshTickPublishesWhenBridgedUnconfigured(t *testing.T) {
 			t.Errorf("cache dir created: %v", err)
 		}
 	})
+
+	t.Run("unsets option when raw exceeds limits", func(t *testing.T) {
+		useCache(t)
+		r := newRefreshRunner()
+		r.hubs = "$1|\nC|1\n"
+		r.probes[LocalHost] = "I|0123456789abcdef|noams\n" +
+			strings.Repeat("R|/srv/work/alpha/.git|main|https://github.com/org/alpha\n", 12000)
+		out, errOut, code := runRefresh(t, Config{}, r, RefreshOptions{Tick: true, Host: ""})
+		if code != 0 || out != "" || errOut != "" {
+			t.Fatalf("code %d, stdout %q, stderr %q", code, out, errOut)
+		}
+		if vals := setSnapPayloads(r); len(vals) != 0 {
+			t.Errorf("set-option payloads = %v, want none", vals)
+		}
+		if n := r.count(func(c []string) bool {
+			return slices.Equal(c, []string{"tmux", "set-option", "-gu", ShippedOption})
+		}); n != 1 {
+			t.Errorf("unset calls = %d, want 1; argvs = %v", n, r.argvs())
+		}
+	})
 }
 
 func TestRefreshTickReusesLocalProbeWhenConfiguredAndBridged(t *testing.T) {

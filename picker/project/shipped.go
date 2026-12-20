@@ -39,46 +39,21 @@ type shippedFile struct {
 }
 
 // EncodeShipped compresses rawProbeOut into a v1 wire string bounded by ShippedMaxWireLen.
-// Oversized output is trimmed at newline boundaries while keeping the I| header; if the header
-// itself is absent or cannot fit, EncodeShipped returns ("", false).
+// It returns ("", false) if rawProbeOut exceeds ShippedMaxRawBytes, lacks a valid I| row,
+// or cannot fit within ShippedMaxWireLen without truncation.
 func EncodeShipped(rawProbeOut string, now time.Time) (string, bool) {
+	if len(rawProbeOut) > ShippedMaxRawBytes {
+		return "", false
+	}
 	if _, ok := parseProbeIdentified(LocalHost, rawProbeOut); !ok {
 		return "", false
 	}
 	prefix := fmt.Sprintf("v1 %d ", now.Unix())
-	maxB64 := ShippedMaxWireLen - len(prefix)
-	if maxB64 <= 0 {
+	b64, ok := encodeShippedPayload(rawProbeOut)
+	if !ok || len(prefix)+len(b64) > ShippedMaxWireLen {
 		return "", false
 	}
-	if b64, ok := encodeShippedPayload(rawProbeOut); ok && len(b64) <= maxB64 {
-		return prefix + b64, true
-	}
-
-	ends := lineEndOffsets(rawProbeOut)
-	if len(ends) == 0 {
-		return "", false
-	}
-	lo, hi := 1, len(ends)
-	bestEnd := 0
-	bestB64 := ""
-	for lo <= hi {
-		mid := (lo + hi) / 2
-		end := ends[mid-1]
-		if b64, ok := encodeShippedPayload(rawProbeOut[:end]); ok && len(b64) <= maxB64 {
-			bestEnd = end
-			bestB64 = b64
-			lo = mid + 1
-		} else {
-			hi = mid - 1
-		}
-	}
-	if bestB64 == "" {
-		return "", false
-	}
-	if _, ok := parseProbeIdentified(LocalHost, rawProbeOut[:bestEnd]); !ok {
-		return "", false
-	}
-	return prefix + bestB64, true
+	return prefix + b64, true
 }
 
 func encodeShippedPayload(raw string) (string, bool) {
@@ -91,19 +66,6 @@ func encodeShippedPayload(raw string) (string, bool) {
 		return "", false
 	}
 	return base64.RawStdEncoding.EncodeToString(buf.Bytes()), true
-}
-
-func lineEndOffsets(s string) []int {
-	ends := make([]int, 0)
-	for i := range len(s) {
-		if s[i] == '\n' {
-			ends = append(ends, i)
-		}
-	}
-	if len(s) > 0 && s[len(s)-1] != '\n' {
-		ends = append(ends, len(s))
-	}
-	return ends
 }
 
 // DecodeShipped validates and parses a v1 shipped wire string from host, returning the parsed
@@ -156,13 +118,17 @@ func ShippedDir() string {
 	return filepath.Join(base, "shipped")
 }
 
-// WriteShipped persists a decoded HostProbe for host under ShippedDir().
-func WriteShipped(host string, hp HostProbe, receivedAt time.Time) {
+// WriteShipped persists a decoded HostProbe for host under ShippedDir() and reports whether
+// the verified file landed on disk.
+func WriteShipped(host string, hp HostProbe, receivedAt time.Time) bool {
 	dir := ShippedDir()
 	if !validHostAlias(host) || dir == "" {
-		return
+		return false
 	}
-	probekit.WriteOwnerOnlyJSON(dir, cacheName(host), toShippedFile(host, hp, receivedAt))
+	name := cacheName(host)
+	probekit.WriteOwnerOnlyJSON(dir, name, toShippedFile(host, hp, receivedAt))
+	var got shippedFile
+	return probekit.ReadOwnerOnlyJSON(dir, name, &got) && got.Host == host && got.ReceivedAt == receivedAt.UnixMilli()
 }
 
 // ReadShipped loads host's shipped snapshot if present, fresh, owner-only, and structurally valid.

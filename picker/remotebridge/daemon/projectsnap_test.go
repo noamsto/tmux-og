@@ -223,6 +223,54 @@ func TestProjectSnapShipperFlush(t *testing.T) {
 	})
 }
 
+func TestProjectSnapShipperWriteFailureDoesNotSuppressRetry(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	shippedDir := project.ShippedDir()
+	if err := os.MkdirAll(shippedDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(shippedDir, 0o770); err != nil { //nolint:gosec // G302: test needs group-writable dir
+		t.Fatal(err)
+	}
+
+	cur := time.Unix(1_700_000_100, 0)
+	raw := "I|0123456789abcdef|noams\n" +
+		"R|/srv/work/alpha/.git|main|https://github.com/org/alpha\n" +
+		"W|/srv/work/alpha/.git|1111111111111111111111111111111111111111|/srv/work/alpha|main\n"
+	wire, ok := project.EncodeShipped(raw, cur)
+	if !ok {
+		t.Fatal("EncodeShipped failed")
+	}
+
+	s := newProjectSnapShipper("lab", 0)
+	s.now = func() time.Time { return cur }
+	s.queue(wire)
+	s.flush()
+
+	if s.wrote {
+		t.Fatal("s.wrote = true after failed WriteShipped, want false")
+	}
+
+	if err := os.Chmod(shippedDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cur = cur.Add(time.Second)
+	s.queue(wire)
+	s.flush()
+
+	if !s.wrote {
+		t.Fatal("s.wrote = false after retry on fixed dir, want true")
+	}
+	got, ok := project.ReadShipped("lab", cur)
+	if !ok {
+		t.Fatal("ReadShipped returned false after retry")
+	}
+	want := project.ParseProbe("lab", raw)
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("ReadShipped mismatch:\n got %+v\nwant %+v", got, want)
+	}
+}
+
 func TestProjectSnapSubscriptionLive(t *testing.T) {
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	requireLiveTmux(t)

@@ -64,7 +64,9 @@ func (s *projectSnapShipper) flush() {
 	if payload == s.lastPayload && now.Sub(s.lastWrite) < project.ShippedRefreshFloor {
 		return
 	}
-	project.WriteShipped(s.host, hp, now)
+	if !project.WriteShipped(s.host, hp, now) {
+		return
+	}
 	s.lastPayload, s.lastWrite, s.wrote = payload, now, true
 }
 

@@ -244,6 +244,7 @@ func controlClientAttached(ctx context.Context, r Runner) bool {
 func publishShipped(ctx context.Context, r Runner, raw string, now time.Time) {
 	wire, ok := EncodeShipped(raw, now)
 	if !ok {
+		_, _, _ = r.Run(ctx, []string{"tmux", "set-option", "-gu", ShippedOption})
 		return
 	}
 	_, _, _ = r.Run(ctx, []string{"tmux", "set-option", "-g", ShippedOption, wire})

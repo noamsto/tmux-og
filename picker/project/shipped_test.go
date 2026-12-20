@@ -62,56 +62,51 @@ func TestShippedEncodeDecodeRoundTrip(t *testing.T) {
 	}
 }
 
-func TestShippedSizeCapTrimming(t *testing.T) {
+func TestShippedRejectsOversizedWithoutTruncation(t *testing.T) {
 	now := time.Unix(1_700_000_100, 0)
 
-	// Build an input with 180 repos and pseudo-random SHAs so gzipped wire exceeds ShippedMaxWireLen.
-	var b strings.Builder
-	b.WriteString("I|0123456789abcdef|noams\n")
-	for i := range 180 {
-		h1 := sha256.Sum256(fmt.Appendf(nil, "wt-%d", i))
-		h2 := sha256.Sum256(fmt.Appendf(nil, "dr-%d", i))
-		seg := fmt.Sprintf("r%03d-%x", i, h1[:8])
-		fmt.Fprintf(&b, "R|/srv/work/%s/.git|main|https://github.com/org-%x/%s\n", seg, h2[:6], seg)
-		fmt.Fprintf(&b, "W|/srv/work/%s/.git|%x|/srv/work/%s|main\n", seg, h1[:20], seg)
-		fmt.Fprintf(&b, "D|/srv/work/%s/.git|%d|%d|%x\n", seg, i%5, i%7, h2[:20])
-	}
-	raw := b.String()
-
-	fullB64 := gzipB64(t, []byte(raw))
-	if len(fmt.Sprintf("v1 %d %s", now.Unix(), fullB64)) <= ShippedMaxWireLen {
-		t.Fatalf("test setup: full wire fits in %d bytes; make fixture larger", ShippedMaxWireLen)
-	}
-
-	wire, ok := EncodeShipped(raw, now)
-	if !ok {
-		t.Fatal("EncodeShipped failed on trimmable oversized input")
-	}
-	if len(wire) > ShippedMaxWireLen {
-		t.Fatalf("trimmed len(wire) = %d > %d", len(wire), ShippedMaxWireLen)
-	}
-
-	got, _, ok := DecodeShipped("lab", wire, now, 0)
-	if !ok {
-		t.Fatal("DecodeShipped failed on trimmed wire")
-	}
-	if got.Identity != "0123456789abcdef|noams" {
-		t.Errorf("Identity = %q", got.Identity)
-	}
-	if len(got.Snapshots) == 0 || len(got.Snapshots) >= 180 {
-		t.Errorf("expected non-empty strict prefix of snapshots, got %d", len(got.Snapshots))
-	}
-	// Every complete repo before the cut boundary matches full; the trailing repo may omit its D row.
-	full := ParseProbe("lab", raw)
-	last := len(got.Snapshots) - 1
-	for i := range last {
-		if !reflect.DeepEqual(got.Snapshots[i], full.Snapshots[i]) {
-			t.Fatalf("snapshot[%d] mismatch after trim:\n got %+v\nwant %+v", i, got.Snapshots[i], full.Snapshots[i])
+	t.Run("wire exceeds ShippedMaxWireLen", func(t *testing.T) {
+		var b strings.Builder
+		b.WriteString("I|0123456789abcdef|noams\n")
+		for i := range 180 {
+			h1 := sha256.Sum256(fmt.Appendf(nil, "wt-%d", i))
+			h2 := sha256.Sum256(fmt.Appendf(nil, "dr-%d", i))
+			seg := fmt.Sprintf("r%03d-%x", i, h1[:8])
+			fmt.Fprintf(&b, "R|/srv/work/%s/.git|main|https://github.com/org-%x/%s\n", seg, h2[:6], seg)
+			fmt.Fprintf(&b, "W|/srv/work/%s/.git|%x|/srv/work/%s|main\n", seg, h1[:20], seg)
+			fmt.Fprintf(&b, "D|/srv/work/%s/.git|%d|%d|%x\n", seg, i%5, i%7, h2[:20])
 		}
-	}
-	if got.Snapshots[last].Key != full.Snapshots[last].Key {
-		t.Fatalf("trailing snapshot key = %q, want %q", got.Snapshots[last].Key, full.Snapshots[last].Key)
-	}
+		raw := b.String()
+		if len(raw) > ShippedMaxRawBytes {
+			t.Fatalf("test setup: len(raw) = %d > %d", len(raw), ShippedMaxRawBytes)
+		}
+		fullB64 := gzipB64(t, []byte(raw))
+		if len(fmt.Sprintf("v1 %d %s", now.Unix(), fullB64)) <= ShippedMaxWireLen {
+			t.Fatalf("test setup: full wire fits in %d bytes; make fixture larger", ShippedMaxWireLen)
+		}
+
+		if wire, ok := EncodeShipped(raw, now); ok || wire != "" {
+			t.Errorf("EncodeShipped = (%q, %v), want (\"\", false) when wire exceeds %d", wire, ok, ShippedMaxWireLen)
+		}
+	})
+
+	t.Run("raw exceeds ShippedMaxRawBytes even when compressible", func(t *testing.T) {
+		var b strings.Builder
+		b.WriteString("I|0123456789abcdef|noams\n")
+		line := "R|/srv/work/alpha/.git|main|https://github.com/org/alpha\n"
+		for b.Len() <= ShippedMaxRawBytes {
+			b.WriteString(line)
+		}
+		raw := b.String()
+		fullB64 := gzipB64(t, []byte(raw))
+		if len(fmt.Sprintf("v1 %d %s", now.Unix(), fullB64)) > ShippedMaxWireLen {
+			t.Fatalf("test setup: compressed wire exceeds %d; want compressible payload", ShippedMaxWireLen)
+		}
+
+		if wire, ok := EncodeShipped(raw, now); ok || wire != "" {
+			t.Errorf("EncodeShipped = (%q, %v), want (\"\", false) when raw exceeds %d", wire, ok, ShippedMaxRawBytes)
+		}
+	})
 }
 
 func TestShippedHeaderTooLargeOrMissing(t *testing.T) {
@@ -252,7 +247,9 @@ func TestShippedWriteReadClearRoundTrip(t *testing.T) {
 
 	hp := ParseProbe("lab", readFixture(t, "probe-wellformed.txt"))
 	hp.Snapshots[0].Drift.Stale = false // Verify ReadShipped forces Stale = true.
-	WriteShipped("lab", hp, now)
+	if !WriteShipped("lab", hp, now) {
+		t.Fatal("WriteShipped: returned false")
+	}
 
 	shippedDir := ShippedDir()
 	if shippedDir != filepath.Join(dir, "shipped") {
@@ -302,7 +299,9 @@ func TestShippedWriteReadClearRoundTrip(t *testing.T) {
 func TestShippedDirNoCacheDir(t *testing.T) {
 	// TestMain sets XDG_CACHE_HOME to a regular file; Write/Read/Clear must safely no-op.
 	now := time.Unix(1_700_000_100, 0)
-	WriteShipped("lab", HostProbe{Host: "lab", Identity: "id|u"}, now)
+	if WriteShipped("lab", HostProbe{Host: "lab", Identity: "id|u"}, now) {
+		t.Error("WriteShipped succeeded with uncreatable cache dir")
+	}
 	if _, ok := ReadShipped("lab", now); ok {
 		t.Error("ReadShipped succeeded with uncreatable cache dir")
 	}
@@ -463,7 +462,9 @@ func TestShippedReadGuardsAndHostileDiskJSON(t *testing.T) {
 	if _, err := os.Lstat(filepath.Join(ShippedDir(), cacheName("lab"))); errors.Is(err, os.ErrNotExist) {
 		t.Error("ClearShipped modified a group-writable dir")
 	}
-	WriteShipped("other", HostProbe{Host: "other"}, now)
+	if WriteShipped("other", HostProbe{Host: "other"}, now) {
+		t.Error("WriteShipped returned true on a group-writable dir")
+	}
 	if _, err := os.Lstat(filepath.Join(ShippedDir(), cacheName("other"))); err == nil {
 		t.Error("WriteShipped wrote into a group-writable dir")
 	}

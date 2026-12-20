@@ -130,28 +130,17 @@ the ssh `ps` leg survives only as the version-skew fallback
 ## Remote Project Snapshots
 
 Host project discovery rides the bridge control stream instead of a separate
-`ssh` probe when a mirror is live (`projects.md`, "Bridge-shipped snapshots
-(P4)"). On any host with a control-mode client attached, `@og-project-tick`
-encodes raw `ProbeScript` output into global `@og_project_snap` as
-`"v1 <tick> <raw-base64(gzip)>"`, trimmed at newline boundaries to stay under
-12288 bytes (`ShippedMaxWireLen`, below tmux's 16 KiB `MAX_IMSGSIZE` limit).
+`ssh` probe when a mirror is live. On a remote host with a control-mode client
+attached, `@og-project-tick` stamps global `@og_project_snap`; both dedicated
+and placed (`--into`) daemons (`picker/remotebridge/daemon/projectsnap.go`)
+subscribe session-scoped to `og_project_snap` with a `#{n:}` `<= 12288` byte cap
+(`!oversized` sentinel when exceeded), `ctlSafe`-wrapped.
 
-- **Subscription and bounds.** Both dedicated and placed (`--into`) daemons
-  (`picker/remotebridge/daemon/projectsnap.go`) subscribe session-scoped to
-  `og_project_snap` with
-  `#{?#{e|<=:#{n:@og_project_snap},12288},#{@og_project_snap},!oversized}`,
-  `ctlSafe`-wrapped. `DecodeShipped` rejects `!oversized`, wire payloads over
-  12288 bytes, remote ticks over 180s old or over 30s in the future after clock
-  skew, invalid strict base64/gzip, decompressed bodies over 512 KiB, and missing
-  `I|` rows, then parses every row through `ParseProbe`.
-- **Shipped file and lifecycle.** Unchanged payloads are deduplicated within a
-  50s refresh floor (`ShippedRefreshFloor`), and valid updates write
-  `$XDG_CACHE_HOME/tmux-og/projects/shipped/<HostFileName>.json` via
-  `WriteOwnerOnlyJSON` with the daemon's local `ReceivedAt` timestamp. The
-  daemon clears the file on an empty report, disconnect (`reattach`), or
-  teardown (only if this daemon wrote it). Local `Refresh` accepts the file only
-  when `ReceivedAt` is ≤ 180s old (and ≤ 2s future), falling back to `ssh`
-  whenever the file is absent, stale, untrusted, or malformed.
+Valid updates are written to `$XDG_CACHE_HOME/tmux-og/projects/shipped/`
+stamped with the daemon's local receive time, and cleared on an empty report,
+disconnect (`reattach`), or teardown (only when this daemon wrote the file). See
+`projects.md` ("Bridge-shipped snapshots (P4)") for the wire format, size/age
+bounds, and validation rules.
 
 ## URL Opens (remote → controller)
 
