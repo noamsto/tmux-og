@@ -729,7 +729,7 @@ type clientDims struct {
 // its status lines and side-status columns — paired with the stamp of its last activity. An empty
 // localSess drops the -t and reads every client on the local server.
 //
-// Control-mode clients are filtered out (list-clients -f, tmux 3.2+): one is
+// Control-mode clients are filtered out (list-clients -f, tmux 3.4+): one is
 // another bridge mirroring this server, or an iTerm2 -CC, and its size is
 // whatever that controller asserted, never a terminal here (#1491).
 func readClients(localTmuxArgv []string, localSess string) []clientDims {
