@@ -192,12 +192,10 @@
     inherit resumeCarouselEnable;
   };
 
-  # Opens the session picker for a client attaching to the startup landing
-  # session. Appended to extraConfText so it lands after the reload-time
-  # `set-hook -gu client-attached` and is absent (byte-identical config) when
-  # the option is off. The name rides in a user option, never in the hook
-  # string, so no character in it can break the format. Matching the name (not a
-  # session stamp) keeps it working when tmux-remux restores the session.
+  # Appended to extraConfText so it lands after the reload-time
+  # `set-hook -gu client-attached` and leaves the config byte-identical when off.
+  # The name rides in a user option, never in the hook string, so no character in
+  # it can break the format.
   startupPickerConf = lib.optionalString (cfg.startupSession.enable && cfg.startupSession.openPicker) ''
 
     # startupSession.openPicker: session picker on attach to the landing session.
