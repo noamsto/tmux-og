@@ -728,8 +728,12 @@ type clientDims struct {
 // readClients returns every attached client's content area — its size minus
 // its status lines and side-status columns — paired with the stamp of its last activity. An empty
 // localSess drops the -t and reads every client on the local server.
+//
+// Control-mode clients are filtered out (list-clients -f, tmux 3.4+): one is
+// another bridge mirroring this server, or an iTerm2 -CC, and its size is
+// whatever that controller asserted, never a terminal here (#1491).
 func readClients(localTmuxArgv []string, localSess string) []clientDims {
-	args := []string{"list-clients", "-F", "#{client_width} #{client_height} #{status} #{client_activity} " + clientarea.SidebarWidthFormat}
+	args := []string{"list-clients", "-f", "#{!=:#{client_control_mode},1}", "-F", "#{client_width} #{client_height} #{status} #{client_activity} " + clientarea.SidebarWidthFormat}
 	if localSess != "" {
 		args = append(args, "-t", localSess)
 	}
@@ -770,17 +774,23 @@ func readClients(localTmuxArgv []string, localSess string) []clientDims {
 // a non-empty ownSock reads the first window stamped with it, server-wide,
 // instead. Returns 0,0 if the session doesn't exist yet (placed: if no own
 // window exists anywhere) or the query fails.
+//
+// A mirror window reads as its manual pin, never its current dims: tmux clamps
+// even a window-size manual window by every control client's per-window cap,
+// so a bridge mirroring this session back (#1491) shrinks the current dims
+// below the pin, and asserting them would carry that clamp to the remote,
+// whose smaller size then refits the pin — a ratchet that only ever shrinks.
 func sessionWinSize(localTmuxArgv []string, target, ownSock string) (int, int) {
 	if ownSock != "" {
 		out, err := exec.Command(localTmuxArgv[0], append(append([]string{}, localTmuxArgv[1:]...), //nolint:gosec // argv is fixed or config-derived and exec'd directly, no shell
-			"list-windows", "-a", "-F", "#{window_width} #{window_height}|#{@bridge_sock}")...).Output()
+			"list-windows", "-a", "-F", winSizeFormat+"|#{@bridge_sock}")...).Output()
 		if err != nil {
 			return 0, 0
 		}
 		return ownWinSize(string(out), ownSock)
 	}
 	out, err := exec.Command(localTmuxArgv[0], append(append([]string{}, localTmuxArgv[1:]...), //nolint:gosec // argv is fixed or config-derived and exec'd directly, no shell
-		"display-message", "-p", "-t", target, "-F", "#{window_width} #{window_height}")...).Output()
+		"display-message", "-p", "-t", target, "-F", winSizeFormat)...).Output()
 	if err != nil {
 		return 0, 0
 	}
@@ -799,10 +809,20 @@ func ownWinSize(out, ownSock string) (int, int) {
 	return 0, 0
 }
 
-// parseWinSize reads a "<width> <height>" reply; anything else is 0,0.
+// winSizeFormat is a window's dims, then its manual pin. The pin variables are
+// empty unless window-size is manual (and on a tmux older than 3.8), so the
+// row has two fields or four.
+const winSizeFormat = "#{window_width} #{window_height} #{window_manual_width} #{window_manual_height}"
+
+// parseWinSize reads a winSizeFormat reply: the manual pin when present, else
+// the dims; anything else is 0,0.
 func parseWinSize(out string) (int, int) {
 	fields := strings.Fields(out)
-	if len(fields) != 2 {
+	switch len(fields) {
+	case 2:
+	case 4:
+		fields = fields[2:]
+	default:
 		return 0, 0
 	}
 	w, errW := strconv.Atoi(fields[0])
