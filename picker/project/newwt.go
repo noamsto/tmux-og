@@ -266,8 +266,8 @@ echo "ok|fetched"
 // newOfflinePrepScript is newPrepScript without the fetch: it keeps the approval pre-check, then
 // reports the short sha origin/<default branch> holds on the host and how long ago that ref last
 // moved (its loose ref file's mtime in the common git dir, "-" when packed or unknown; FETCH_HEAD
-// is per-worktree and touched by any fetch, so it would overstate freshness). The sha and age are checked here, so Go never
-// receives a free-form remote value.
+// is per-worktree and touched by any fetch, so it would overstate freshness). The sha and age are
+// checked here, so Go never receives a free-form remote value.
 func newOfflinePrepScript(repo string) (string, error) {
 	if !SafePath(repo) {
 		return "", errors.New("unsafe worktree script argument")
@@ -289,10 +289,11 @@ echo "ok|offline|$d|$sha|$age"
 `, nil
 }
 
-// newCreateScript creates branch from the local origin/<default branch> (fetched by the prep unless offline) and runs the
-// host's worktrunk hooks. Hangup and a broken pipe are ignored (and inherited by wt), so a caller
-// that goes away mid-create never cuts wt switch short. TMUX/TMUX_PANE are unset so a tmux
-// post-switch hook guarded by '[ -z "$TMUX" ]' stays out of the way: openRoute owns the window.
+// newCreateScript creates branch from the local origin/<default branch> (fetched by the prep unless
+// offline) and runs the host's worktrunk hooks. Hangup and a broken pipe are ignored (and inherited
+// by wt), so a caller that goes away mid-create never cuts wt switch short. TMUX/TMUX_PANE are unset
+// so a tmux post-switch hook guarded by '[ -z "$TMUX" ]' stays out of the way: openRoute owns the
+// window.
 func newCreateScript(repo, branch string) (string, error) {
 	if !SafePath(repo) || !SafeBranch(branch) {
 		return "", errors.New("unsafe worktree script argument")
