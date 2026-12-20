@@ -169,7 +169,7 @@
       then emulatorCfg.term
       else null;
     inherit (cfg) sixelTerminals;
-    extraConfText = cfg.extraConfig;
+    extraConfText = cfg.extraConfig + startupPickerConf;
     persistWireScript = tmuxRemuxWireScript;
     enrichEnable = cfg.enrich.enable;
     enrichProviders = cfg.enrich.providers;
@@ -191,6 +191,19 @@
     resumeClaudeEnable = cfg.persist.enable && cfg.persist.package != null && cfg.persist.resumeClaude;
     inherit resumeCarouselEnable;
   };
+
+  # Opens the session picker for a client attaching to the startup landing
+  # session. Appended to extraConfText so it lands after the reload-time
+  # `set-hook -gu client-attached` and is absent (byte-identical config) when
+  # the option is off. The name rides in a user option, never in the hook
+  # string, so no character in it can break the format. Matching the name (not a
+  # session stamp) keeps it working when tmux-remux restores the session.
+  startupPickerConf = lib.optionalString (cfg.startupSession.enable && cfg.startupSession.openPicker) ''
+
+    # startupSession.openPicker: session picker on attach to the landing session.
+    set -g @og_startup_picker_session ${lib.escapeShellArg cfg.startupSession.name}
+    set-hook -g client-attached[70] 'if -F "#{==:#{hook_session_name},#{@og_startup_picker_session}}" { run-shell -b "${tmuxConfig.script.tmux-session-picker}/bin/tmux-session-picker --client #{q:hook_client} --current #{qs:hook_session_name}" }'
+  '';
 
   inherit (pkgs.stdenv.hostPlatform) isLinux isDarwin;
 
@@ -1128,6 +1141,21 @@ in {
           Starting directory for the session. Leading `~` and any `%h` are
           expanded to `$HOME` by the startup script before being passed to
           `tmux new -c` (tmux itself does not expand these in `-c`).
+        '';
+      };
+
+      openPicker = lib.mkOption {
+        type = lib.types.bool;
+        default = false;
+        description = ''
+          Open the session picker (the `prefix + s` one) on every client that
+          attaches to the startup session, so a new terminal lands on a choice
+          of sessions instead of one fixed project. Picking a session switches
+          that client; dismissing the picker leaves a plain shell in the
+          startup session. Attaching to any other session does not open it.
+
+          The startup session stays as the landing spot; it is never removed.
+          Point `name`/`directory` at something neutral such as `home` and `~`.
         '';
       };
 

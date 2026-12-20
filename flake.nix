@@ -4232,6 +4232,11 @@
               inherit pkgs lib;
               hmModule = inputs.self.homeManagerModules.default;
             };
+
+            startup-picker-module-eval = import ./nix/startup-picker-module-check.nix {
+              inherit pkgs lib;
+              hmModule = inputs.self.homeManagerModules.default;
+            };
           }
           // remoteM2Checks
           # The bats setup attaches a client through util-linux `script`, absent on darwin.
