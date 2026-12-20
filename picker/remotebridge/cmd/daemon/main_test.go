@@ -1074,10 +1074,8 @@ esac
 	}
 }
 
-// Another bridge's per-window cap clamps a window-size manual mirror below its
-// pin (#1491); the detached fallback asserts the pin, or the clamp would reach
-// the remote and ratchet it down. A window that is not manual has empty pin
-// fields and keeps its own dims.
+// A mirror clamped below its pin by another bridge's cap reads as the pin
+// (#1491); a window that is not manual keeps its own dims.
 func TestSessionWinSizeReadsTheManualPin(t *testing.T) {
 	tmux := fakeTmuxScript(t, `
 case "$*" in
