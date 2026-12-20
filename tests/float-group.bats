@@ -182,6 +182,24 @@ HOOK
 	[ "$before" = "$after" ]
 }
 
+@test "the layout is unchanged when a later tile of a stack is active" {
+	local f before after last
+	tmux split-window -d -t "$WIN"
+	f="$(new_float "$WIN" 50% 50% 5% 5% crew)"
+	tmux select-layout -t "$WIN" even-vertical
+	last="$(tmux list-panes -t "$WIN" -f '#{!:#{pane_floating_flag}}' -F '#{pane_id}' | tail -1)"
+	tmux resize-pane -t "$TILE" -y 8
+	tmux select-pane -t "$last"
+	before="$(tile_heights)"
+
+	float_group hide crew "$last"
+	float_group show crew "$last"
+
+	in_window "$f"
+	after="$(tile_heights)"
+	[ "$before" = "$after" ]
+}
+
 @test "untagged floats and other groups are untouched" {
 	local tagged untagged other
 	tagged="$(new_float "$WIN" 50% 50% 5% 5% crew)"

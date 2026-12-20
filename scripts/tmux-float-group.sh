@@ -171,10 +171,11 @@ hide() {
 	return 0
 }
 
-# tile_target: the tile a restored float is joined before. A closing cell hands
-# its space to its next sibling, so splitting a tile with -b (new cell first) and
-# floating the pane back out gives the space back to that tile and the tiled
-# layout is unchanged; -f, or a join after the tile, hands it to a neighbour.
+# tile_target: the tile a restored float is joined after. A closing cell hands
+# its space to its preceding sibling (upstream 0a3b2a1a), so splitting a tile
+# (new cell second) and floating the pane back out gives the space back to that
+# tile and the tiled layout is unchanged; -b, or a join before the tile, hands
+# it to the tile's own predecessor.
 tile_target() {
 	local id active
 	TILE=""
@@ -186,7 +187,7 @@ tile_target() {
 restore() {
 	local id=$1 geom=$2 cells=$3 w h x y
 	tile_target
-	if [[ -z $TILE ]] || ! tmux join-pane -d -b -s "$id" -t "$TILE" 2>/dev/null; then
+	if [[ -z $TILE ]] || ! tmux join-pane -d -s "$id" -t "$TILE" 2>/dev/null; then
 		tmux join-pane -d -f -s "$id" -t "$win" 2>/dev/null || return 1
 	fi
 	tmux set-option -p -u -t "$id" @float_group_home
