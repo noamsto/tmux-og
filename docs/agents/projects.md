@@ -2,7 +2,7 @@
 
 A project is one git repository, identified by its normalized `origin` URL, possibly checked out on several hosts (#1180). Design: `docs/superpowers/specs/2026-11-18-multi-host-projects-design.md`; phases: `docs/superpowers/plans/2026-11-18-multi-host-projects.md`. The code is `picker/project` (package `project`, binary `og-project-bin`), `scripts/og-project.sh` (the shim), `programs.tmux-og.projects` (the option).
 
-**Scope shipped: `status`/`refresh` (P1a, P2a), routing `open`/`attach`/`detach` (P1b), `new` (P1c), `view` (P5 steps 2-3), the worktree picker (P2b; see the worktree picker in `picker.md`, "Worktree picker (#1397)") and its hook-approval helpers (`PendingApprovals`/`ApproveHooks`, "Hook approval (P2b)").** The subcommands are `og project status [<project>]`, `og project refresh [--host H] [--tick]`, `og project open|attach|detach`, `og project new [--project <p>] [--host <h>] [--force] <branch>`, and `og project view [toggle|only|all|cycle|sync|<index>]`. The snapshot cache (`$XDG_CACHE_HOME/tmux-og/projects/`), the `@og-project-tick` monitor hook and the session picker's `Hosts` column ship; see "Snapshot cache and tick (P2a)". The shim pins `--remote-open <path>` for `open`/`attach`/`detach`/`new`.
+**Scope shipped: `status`/`refresh` (P1a, P2a), routing `open`/`attach`/`detach` (P1b), `new` (P1c), `view` (P5 steps 2-3), the worktree picker (P2b; see the worktree picker in `picker.md`, "Worktree picker (#1397)") and its hook-approval helpers (`PendingApprovals`/`ApproveHooks`, "Hook approval (P2b)").** The subcommands are `og project status [<project>]`, `og project refresh [--host H] [--tick]`, `og project open|attach|detach`, `og project new [--project <p>] [--host <h>] [--force] [--offline] <branch>`, and `og project view [toggle|only|all|cycle|sync|<index>]`. The snapshot cache (`$XDG_CACHE_HOME/tmux-og/projects/`), the `@og-project-tick` monitor hook and the session picker's `Hosts` column ship; see "Snapshot cache and tick (P2a)". The shim pins `--remote-open <path>` for `open`/`attach`/`detach`/`new`.
 
 **No config means almost no behaviour change.** No `#()` and no standing cache write, probe or `tailscale` exec happens in the background without a `programs.tmux-og.projects` entry or an `@og_project` session (a user-run `og project status` still probes the local and bridge hosts). The one standing cost is the 60 s `-B` hook `@og-project-tick`: with no declared project and no `@og_project` session it is a near no-op, yet each tick still spawns the `run-shell` shell, the `og-project` shim, `og-project-bin` and one `tmux list-sessions`. That is a recorded trade-off against spec 5.1's "pays nothing" (it lets a discovery-only hub work), priced in `performance.md`. Any later background driver must stay a no-op when there is neither a project entry nor an `@og_project` session.
 
@@ -156,7 +156,7 @@ Code: `picker/project/cache.go`, `refresh.go`, `cmd/project/refresh.go`; the rea
 
 ## New worktree (`new`, P1c)
 
-`og project new <branch> [--project <p>] [--host <H>] [--force]` creates a
+`og project new <branch> [--project <p>] [--host <H>] [--force] [--offline]` creates a
 fresh worktree for a new branch on the chosen host and then opens it through
 the same route as `open`: creation order is `create` then `open`, and a created
 worktree is never rolled back (design 7). The target host defaults to `local`;
@@ -197,6 +197,17 @@ current session's `@og_project`, else the cwd's origin).
   `wt not found on <host>` and creates nothing; there is no `git worktree add`
   fallback (it could not honour the host's template). Creation runs before
   `openRoute` takes the lock, so the 10 min create budget is never held under it.
+- **`--offline` (#1555, CLI only; the worktree picker has no flag path for it).**
+  Swaps the prep for `newOfflinePrepScript`: same preamble, default-branch
+  validation and approval pre-check, but no `git fetch`. It requires
+  `refs/remotes/origin/$d` to resolve to a commit (`git rev-parse --verify
+  --short`, else `err|no-origin-ref`: "no local origin/<default branch> on
+  <host> ..."; nothing is created) and prints
+  `ok|offline|<d>|<sha>|<age>` where age is seconds since `FETCH_HEAD`'s mtime
+  (`stat -c %Y`, else `stat -f %m`; `-` when absent or unreadable). Go prints
+  `offline: <host> branching from origin/<d> at <sha> (last fetched <age> ago|unknown)`
+  on stderr before the create phase. The same-branch refusal, the create script
+  and `wt switch -c --base "origin/$d"` are unchanged.
 - **The default branch is untrusted.** A hostile `symbolic-ref` value is refused
   inside the script *before* the fetch, and no remote value is echoed into an
   error: the script prints a fixed reason and Go renders it:

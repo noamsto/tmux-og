@@ -65,6 +65,7 @@ type opener struct {
 	r              ScriptRunner
 	opt            OpenOptions
 	force          bool // New: create a branch already checked out elsewhere
+	offline        bool // New: branch from the last-fetched origin/<default> without fetching
 	tmpdir         string
 }
 

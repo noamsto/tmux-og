@@ -228,23 +228,24 @@ func open(args []string, opts options, stdout, stderr io.Writer) int {
 	})
 }
 
-func parseNewArgs(args []string) (branch, projectQuery, host string, force bool, err error) {
+func parseNewArgs(args []string) (branch, projectQuery, host string, force, offline bool, err error) {
 	fs := flag.NewFlagSet("new", flag.ContinueOnError)
 	fs.StringVar(&projectQuery, "project", "", "")
 	fs.StringVar(&host, "host", "", "")
 	fs.BoolVar(&force, "force", false, "")
+	fs.BoolVar(&offline, "offline", false, "")
 	positionals, err := parseInterspersed(fs, args)
 	if err != nil {
-		return "", "", "", false, err
+		return "", "", "", false, false, err
 	}
 	if len(positionals) != 1 {
-		return "", "", "", false, fmt.Errorf("new takes exactly one branch, got %d", len(positionals))
+		return "", "", "", false, false, fmt.Errorf("new takes exactly one branch, got %d", len(positionals))
 	}
-	return positionals[0], projectQuery, host, force, nil
+	return positionals[0], projectQuery, host, force, offline, nil
 }
 
 func newBranch(args []string, opts options, stdout, stderr io.Writer) int {
-	branch, projectQuery, host, force, err := parseNewArgs(args)
+	branch, projectQuery, host, force, offline, err := parseNewArgs(args)
 	if err != nil {
 		return usageFailure(err, stdout, stderr)
 	}
@@ -254,7 +255,7 @@ func newBranch(args []string, opts options, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return project.New(context.Background(), stdout, stderr, cfg, project.ExecRunner{}, project.NewOptions{
-		Branch: branch, Project: projectQuery, Host: host, Force: force, RemoteOpen: opts.remoteOpen,
+		Branch: branch, Project: projectQuery, Host: host, Force: force, Offline: offline, RemoteOpen: opts.remoteOpen,
 		HostVisible: hostVisible(opts, stderr),
 	})
 }

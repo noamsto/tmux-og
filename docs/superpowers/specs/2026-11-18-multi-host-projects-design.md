@@ -340,9 +340,9 @@ branch.
    refused; it is only ever expanded as `"$d"` inside the script, never
    interpolated into a command line built locally.
 2. `git fetch origin "$d"` with a timeout. A failed or timed-out fetch
-   **refuses** the creation and says which host and why. (An `--offline`
-   override that prints the stale `origin/<default>` short sha it will use is a
-   post-v1 option.)
+   **refuses** the creation and says which host and why. `og project new --offline`
+   (shipped, #1555) skips the fetch, prints the `origin/<default>` short sha it
+   will use and when it was last fetched, and refuses if that ref is absent.
 3. Create the worktree from that ref, never from the host's local `main`:
    `wt switch -c <branch> --base "origin/$d"` (the `--base` flag is
    verified in plan phase P0; the fallback `git worktree add -b <branch>

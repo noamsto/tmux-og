@@ -55,6 +55,7 @@ type NewOptions struct {
 	Project     string // --project query; "" resolves from the current session, then the cwd's origin
 	Host        string // --host; "" means the local host
 	Force       bool   // create the branch even when it is checked out elsewhere
+	Offline     bool   // skip the fetch and branch from the host's last-fetched origin/<default>
 	RemoteOpen  string // og-remote-open path; "" looks it up on PATH
 	Getenv      func(string) string
 	Wait, Poll  time.Duration // the mirror wait; zero means mirrorWait/mirrorPoll
@@ -86,6 +87,7 @@ func RunNew(ctx context.Context, stdout, stderr io.Writer, cfg Config, r ScriptR
 		Client:      opt.Client,
 	})
 	o.force = opt.Force
+	o.offline = opt.Offline
 	return o.new(ctx)
 }
 
@@ -174,7 +176,11 @@ func (o *opener) new(ctx context.Context) error {
 // createWorktree runs the prep then the create script on host and returns the worktree path git
 // reports.
 func (o *opener) createWorktree(ctx context.Context, host, repoPath string) (string, error) {
-	prep, err := newPrepScript(repoPath)
+	prepFn := newPrepScript
+	if o.offline {
+		prepFn = newOfflinePrepScript
+	}
+	prep, err := prepFn(repoPath)
 	if err != nil {
 		return "", err
 	}
@@ -190,7 +196,13 @@ func (o *opener) createWorktree(ctx context.Context, host, repoPath string) (str
 	if err != nil {
 		return "", err
 	}
-	if err := parsePrep(out, host, repoPath); err != nil {
+	if o.offline {
+		note, err := parseOfflinePrep(out, host, repoPath)
+		if err != nil {
+			return "", err
+		}
+		_, _ = fmt.Fprintln(o.stderr, note)
+	} else if err := parsePrep(out, host, repoPath); err != nil {
 		return "", err
 	}
 	// A cancel that lands as the prep exits must still create nothing.
@@ -251,6 +263,30 @@ echo "ok|fetched"
 `, nil
 }
 
+// newOfflinePrepScript is newPrepScript without the fetch: it keeps the approval pre-check, then
+// reports the short sha origin/<default branch> holds on the host and how long ago the host last
+// fetched (FETCH_HEAD's mtime, "-" when unknown). The sha and age are checked here, so Go never
+// receives a free-form remote value.
+func newOfflinePrepScript(repo string) (string, error) {
+	if !SafePath(repo) {
+		return "", errors.New("unsafe worktree script argument")
+	}
+	return `repo=` + shQuote(repo) + "\n" + newScriptPreamble +
+		`a=$("$wt_bin" config approvals list --format=json 2>/dev/null </dev/null)
+case "$a" in *'"state": "approval_required"'*|*'"state":"approval_required"'*) echo "err|approval-needed"; exit 0;; esac
+sha=$(git rev-parse --verify --quiet --short "refs/remotes/origin/$d^{commit}" 2>/dev/null </dev/null)
+case "$sha" in ""|*[!0-9a-f]*) echo "err|no-origin-ref"; exit 0;; esac
+age=-
+fh=$(git rev-parse --git-path FETCH_HEAD 2>/dev/null)
+if [ -n "$fh" ] && [ -e "$fh" ]; then
+	m=$(stat -c %Y "$fh" 2>/dev/null || stat -f %m "$fh" 2>/dev/null)
+	n=$(date +%s)
+	case "$m$n" in ""|*[!0-9]*) ;; *) [ "$n" -ge "$m" ] && age=$((n - m));; esac
+fi
+echo "ok|offline|$d|$sha|$age"
+`, nil
+}
+
 // newCreateScript creates branch from the origin/<default branch> the prep fetched and runs the
 // host's worktrunk hooks. Hangup and a broken pipe are ignored (and inherited by wt), so a caller
 // that goes away mid-create never cuts wt switch short. TMUX/TMUX_PANE are unset so a tmux
@@ -285,12 +321,50 @@ func parsePrep(out, host, repoPath string) error {
 	return fmt.Errorf("wt failed on %s", host)
 }
 
+// parseOfflinePrep returns the notice printed before an offline create.
+func parseOfflinePrep(out, host, repoPath string) (string, error) {
+	for line := range strings.SplitSeq(out, "\n") {
+		if f, ok := strings.CutPrefix(line, "ok|offline|"); ok {
+			parts := strings.Split(f, "|")
+			if len(parts) != 3 {
+				break
+			}
+			age := "unknown"
+			if n, err := strconv.ParseInt(parts[2], 10, 64); err == nil && n >= 0 {
+				age = humanAge(time.Duration(n)*time.Second) + " ago"
+			}
+			return fmt.Sprintf("offline: %s branching from origin/%s at %s (last fetched %s)", host, parts[0], parts[1], age), nil
+		}
+		if msg, ok := strings.CutPrefix(line, "err|"); ok {
+			if msg == "approval-needed" {
+				return "", &ApprovalNeededError{Host: host, RepoPath: repoPath}
+			}
+			return "", newScriptError(msg, host)
+		}
+	}
+	return "", fmt.Errorf("wt failed on %s", host)
+}
+
+func humanAge(d time.Duration) string {
+	switch {
+	case d < time.Minute:
+		return strconv.Itoa(int(d.Seconds())) + "s"
+	case d < time.Hour:
+		return strconv.Itoa(int(d.Minutes())) + "m"
+	case d < 48*time.Hour:
+		return strconv.Itoa(int(d.Hours())) + "h"
+	}
+	return strconv.Itoa(int(d.Hours()/24)) + "d"
+}
+
 func newScriptError(msg, host string) error {
 	switch msg {
 	case "wt-not-found":
 		return fmt.Errorf("wt not found on %s", host)
 	case "bad-default-branch":
 		return fmt.Errorf("refusing to create on %s: its default branch is not a safe name", host)
+	case "no-origin-ref":
+		return fmt.Errorf("no local origin/<default branch> on %s to branch from offline; fetch once while online", host)
 	case "fetch-failed":
 		return fmt.Errorf("git fetch failed on %s", host)
 	case "create-failed":
