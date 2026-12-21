@@ -77,12 +77,14 @@
         # and RTL is picked past a leading prompt symbol.
         # --enable-bidi makes a missing FriBidi fail configure instead of
         # silently building without it. Drop once upstream takes it.
+        # Niri-style scroll layout (noamsto/tmux#31), off by default; drop once it lands upstream.
         patches =
           (old.patches or [])
           ++ [
             ./patches/tmux-display-popup-control-client.patch
             ./patches/tmux-bidi-fribidi.patch
             ./patches/tmux-bidi-layout-cells.patch
+            ./patches/tmux-scroll-layout.patch
           ];
         configureFlags =
           old.configureFlags
