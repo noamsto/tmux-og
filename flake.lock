@@ -539,17 +539,17 @@
     "tmux-upstream_2": {
       "flake": false,
       "locked": {
-        "lastModified": 1797285084,
-        "narHash": "sha256-KcVSp63/nU5KkfMOloHA83wAEXW9jwFLTfaKigXdblM=",
+        "lastModified": 1797864649,
+        "narHash": "sha256-0Ou+TJEnGp9+p78e/+BjGG1JJphRLhEe4Q6P68gZAAk=",
         "owner": "tmux",
         "repo": "tmux",
-        "rev": "9c427b7d94110a6b7d6d4a651c84a10795bd677d",
+        "rev": "e7ca7fb161700b4b01fb47e915dd4051f1938a15",
         "type": "github"
       },
       "original": {
         "owner": "tmux",
         "repo": "tmux",
-        "rev": "9c427b7d94110a6b7d6d4a651c84a10795bd677d",
+        "rev": "e7ca7fb161700b4b01fb47e915dd4051f1938a15",
         "type": "github"
       }
     },
