@@ -17,10 +17,16 @@ tmux-bidi-fribidi and tmux-bidi-layout-cells already applied:
 - Includes regress/scroll-layout.sh and regress/cursor-pan-offset.sh.
 
 Applied cleanly on top of 9c427b7d + the two bidi patches with no merge
-conflicts.
+conflicts. Local hardening fixes applied on top of PR #31 (to upstream back):
+- Guard WINDOW_MAXIMUM bounds after min clamping in layout_scroll_split,
+  layout_scroll_insert_column (propagating -1 in layout_insert_tile), and
+  layout_scroll_set_width, avoiding unsigned underflow.
+- Avoid signed negation UB on INT_MIN in layout_scroll_resize_column.
+- Guard layout_scroll_animate and layout_scroll_timer on c->tty.oflag and
+  layout_scroll_active(w) so shrinking to fit the view stops animation cleanly.
 
 diff --git a/Makefile.am b/Makefile.am
-index 082b27a1..1dbf1659 100644
+index 082b27a..1dbf165 100644
 --- a/Makefile.am
 +++ b/Makefile.am
 @@ -146,6 +146,7 @@ dist_tmux_SOURCES = \
@@ -41,7 +47,7 @@ index 082b27a1..1dbf1659 100644
  	log.c \
 diff --git a/cmd-scroll-column.c b/cmd-scroll-column.c
 new file mode 100644
-index 00000000..da69ee6d
+index 0000000..da69ee6
 --- /dev/null
 +++ b/cmd-scroll-column.c
 @@ -0,0 +1,115 @@
@@ -161,7 +167,7 @@ index 00000000..da69ee6d
 +	return (CMD_RETURN_NORMAL);
 +}
 diff --git a/cmd.c b/cmd.c
-index ac330bbe..dc52345b 100644
+index ac330bb..dc52345 100644
 --- a/cmd.c
 +++ b/cmd.c
 @@ -90,6 +90,7 @@ extern const struct cmd_entry cmd_respawn_window_entry;
@@ -181,7 +187,7 @@ index ac330bbe..dc52345b 100644
  	&cmd_select_pane_entry,
  	&cmd_select_window_entry,
 diff --git a/format.c b/format.c
-index 90257c06..cf9d7a03 100644
+index 90257c0..cf9d7a0 100644
 --- a/format.c
 +++ b/format.c
 @@ -2937,6 +2937,46 @@ format_cb_pane_zoomed_flag(struct format_tree *ft)
@@ -249,10 +255,10 @@ index 90257c06..cf9d7a03 100644
  	},
 diff --git a/layout-scroll.c b/layout-scroll.c
 new file mode 100644
-index 00000000..a0a9a629
+index 0000000..99fb679
 --- /dev/null
 +++ b/layout-scroll.c
-@@ -0,0 +1,686 @@
+@@ -0,0 +1,703 @@
 +/* $OpenBSD$ */
 +
 +/*
@@ -509,6 +515,18 @@ index 00000000..a0a9a629
 +	min = layout_cell_tree_minimum(w, lcnew, root, LAYOUT_LEFTRIGHT);
 +	if (width < min)
 +		width = min;
++	if (root->g.sx + 1 + width > WINDOW_MAXIMUM) {
++		TAILQ_REMOVE(&root->cells, lcnew, entry);
++		layout_free_cell(lcnew, 0);
++		lcnew = TAILQ_FIRST(&root->cells);
++		if (lcnew != NULL && TAILQ_NEXT(lcnew, entry) == NULL) {
++			TAILQ_REMOVE(&root->cells, lcnew, entry);
++			lcnew->parent = NULL;
++			w->layout_root = lcnew;
++			layout_free_cell(root, 0);
++		}
++		return (NULL);
++	}
 +	layout_set_size(lcnew, width, root->g.sy, 0, 0);
 +	root->g.sx += width + 1;
 +	layout_fix_offsets(w);
@@ -537,6 +555,8 @@ index 00000000..a0a9a629
 +	min = layout_cell_tree_minimum(w, lc, root, LAYOUT_LEFTRIGHT);
 +	if (width < min)
 +		width = min;
++	if (root->g.sx + 1 + min > WINDOW_MAXIMUM)
++		return (-1);
 +	if (root->g.sx + 1 + width > WINDOW_MAXIMUM)
 +		width = WINDOW_MAXIMUM - root->g.sx - 1;
 +	layout_set_size(lc, width, root->g.sy, 0, 0);
@@ -561,6 +581,8 @@ index 00000000..a0a9a629
 +	if (width < min)
 +		width = min;
 +	others = (col == root) ? 0 : root->g.sx - col->g.sx;
++	if (others >= WINDOW_MAXIMUM || others + min > WINDOW_MAXIMUM)
++		return (0);
 +	if (others + width > WINDOW_MAXIMUM)
 +		width = WINDOW_MAXIMUM - others;
 +
@@ -582,7 +604,7 @@ index 00000000..a0a9a629
 +layout_scroll_resize_column(struct window *w, struct layout_cell *col,
 +    int change)
 +{
-+	if (change < 0 && (u_int)-change >= col->g.sx)
++	if (change < 0 && -(u_int)change >= col->g.sx)
 +		layout_scroll_set_width(w, col, 0);
 +	else
 +		layout_scroll_set_width(w, col, col->g.sx + change);
@@ -822,7 +844,7 @@ index 00000000..a0a9a629
 +	    c->session->curw == NULL)
 +		return;
 +	w = c->session->curw->window;
-+	if (w != cs->anim_window)
++	if (w != cs->anim_window || !layout_scroll_active(w) || !c->tty.oflag)
 +		return;
 +
 +	ms = options_get_number(w->options, "scroll-layout-animate");
@@ -872,7 +894,8 @@ index 00000000..a0a9a629
 +	    evtimer_pending(&cs->timer, NULL);
 +	if (layout_scroll_active(w))
 +		ms = options_get_number(w->options, "scroll-layout-animate");
-+	if (ms == 0 || cs->anim_window != w || sx != c->tty.osx) {
++	if (ms == 0 || !c->tty.oflag || cs->anim_window != w ||
++	    sx != c->tty.osx) {
 +		layout_scroll_stop(c);
 +		cs->anim_window = w;
 +		return (target);
@@ -940,7 +963,7 @@ index 00000000..a0a9a629
 +	}
 +}
 diff --git a/layout.c b/layout.c
-index 97d36f27..97529f6c 100644
+index 97d36f2..529a6e1 100644
 --- a/layout.c
 +++ b/layout.c
 @@ -486,7 +486,7 @@ layout_cell_minimum(struct window *w, struct layout_cell *lc,
@@ -1163,17 +1186,35 @@ index 97d36f27..97529f6c 100644
  	} else if ((lcparent = lcneighbour->parent) != NULL) {
  		type = lcparent->type;
  		/*
-@@ -2381,6 +2443,8 @@ layout_insert_tile(struct window *w, struct layout_cell *lc)
+@@ -2354,6 +2416,7 @@ layout_insert_tile(struct window *w, struct layout_cell *lc)
+ 	struct layout_cell	*lcneighbour, *lctiled, *lcparent;
+ 	enum layout_type	 type;
+ 	u_int			 size1, size2, saved_size;
++	int			 scroll;
+
+ 	if (lc == NULL)
+ 		fatalx("layout cell cannot be null when tiling");
+@@ -2375,12 +2438,17 @@ layout_insert_tile(struct window *w, struct layout_cell *lc)
+ 		 * This will become the only visible cell in the parent.
+ 		 * Tile the parent, then set the child's 'split' size.
+ 		 */
+-		layout_insert_tile(w, lcparent);
++		if (layout_insert_tile(w, lcparent) != 0)
++			return (-1);
+ 		if (type == LAYOUT_LEFTRIGHT)
+ 			size1 = lcparent->g.sx;
  		else
  			size1 = lcparent->g.sy;
  		layout_resize_set_size(w, lc, type, size1);
-+	} else if (layout_scroll_insert_column(w, lc)) {
++	} else if ((scroll = layout_scroll_insert_column(w, lc)) != 0) {
++		if (scroll < 0)
++			return (-1);
 +		/* A new column of the scroll layout; the strip grows. */
  	} else {
  		/*
  		 * If the neighbour is a node, a tiled child in the subtree of
 diff --git a/options-table.c b/options-table.c
-index bf7d632c..d3e35941 100644
+index bf7d632..d3e3594 100644
 --- a/options-table.c
 +++ b/options-table.c
 @@ -1946,6 +1946,50 @@ const struct options_table_entry options_table[] = {
@@ -1229,7 +1270,7 @@ index bf7d632c..d3e35941 100644
  	  .scope = OPTIONS_TABLE_WINDOW|OPTIONS_TABLE_PANE,
 diff --git a/regress/cursor-pan-offset.sh b/regress/cursor-pan-offset.sh
 new file mode 100755
-index 00000000..8c6dab67
+index 0000000..8c6dab6
 --- /dev/null
 +++ b/regress/cursor-pan-offset.sh
 @@ -0,0 +1,40 @@
@@ -1275,7 +1316,7 @@ index 00000000..8c6dab67
 +exit 0
 diff --git a/regress/scroll-layout.sh b/regress/scroll-layout.sh
 new file mode 100644
-index 00000000..1e73a7c0
+index 0000000..1e73a7c
 --- /dev/null
 +++ b/regress/scroll-layout.sh
 @@ -0,0 +1,181 @@
@@ -1461,7 +1502,7 @@ index 00000000..1e73a7c0
 +
 +exit 0
 diff --git a/resize.c b/resize.c
-index 40b787d5..77c3eff6 100644
+index 40b787d..77c3eff 100644
 --- a/resize.c
 +++ b/resize.c
 @@ -60,6 +60,10 @@ resize_window(struct window *w, u_int sx, u_int sy, int xpixel, int ypixel)
@@ -1492,7 +1533,7 @@ index 40b787d5..77c3eff6 100644
  		xpixel = DEFAULT_XPIXEL;
  	if (ypixel == 0)
 diff --git a/server-client.c b/server-client.c
-index 1ef08694..10a5dc16 100644
+index 1ef0869..10a5dc1 100644
 --- a/server-client.c
 +++ b/server-client.c
 @@ -524,6 +524,7 @@ server_client_lost(struct client *c)
@@ -1558,7 +1599,7 @@ index 1ef08694..10a5dc16 100644
 
  				if (window_pane_scrollbar_overlay_visible(wp)) {
 diff --git a/tmux.1 b/tmux.1
-index 1a0749c1..3254215b 100644
+index 1a0749c..3254215 100644
 --- a/tmux.1
 +++ b/tmux.1
 @@ -2854,6 +2854,76 @@ automatically adjusts the size of the layout for the current window size.
@@ -1733,7 +1774,7 @@ index 1a0749c1..3254215b 100644
  .It Li "scroll_region_lower" Ta "" Ta "Bottom of scroll region in pane"
  .It Li "scroll_region_upper" Ta "" Ta "Top of scroll region in pane"
 diff --git a/tmux.h b/tmux.h
-index a339ebd9..2bac9b72 100644
+index a339ebd..2bac9b7 100644
 --- a/tmux.h
 +++ b/tmux.h
 @@ -1595,6 +1595,8 @@ struct window {
@@ -1825,7 +1866,7 @@ index a339ebd9..2bac9b72 100644
  #define LAYOUT_CUSTOM_OLD_FORMAT 0x1
  char		*layout_dump(struct window *, struct layout_cell *, int);
 diff --git a/tty.c b/tty.c
-index 6baf7c01..b68e12e4 100644
+index 6baf7c0..b68e12e 100644
 --- a/tty.c
 +++ b/tty.c
 @@ -1152,6 +1152,8 @@ tty_window_offset1(struct tty *tty, u_int *ox, u_int *oy, u_int *sx, u_int *sy)
@@ -1864,7 +1905,7 @@ index 6baf7c01..b68e12e4 100644
  	    oy == c->tty.ooy &&
  	    sx == c->tty.osx &&
 diff --git a/window.c b/window.c
-index 08816fbb..e9e290e5 100644
+index 08816fb..e9e290e 100644
 --- a/window.c
 +++ b/window.c
 @@ -433,6 +433,7 @@ window_create(u_int sx, u_int sy, u_int xpixel, u_int ypixel)

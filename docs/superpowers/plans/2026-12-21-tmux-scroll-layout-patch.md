@@ -28,7 +28,14 @@ over fork base `upstream-master` (`469c8601`):
    15 files (`Makefile.am`, `cmd-scroll-column.c`, `cmd.c`, `format.c`,
    `layout-scroll.c`, `layout.c`, `options-table.c`,
    `regress/cursor-pan-offset.sh`, `regress/scroll-layout.sh`, `resize.c`,
-   `server-client.c`, `tmux.1`, `tmux.h`, `tty.c`, `window.c`).
+   `server-client.c`, `tmux.1`, `tmux.h`, `tty.c`, `window.c`). Local hardening
+   fixes applied on top of PR #31 (to upstream back): guard `WINDOW_MAXIMUM`
+   bounds after `min` clamping in `layout_scroll_split`,
+   `layout_scroll_insert_column` (propagating `-1` in `layout_insert_tile`),
+   and `layout_scroll_set_width`; avoid signed negation UB on `INT_MIN` in
+   `layout_scroll_resize_column`; and stop animation in
+   `layout_scroll_animate`/`layout_scroll_timer` when `!c->tty.oflag` or
+   `!layout_scroll_active(w)`.
 4. **Patch file.** Save as `patches/tmux-scroll-layout.patch` with a short
    header and blank context lines stripped of trailing spaces (`sed 's/^ $//'`)
    so the `trim-trailing-whitespace` hook passes. Keep `regress/scroll-layout.sh`
