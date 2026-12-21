@@ -21,7 +21,8 @@ tool), evaluated against third-party alternatives available as of December 2026.
 - **Claim verification:**
   - **verified** — confirmed directly from primary repo/docs, the existing
     hands-on terminal trial (`docs/research/2026-12-agent-terminals-trial.md`),
-    or the existing recall benchmark (`measurements.json`).
+    or the existing recall benchmark
+    (`github.com/noamsto/hookyard`: `docs/design/fixtures/recall/alternatives/measurements.json`).
   - **unverified** — gathered from web search summaries or secondary sources
     without reading the full upstream repo or running the tool hands-on.
 - **Verdicts:** **keep** (unique and worth the cost), **replace** (good-enough
@@ -87,8 +88,8 @@ tool), evaluated against third-party alternatives available as of December 2026.
 | Field | Detail |
 | --- | --- |
 | **What it does** | Already-adopted third-party MIT past-session recall tool ([github.com/vshulcz/deja-vu](https://github.com/vshulcz/deja-vu), Go, v0.21.4) that indexes local agent transcripts (Claude Code, Codex, Pi, Cursor) for fast CLI/hook/MCP search without cloud or LLM calls. |
-| **Size & churn** | n/a (adopted third-party repo; no checkout in `refs`). Existing local benchmark (`measurements.json`) confirms 21.3 MB Go binary, 2.25s cold index, 31–41ms query latency, 10/10 top-1 session hits (**verified**). |
-| **Alternatives** | 1. **`remem`** ([github.com/majiayu000/remem](https://github.com/majiayu000/remem)) — Rust + SQLCipher memory tool with LLM distillation (v0.6.98, 45.6 MB binary, 27–28ms raw search); requires an LLM call for curated summaries (**verified** via `measurements.json`). 2. **`claude-mem`** ([github.com/thedotmack/claude-mem](https://github.com/thedotmack/claude-mem)) — lifecycle-hook context capture compressed by an LLM; growing adoption (**unverified**). |
+| **Size & churn** | n/a (adopted third-party repo; no checkout in `refs`). Existing local benchmark (`hookyard`: `docs/design/fixtures/recall/alternatives/measurements.json`) confirms 21.3 MB Go binary, 2.25s cold index, 31–41ms query latency, 10/10 top-1 session hits (**verified**). |
+| **Alternatives** | 1. **`remem`** ([github.com/majiayu000/remem](https://github.com/majiayu000/remem)) — Rust + SQLCipher memory tool with LLM distillation (v0.6.98, 45.6 MB binary, 27–28ms raw search); requires an LLM call for curated summaries (**verified** via `hookyard` `measurements.json`). 2. **`claude-mem`** ([github.com/thedotmack/claude-mem](https://github.com/thedotmack/claude-mem)) — lifecycle-hook context capture compressed by an LLM; growing adoption (**unverified**). |
 | **Verdict** | **keep** — already third-party ("buy"), zero-cloud, fast, model-free, and covers all four local engines cleanly. |
 | **Effort** | 0 days (already adopted; periodic upstream version bumps only). |
 
@@ -118,7 +119,7 @@ tool), evaluated against third-party alternatives available as of December 2026.
 | --- | --- |
 | **What it does** | Batteries-included Nix tmux distribution (pinned upstream `next-3.9` + FriBidi terminal bidi patches) with an SSH control-mode remote mirror bridge, Bubbletea session/window/worktree pickers, multi-row reflowing side/top status grid with live agent/PR enrichment, and notifications. |
 | **Size & churn** | 237,802 LOC (89,066 prod / 148,736 test; Go, Bats, Bash, Nix). Churn (last 60 days): **325 commits** (259 human, 66 bot), +138,391 / -20,055 lines. |
-| **Alternatives** | 1. **Tern** ([github.com/stencil-hq/tern](https://github.com/stencil-hq/tern)) — MIT Rust GUI+daemon+CLI terminal with `wait --until exit\|prompt\|idle=MS`, JSON events, and Tailscale QUIC remote; **13 days old** at trial, 386 MB binary, crash reports/auto-update on by default, **no bidi** (**verified** via `2026-12-agent-terminals-trial.md`). 2. **Rex** (Superlogical) — proprietary Go server+CLI with clean JSON events and official Nix flake; **no Linux GUI client yet**, weaker restart restore, no bidi (**verified** via `2026-12-agent-terminals-trial.md`). 3. **Zellij** ([zellij.dev](https://zellij.dev)) — mature Rust multiplexer with built-in resurrection, but no SSH control-mode mirror bridge or FriBidi layout (**unverified**). 4. **`sesh`** ([github.com/joshmedeski/sesh](https://github.com/joshmedeski/sesh)) — mature Go tmux session switcher; covers only the session picker subset (**unverified**). |
+| **Alternatives** | 1. **Tern** ([github.com/stencil-hq/tern](https://github.com/stencil-hq/tern)) — MIT Rust GUI+daemon+CLI terminal with `wait --until exit\|prompt\|idle=MS`, JSON events, and Tailscale QUIC remote; **13 days old** at trial, 386 MB binary, **no bidi** (**verified** via `2026-12-agent-terminals-trial.md`), crash reports/auto-update on by default (source-read, runtime-**unverified**). 2. **Rex** (Superlogical) — proprietary Go server+CLI with clean JSON events and official Nix flake; **no Linux GUI client yet** and weaker restart restore (**verified** via `2026-12-agent-terminals-trial.md`), on-screen bidi **unverified** (no Linux client to render; no RTL/bidi mention in docs read). 3. **Zellij** ([zellij.dev](https://zellij.dev)) — mature Rust multiplexer with built-in resurrection, but no SSH control-mode mirror bridge or FriBidi layout (**unverified**). 4. **`sesh`** ([github.com/joshmedeski/sesh](https://github.com/joshmedeski/sesh)) — mature Go tmux session switcher; covers only the session picker subset (**unverified**). |
 | **Verdict** | **borrow** — keep `tmux-og` (its remote mirror bridge, FriBidi bidi patches, and multi-engine status grid have no equivalent); **borrow** Tern's `wait --until idle\|prompt` CLI primitive on top of tmux `monitor-silence` + OSC 133 (per `2026-12-agent-terminals-trial.md`). |
 | **Effort** | 0.5–1 day to prototype `og wait --until idle\|prompt` (AI accelerates implementation; human decides if/when to re-trial Tern/Rex). |
 
@@ -234,10 +235,12 @@ another **~59k LOC**.
 Even in late 2026, five capabilities in this stack have **no good-enough
 off-the-shelf equivalent**:
 
-1. **Terminal bidi + SSH control-mode remote mirroring (`tmux-og`)** — neither
-   Tern nor Rex renders Hebrew/Arabic bidi (`2026-12-agent-terminals-trial.md`,
-   **verified**), and no third-party tool mirrors remote tmux sessions as native
-   local windows with zoom, floats, image paste, and live agent/PR enrichment.
+1. **Terminal bidi + SSH control-mode remote mirroring (`tmux-og`)** — Tern
+   does not render Hebrew/Arabic bidi (`2026-12-agent-terminals-trial.md`,
+   **verified**) and Rex has no Linux GUI client or documented bidi support
+   (**unverified**), and no third-party tool mirrors remote tmux sessions as
+   native local windows with zoom, floats, image paste, and live agent/PR
+   enrichment.
 2. **Shared local GitHub state daemon (`forged`)** — CLI tools still poll
    GitHub independently. A socket-activated daemon that coalesces GraphQL/REST
    reads across shells, status bars, and parallel agents with lease-based

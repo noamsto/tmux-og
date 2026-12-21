@@ -14,8 +14,9 @@ own git worktree and branch before editing a single file.
   - Start a task: `wt switch -c <type>/<short-desc>` (or `wt switch pr:<N>` for PR review).
   - Inspect all active checkouts and CI state: `wt list`.
   - Land and clean up: `wt merge` or `wt remove`.
-  - On macOS APFS, enable Worktrunk's reflink copy hooks so `node_modules/` or
-    build caches do not trigger cold rebuilds per worktree.
+  - On macOS APFS, configure `.config/wt.toml` with a `[post-start]` hook
+    running `wt step copy-ignored` (and `[step.copy-ignored]` rules) so
+    `node_modules/` or build caches reuse reflinks instead of cold rebuilds.
 
 ## 2. Acceptance Criteria as Runnable Commands
 
@@ -74,8 +75,10 @@ and when to stop and ask.
 
 - **Tools:** Native agent permission rules (`settings.json` allow/deny lists),
   [`rulesync`](https://github.com/dyoshikawa/rulesync) if syncing across
-  engines, and [Claude Code Remote Control](https://claude.com) or
-  [VibeTunnel](https://vibetunnel.sh) for mobile check-ins.
+  engines, and (only if employer policy permits and after reviewing upstream
+  security) [Claude Code Remote Control](https://claude.com) or
+  [VibeTunnel](https://vibetunnel.sh) bound to localhost over Tailscale/SSH
+  with auth enabled.
 - **How to run it:**
   - Explicitly list **allowed** autonomous actions (e.g., commit, push to
     feature branch, open draft PR, re-run flaky CI once).
@@ -91,16 +94,20 @@ Long-running sessions stall silently on permission prompts, hung tests, or
 network timeouts. Add a lightweight watchdog outside the agent loop.
 
 - **Tools:** `tmux` (built-in `monitor-silence` / `alert-silence`),
-  [VibeTunnel](https://vibetunnel.sh) or
+  [`ccdiag`](https://github.com/kolkov/ccdiag) for diagnosing stuck Claude Code
+  tool calls, and optionally [VibeTunnel](https://vibetunnel.sh) or
   [Happier](https://github.com/happier-dev/happier) (push alerts when an agent
-  waits for input), and [`ccdiag`](https://github.com/kolkov/ccdiag) for
-  diagnosing stuck Claude Code tool calls.
+  waits for input; keep bound to localhost over Tailscale/SSH with auth/E2E
+  enabled and verify upstream security before work use).
 - **How to run it:**
-  - Wrap every test command with a hard timeout (`timeout 5m ...` or runner
-    per-test timeouts) so a hung test fails loudly instead of idling forever.
-  - In `tmux`, enable `setw monitor-silence 300` (or hook `Notification` /
-    `Stop` events in Claude Code) to alert you when an active session goes
-    quiet or blocks on a prompt.
+  - Wrap every test command with a hard timeout (`gtimeout 5m ...` after
+    `brew install coreutils`, or GNU `timeout` from Nix, or runner-native
+    per-test timeouts — stock macOS omits `timeout`) so a hung test fails
+    loudly instead of idling forever.
+  - In `tmux`, enable `setw -g monitor-silence 300`, `set -g silence-action any`,
+    and a `set-hook -g alert-silence ...` handler (or `set -g visual-silence on`)
+    so even the active window alerts when a session goes quiet, alongside
+    Claude Code `Notification` / `Stop` hooks.
 
 ## Off-the-Shelf Tool Map
 
@@ -110,7 +117,7 @@ network timeouts. Add a lightweight watchdog outside the agent loop.
 | Multi-agent fan-out | [Claude Code Agent Teams](https://claude.com) |
 | Cross-engine rules/hooks | Native hooks + [`rulesync`](https://github.com/dyoshikawa/rulesync) |
 | Past-session search | [`deja-vu`](https://github.com/vshulcz/deja-vu) (MIT, local-only) |
-| Mobile/web monitoring | [Claude Code Remote Control](https://claude.com) or [VibeTunnel](https://vibetunnel.sh) |
+| Mobile/web monitoring | [Claude Code Remote Control](https://claude.com) or [VibeTunnel](https://vibetunnel.sh) (localhost + Tailscale/SSH, policy permitting) |
 | PR triage TUI | [`gh-dash`](https://github.com/dlvhdr/gh-dash) + [`gh`](https://cli.github.com) |
 | Terminal persistence | `tmux` + [`tmux-resurrect`](https://github.com/tmux-plugins/tmux-resurrect) / [Zellij](https://zellij.dev) |
 | Instruction hygiene | `claude-md-improver` + [`ccdiag`](https://github.com/kolkov/ccdiag) |
