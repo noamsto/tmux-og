@@ -1,0 +1,1926 @@
+Add a niri-style scroll layout: columns on a strip wider than the client.
+
+Carried from noamsto/tmux PR #31 (feat/26-niri-style-scrolling-column-layout-
+with) as the net change over fork base upstream-master (469c8601), rebased
+onto the pinned upstream rev (9c427b7d) with tmux-display-popup-control-client,
+tmux-bidi-fribidi and tmux-bidi-layout-cells already applied:
+
+- Window option scroll-layout (off by default) lays panes out as columns on a
+  strip that can be wider than the client; each client pans independently to
+  follow the active pane (with scroll-layout-centre and scroll-layout-animate).
+- New scroll-column command focuses or moves columns, centres the active
+  column, or cycles column width through scroll-layout-widths (new columns use
+  scroll-layout-default-width).
+- Formats scroll_layout_offset, scroll_layout_left and scroll_layout_right
+  report the client's offset and hidden columns.
+- server-client: checks cursor visibility in window coordinates when panned.
+- Includes regress/scroll-layout.sh and regress/cursor-pan-offset.sh.
+
+Applied cleanly on top of 9c427b7d + the two bidi patches with no merge
+conflicts. Local hardening fixes applied on top of PR #31 (to upstream back):
+- Guard WINDOW_MAXIMUM bounds after min clamping in layout_scroll_split,
+  layout_scroll_insert_column (propagating -1 in layout_insert_tile), and
+  layout_scroll_set_width, avoiding unsigned underflow.
+- Avoid signed negation UB on INT_MIN in layout_scroll_resize_column.
+- Guard layout_scroll_animate and layout_scroll_timer on c->tty.oflag and
+  layout_scroll_active(w) so shrinking to fit the view stops animation cleanly.
+
+diff --git a/Makefile.am b/Makefile.am
+index 082b27a..1dbf165 100644
+--- a/Makefile.am
++++ b/Makefile.am
+@@ -146,6 +146,7 @@ dist_tmux_SOURCES = \
+ 	cmd-rotate-window.c \
+ 	cmd-run-shell.c \
+ 	cmd-save-buffer.c \
++	cmd-scroll-column.c \
+ 	cmd-select-layout.c \
+ 	cmd-select-pane.c \
+ 	cmd-select-window.c \
+@@ -189,6 +190,7 @@ dist_tmux_SOURCES = \
+ 	key-bindings.c \
+ 	key-string.c \
+ 	layout-custom.c \
++	layout-scroll.c \
+ 	layout-set.c \
+ 	layout.c \
+ 	log.c \
+diff --git a/cmd-scroll-column.c b/cmd-scroll-column.c
+new file mode 100644
+index 0000000..da69ee6
+--- /dev/null
++++ b/cmd-scroll-column.c
+@@ -0,0 +1,115 @@
++/* $OpenBSD$ */
++
++/*
++ * Copyright (c) 2026 Noam Stolero
++ *
++ * Permission to use, copy, modify, and distribute this software for any
++ * purpose with or without fee is hereby granted, provided that the above
++ * copyright notice and this permission notice appear in all copies.
++ *
++ * THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
++ * WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
++ * MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
++ * ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
++ * WHATSOEVER RESULTING FROM LOSS OF MIND, USE, DATA OR PROFITS, WHETHER
++ * IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING
++ * OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
++ */
++
++#include <sys/types.h>
++
++#include "tmux.h"
++
++/*
++ * Focus, move, centre or change the width of a column of a scroll layout.
++ */
++
++static enum cmd_retval	cmd_scroll_column_exec(struct cmd *,
++			    struct cmdq_item *);
++
++const struct cmd_entry cmd_scroll_column_entry = {
++	.name = "scroll-column",
++	.description = "Focus, move, centre or resize a scroll layout column.",
++	.alias = NULL,
++
++	.args = { "cLlRrt:Ww", 0, 0, NULL },
++	.usage = "[-cLlRrWw] " CMD_TARGET_PANE_USAGE,
++
++	.target = { 't', CMD_FIND_PANE, 0 },
++
++	.flags = CMD_AFTERHOOK,
++	.exec = cmd_scroll_column_exec
++};
++
++static enum cmd_retval
++cmd_scroll_column_exec(struct cmd *self, struct cmdq_item *item)
++{
++	struct args		*args = cmd_get_args(self);
++	struct cmd_find_state	*current = cmdq_get_current(item);
++	struct cmd_find_state	*target = cmdq_get_target(item);
++	struct client		*tc = cmdq_get_target_client(item), *c;
++	struct winlink		*wl = target->wl;
++	struct window		*w = wl->window;
++	struct window_pane	*wp = target->wp, *new_wp;
++	struct layout_cell	*col;
++	int			 changed = 0;
++
++	if (!layout_scroll_active(w)) {
++		cmdq_error(item, "scroll-layout is not on");
++		return (CMD_RETURN_ERROR);
++	}
++	server_unzoom_window(w);
++	if (wp->layout_cell == NULL || !layout_cell_is_tiled(wp->layout_cell)) {
++		cmdq_error(item, "pane is not in a column");
++		return (CMD_RETURN_ERROR);
++	}
++	col = layout_scroll_column(w, wp->layout_cell);
++
++	if (args_has(args, 'l'))
++		changed |= layout_scroll_move_column(w, col, 0);
++	else if (args_has(args, 'r'))
++		changed |= layout_scroll_move_column(w, col, 1);
++
++	if (args_has(args, 'w') || args_has(args, 'W')) {
++		switch (layout_scroll_cycle_width(w, col, args_has(args, 'w'))) {
++		case -1:
++			cmdq_error(item, "no valid scroll-layout-widths");
++			return (CMD_RETURN_ERROR);
++		case 1:
++			changed = 1;
++			break;
++		}
++	}
++
++	if (changed) {
++		tty_update_window_offset(w);
++		events_fire_window("window-layout-changed", w);
++		server_redraw_window(w);
++	}
++
++	if (args_has(args, 'L') || args_has(args, 'R')) {
++		new_wp = layout_scroll_neighbour_pane(w, wp, args_has(args, 'R'));
++		if (new_wp != NULL && new_wp != w->active) {
++			window_redraw_active_switch(w, new_wp);
++			if (window_set_active_pane(w, new_wp, 1))
++				cmd_find_from_winlink_pane(current, wl, new_wp, 0);
++		}
++	}
++
++	if (args_has(args, 'c')) {
++		if (tc != NULL &&
++		    tc->session != NULL &&
++		    tc->session->curw == wl)
++			layout_scroll_centre(tc);
++		else {
++			TAILQ_FOREACH(c, &clients, entry) {
++				if (c->session != NULL &&
++				    c->session->curw != NULL &&
++				    c->session->curw->window == w)
++					layout_scroll_centre(c);
++			}
++		}
++	}
++
++	return (CMD_RETURN_NORMAL);
++}
+diff --git a/cmd.c b/cmd.c
+index ac330bb..dc52345 100644
+--- a/cmd.c
++++ b/cmd.c
+@@ -90,6 +90,7 @@ extern const struct cmd_entry cmd_respawn_window_entry;
+ extern const struct cmd_entry cmd_rotate_window_entry;
+ extern const struct cmd_entry cmd_run_shell_entry;
+ extern const struct cmd_entry cmd_save_buffer_entry;
++extern const struct cmd_entry cmd_scroll_column_entry;
+ extern const struct cmd_entry cmd_select_layout_entry;
+ extern const struct cmd_entry cmd_select_pane_entry;
+ extern const struct cmd_entry cmd_select_window_entry;
+@@ -184,6 +185,7 @@ const struct cmd_entry *cmd_table[] = {
+ 	&cmd_rotate_window_entry,
+ 	&cmd_run_shell_entry,
+ 	&cmd_save_buffer_entry,
++	&cmd_scroll_column_entry,
+ 	&cmd_select_layout_entry,
+ 	&cmd_select_pane_entry,
+ 	&cmd_select_window_entry,
+diff --git a/format.c b/format.c
+index 90257c0..cf9d7a0 100644
+--- a/format.c
++++ b/format.c
+@@ -2937,6 +2937,46 @@ format_cb_pane_zoomed_flag(struct format_tree *ft)
+ 	return (NULL);
+ }
+
++/* Callback for scroll_layout_left. */
++static void *
++format_cb_scroll_layout_left(struct format_tree *ft)
++{
++	u_int	left, right;
++
++	if (ft->c == NULL)
++		return (NULL);
++	layout_scroll_hidden(ft->c, &left, &right);
++	return (format_printf("%u", left));
++}
++
++/* Callback for scroll_layout_offset. */
++static void *
++format_cb_scroll_layout_offset(struct format_tree *ft)
++{
++	struct client	*c = ft->c;
++
++	if (c == NULL)
++		return (NULL);
++	if (c->session == NULL ||
++	    c->session->curw == NULL ||
++	    !layout_scroll_active(c->session->curw->window))
++		return (xstrdup("0"));
++	return (format_printf("%u", layout_scroll_client_offset(c,
++	    c->session->curw->window)));
++}
++
++/* Callback for scroll_layout_right. */
++static void *
++format_cb_scroll_layout_right(struct format_tree *ft)
++{
++	u_int	left, right;
++
++	if (ft->c == NULL)
++		return (NULL);
++	layout_scroll_hidden(ft->c, &left, &right);
++	return (format_printf("%u", right));
++}
++
+ /* Callback for scroll_region_lower. */
+ static void *
+ format_cb_scroll_region_lower(struct format_tree *ft)
+@@ -4146,6 +4186,15 @@ static const struct format_table_entry format_table[] = {
+ 	{ "pid", FORMAT_TABLE_STRING,
+ 	  format_cb_pid
+ 	},
++	{ "scroll_layout_left", FORMAT_TABLE_STRING,
++	  format_cb_scroll_layout_left
++	},
++	{ "scroll_layout_offset", FORMAT_TABLE_STRING,
++	  format_cb_scroll_layout_offset
++	},
++	{ "scroll_layout_right", FORMAT_TABLE_STRING,
++	  format_cb_scroll_layout_right
++	},
+ 	{ "scroll_region_lower", FORMAT_TABLE_STRING,
+ 	  format_cb_scroll_region_lower
+ 	},
+diff --git a/layout-scroll.c b/layout-scroll.c
+new file mode 100644
+index 0000000..99fb679
+--- /dev/null
++++ b/layout-scroll.c
+@@ -0,0 +1,703 @@
++/* $OpenBSD$ */
++
++/*
++ * Copyright (c) 2026 Noam Stolero
++ *
++ * Permission to use, copy, modify, and distribute this software for any
++ * purpose with or without fee is hereby granted, provided that the above
++ * copyright notice and this permission notice appear in all copies.
++ *
++ * THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
++ * WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
++ * MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
++ * ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
++ * WHATSOEVER RESULTING FROM LOSS OF MIND, USE, DATA OR PROFITS, WHETHER
++ * IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING
++ * OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
++ */
++
++#include <sys/types.h>
++
++#include <stdlib.h>
++#include <string.h>
++
++#include "tmux.h"
++
++/*
++ * Scroll layout: the panes of a window form columns on a strip which may be
++ * wider than any client. Each column keeps its own width and the window is as
++ * wide as the strip. Every client looks at the strip through its own
++ * horizontal offset, which follows the active pane.
++ *
++ * The columns are the tiled children of the layout root if it is a
++ * left-right node, otherwise the root itself is the only column. The width
++ * the window would have without the scroll layout (from the clients and
++ * window-size) is kept as the view width and percentages are of that width.
++ */
++
++/* Time between animation frames in milliseconds. */
++#define LAYOUT_SCROLL_FRAME 16
++
++/* Most width presets used. */
++#define LAYOUT_SCROLL_PRESETS 16
++
++/* Get the layout root, including the saved root while zoomed. */
++static struct layout_cell *
++layout_scroll_root(struct window *w)
++{
++	if (w->saved_layout_root != NULL)
++		return (w->saved_layout_root);
++	return (w->layout_root);
++}
++
++/* Is the scroll layout in use for this window? */
++int
++layout_scroll_active(struct window *w)
++{
++	struct layout_cell	*root;
++
++	if (!options_get_number(w->options, "scroll-layout"))
++		return (0);
++	root = layout_scroll_root(w);
++	if (root == NULL || (root->flags & LAYOUT_CELL_FLOATING))
++		return (0);
++	return (1);
++}
++
++/* Width of the strip of columns. */
++u_int
++layout_scroll_width(struct window *w)
++{
++	return (layout_scroll_root(w)->g.sx);
++}
++
++/* Width percentages and new floating panes are relative to. */
++u_int
++layout_scroll_view_width(struct window *w)
++{
++	if (layout_scroll_active(w) && w->scroll_vsx != 0)
++		return (w->scroll_vsx);
++	return (w->sx);
++}
++
++/* Offset of a client's view if it is showing this window. */
++u_int
++layout_scroll_client_offset(struct client *c, struct window *w)
++{
++	if (c == NULL ||
++	    (~c->flags & CLIENT_TERMINAL) ||
++	    c->session == NULL ||
++	    c->session->curw == NULL ||
++	    c->session->curw->window != w)
++		return (0);
++	return (c->tty.oox);
++}
++
++/*
++ * Resize the window to the strip once the layout is complete. This is
++ * deferred because a new column has no pane until the split is finished.
++ */
++void
++layout_scroll_fit(struct window *w)
++{
++	if (!layout_scroll_active(w))
++		return;
++	if (~w->flags & WINDOW_RESIZE) {
++		if (layout_scroll_width(w) == w->sx)
++			return;
++		w->new_sy = w->sy;
++		w->new_xpixel = w->xpixel;
++		w->new_ypixel = w->ypixel;
++		w->flags |= WINDOW_RESIZE;
++	}
++	w->new_sx = layout_scroll_width(w);
++}
++
++/* Is this cell a column of the strip? */
++int
++layout_scroll_is_column(struct window *w, struct layout_cell *lc)
++{
++	struct layout_cell	*root = w->layout_root;
++
++	if (!layout_scroll_active(w) || (w->flags & WINDOW_ZOOMED))
++		return (0);
++	if (lc == root)
++		return (root->type != LAYOUT_LEFTRIGHT);
++	if (lc->parent != root || root->type != LAYOUT_LEFTRIGHT)
++		return (0);
++	return (layout_cell_is_tiled(lc) || layout_cell_has_tiled_child(lc));
++}
++
++/* Find the column containing a tiled cell. */
++struct layout_cell *
++layout_scroll_column(struct window *w, struct layout_cell *lc)
++{
++	struct layout_cell	*root = w->layout_root;
++
++	if (root->type != LAYOUT_LEFTRIGHT)
++		return (root);
++	while (lc != NULL && lc->parent != root)
++		lc = lc->parent;
++	return (lc);
++}
++
++/* Is this a tiled column (not a node holding only floating panes)? */
++static int
++layout_scroll_tiled(struct layout_cell *lc)
++{
++	return (layout_cell_is_tiled(lc) || layout_cell_has_tiled_child(lc));
++}
++
++/*
++ * Convert a width to cells. A percentage of the view width allows for the
++ * borders, so that n columns of 100/n% fill the view exactly.
++ */
++static int
++layout_scroll_parse_width(const char *s, u_int vsx, u_int *width)
++{
++	char	*end;
++	double	 value, cells;
++
++	/* Written so that NaN fails both checks. */
++	value = strtod(s, &end);
++	if (end == s || !(value > 0))
++		return (-1);
++	if (*end == '%') {
++		end++;
++		cells = (vsx + 1) * value / 100 + 1e-6;
++		if (cells < 2)
++			cells = 2;
++		cells -= 1;
++	} else
++		cells = value;
++	while (*end == ' ')
++		end++;
++	if (*end != '\0' || !(cells <= WINDOW_MAXIMUM))
++		return (-1);
++	*width = cells;
++	return (0);
++}
++
++/* Parse the width presets option. */
++static u_int
++layout_scroll_presets(struct window *w, u_int *widths)
++{
++	char		*copy, *next, *s;
++	u_int		 n = 0, vsx = layout_scroll_view_width(w);
++
++	copy = next = xstrdup(options_get_string(w->options,
++	    "scroll-layout-widths"));
++	while ((s = strsep(&next, ", ")) != NULL) {
++		if (*s == '\0')
++			continue;
++		if (n == LAYOUT_SCROLL_PRESETS)
++			break;
++		if (layout_scroll_parse_width(s, vsx, &widths[n]) == 0)
++			n++;
++	}
++	free(copy);
++	return (n);
++}
++
++/* Width of a new column. */
++static u_int
++layout_scroll_default_width(struct window *w)
++{
++	u_int	width;
++
++	if (layout_scroll_parse_width(options_get_string(w->options,
++	    "scroll-layout-default-width"), layout_scroll_view_width(w),
++	    &width) != 0)
++		width = layout_scroll_view_width(w);
++	return (width);
++}
++
++/*
++ * Add a new column next to the pane's column, or at the start or end of the
++ * strip with SPAWN_FULLSIZE. The strip grows by the new column. Like
++ * layout_split_pane, this must be followed by layout_assign_pane.
++ */
++struct layout_cell *
++layout_scroll_split(struct window_pane *wp, int size, int flags)
++{
++	struct window		*w = wp->window;
++	struct layout_cell	*root = w->layout_root, *col, *lcnew;
++	u_int			 width, min;
++
++	if (size < 0)
++		width = layout_scroll_default_width(w);
++	else
++		width = size;
++	if (width < PANE_MINIMUM)
++		width = PANE_MINIMUM;
++	if (root->g.sx + 1 + width > WINDOW_MAXIMUM)
++		return (NULL);
++
++	if (flags & SPAWN_FULLSIZE)
++		col = NULL;
++	else
++		col = layout_scroll_column(w, wp->layout_cell);
++	if (root->type != LAYOUT_LEFTRIGHT)
++		root = layout_replace_with_node(w, root, LAYOUT_LEFTRIGHT);
++
++	lcnew = layout_create_cell(root);
++	if (col == NULL) {
++		if (flags & SPAWN_BEFORE)
++			TAILQ_INSERT_HEAD(&root->cells, lcnew, entry);
++		else
++			TAILQ_INSERT_TAIL(&root->cells, lcnew, entry);
++	} else if (flags & SPAWN_BEFORE)
++		TAILQ_INSERT_BEFORE(col, lcnew, entry);
++	else
++		TAILQ_INSERT_AFTER(&root->cells, col, lcnew, entry);
++
++	min = layout_cell_tree_minimum(w, lcnew, root, LAYOUT_LEFTRIGHT);
++	if (width < min)
++		width = min;
++	if (root->g.sx + 1 + width > WINDOW_MAXIMUM) {
++		TAILQ_REMOVE(&root->cells, lcnew, entry);
++		layout_free_cell(lcnew, 0);
++		lcnew = TAILQ_FIRST(&root->cells);
++		if (lcnew != NULL && TAILQ_NEXT(lcnew, entry) == NULL) {
++			TAILQ_REMOVE(&root->cells, lcnew, entry);
++			lcnew->parent = NULL;
++			w->layout_root = lcnew;
++			layout_free_cell(root, 0);
++		}
++		return (NULL);
++	}
++	layout_set_size(lcnew, width, root->g.sy, 0, 0);
++	root->g.sx += width + 1;
++	layout_fix_offsets(w);
++	layout_scroll_fit(w);
++
++	return (lcnew);
++}
++
++/*
++ * Put a cell which is becoming tiled again back as a column of the default
++ * width, growing the strip. Returns 0 if the cell is not going to be a column.
++ */
++int
++layout_scroll_insert_column(struct window *w, struct layout_cell *lc)
++{
++	struct layout_cell	*root = w->layout_root;
++	u_int			 width, min;
++
++	if (!layout_scroll_active(w) ||
++	    (w->flags & WINDOW_ZOOMED) ||
++	    lc->parent != root ||
++	    root->type != LAYOUT_LEFTRIGHT)
++		return (0);
++
++	width = layout_scroll_default_width(w);
++	min = layout_cell_tree_minimum(w, lc, root, LAYOUT_LEFTRIGHT);
++	if (width < min)
++		width = min;
++	if (root->g.sx + 1 + min > WINDOW_MAXIMUM)
++		return (-1);
++	if (root->g.sx + 1 + width > WINDOW_MAXIMUM)
++		width = WINDOW_MAXIMUM - root->g.sx - 1;
++	layout_set_size(lc, width, root->g.sy, 0, 0);
++	root->g.sx += width + 1;
++	layout_scroll_fit(w);
++	return (1);
++}
++
++/*
++ * Set the width of a column. Only the column and the strip change, the other
++ * columns keep their widths.
++ */
++int
++layout_scroll_set_width(struct window *w, struct layout_cell *col,
++    u_int width)
++{
++	struct layout_cell	*root = w->layout_root;
++	u_int			 min, others;
++	int			 change;
++
++	min = layout_cell_tree_minimum(w, col, root, LAYOUT_LEFTRIGHT);
++	if (width < min)
++		width = min;
++	others = (col == root) ? 0 : root->g.sx - col->g.sx;
++	if (others >= WINDOW_MAXIMUM || others + min > WINDOW_MAXIMUM)
++		return (0);
++	if (others + width > WINDOW_MAXIMUM)
++		width = WINDOW_MAXIMUM - others;
++
++	change = (int)width - (int)col->g.sx;
++	if (change == 0)
++		return (0);
++	layout_resize_adjust(w, col, LAYOUT_LEFTRIGHT, change);
++	if (col != root)
++		root->g.sx += change;
++
++	layout_fix_offsets(w);
++	layout_fix_panes(w, NULL);
++	layout_scroll_fit(w);
++	return (1);
++}
++
++/* Grow or shrink a column. */
++void
++layout_scroll_resize_column(struct window *w, struct layout_cell *col,
++    int change)
++{
++	if (change < 0 && -(u_int)change >= col->g.sx)
++		layout_scroll_set_width(w, col, 0);
++	else
++		layout_scroll_set_width(w, col, col->g.sx + change);
++}
++
++/*
++ * Set a column to the next (or previous) width preset: the first one wider
++ * (or the last one narrower) than the column, wrapping around.
++ */
++int
++layout_scroll_cycle_width(struct window *w, struct layout_cell *col,
++    int next)
++{
++	u_int	widths[LAYOUT_SCROLL_PRESETS], n, i, width;
++
++	n = layout_scroll_presets(w, widths);
++	if (n == 0)
++		return (-1);
++	if (next) {
++		width = widths[0];
++		for (i = 0; i < n; i++) {
++			if (widths[i] > col->g.sx) {
++				width = widths[i];
++				break;
++			}
++		}
++	} else {
++		width = widths[n - 1];
++		for (i = n; i > 0; i--) {
++			if (widths[i - 1] < col->g.sx) {
++				width = widths[i - 1];
++				break;
++			}
++		}
++	}
++	return (layout_scroll_set_width(w, col, width));
++}
++
++/* Find the next tiled column to the left or right. */
++static struct layout_cell *
++layout_scroll_next_column(struct layout_cell *col, int right)
++{
++	do {
++		if (right)
++			col = TAILQ_NEXT(col, entry);
++		else
++			col = TAILQ_PREV(col, layout_cells, entry);
++	} while (col != NULL && !layout_scroll_tiled(col));
++	return (col);
++}
++
++/* Swap a column with its neighbour to the left or right. */
++int
++layout_scroll_move_column(struct window *w, struct layout_cell *col,
++    int right)
++{
++	struct layout_cell	*root = w->layout_root, *other;
++
++	if (col == root)
++		return (0);
++	other = layout_scroll_next_column(col, right);
++	if (other == NULL)
++		return (0);
++
++	TAILQ_REMOVE(&root->cells, col, entry);
++	if (right)
++		TAILQ_INSERT_AFTER(&root->cells, other, col, entry);
++	else
++		TAILQ_INSERT_BEFORE(other, col, entry);
++
++	layout_fix_offsets(w);
++	layout_fix_panes(w, NULL);
++	return (1);
++}
++
++/*
++ * Find the pane to focus in the column to the left or right: the most
++ * recently active pane in that column.
++ */
++struct window_pane *
++layout_scroll_neighbour_pane(struct window *w, struct window_pane *wp,
++    int right)
++{
++	struct layout_cell	*col, *other;
++	struct window_pane	*loop, *found = NULL;
++
++	if (wp->layout_cell == NULL || !layout_cell_is_tiled(wp->layout_cell))
++		return (NULL);
++	col = layout_scroll_column(w, wp->layout_cell);
++	if (col == NULL || col == w->layout_root)
++		return (NULL);
++	other = layout_scroll_next_column(col, right);
++	if (other == NULL)
++		return (NULL);
++
++	TAILQ_FOREACH(loop, &w->panes, entry) {
++		if (loop->layout_cell == NULL ||
++		    !layout_cell_is_tiled(loop->layout_cell) ||
++		    layout_scroll_column(w, loop->layout_cell) != other)
++			continue;
++		if (found == NULL || loop->active_point > found->active_point)
++			found = loop;
++	}
++	return (found);
++}
++
++/*
++ * Make a zoomed pane as wide as the view rather than the whole strip. Returns
++ * 1 if the pane changed.
++ */
++int
++layout_scroll_zoom(struct window *w)
++{
++	struct layout_cell	*root = w->layout_root;
++	u_int			 sx;
++
++	if (!layout_scroll_active(w) || w->scroll_vsx == 0)
++		return (0);
++	sx = (w->scroll_vsx < w->sx) ? w->scroll_vsx : w->sx;
++	if (root->g.sx == sx)
++		return (0);
++	layout_set_size(root, sx, root->g.sy, 0, 0);
++	layout_fix_panes(w, NULL);
++	return (1);
++}
++
++/*
++ * Get the part of the window which should be visible: the active pane's
++ * column, or the pane itself if it is floating.
++ */
++static void
++layout_scroll_active_bounds(struct window *w, u_int *x, u_int *sx)
++{
++	struct window_pane	*wp = w->active;
++	struct layout_cell	*lc;
++
++	*x = *sx = 0;
++	if (wp == NULL || wp->layout_cell == NULL)
++		return;
++	lc = wp->layout_cell;
++	if (!layout_cell_is_tiled(lc)) {
++		/* A floating pane may hang off the left edge. */
++		if (wp->xoff >= 0) {
++			*x = wp->xoff;
++			*sx = wp->sx;
++		} else if ((u_int)-wp->xoff < wp->sx)
++			*sx = wp->sx + wp->xoff;
++		return;
++	}
++	lc = layout_scroll_column(w, lc);
++	if (lc == NULL)
++		lc = w->layout_root;
++	*x = lc->g.xoff;
++	*sx = lc->g.sx;
++}
++
++/*
++ * Work out a client's horizontal offset for a window with a view sx wide.
++ * The offset stays put until the active pane, its column, the strip or the
++ * view changes; then it moves as little as possible to show the whole
++ * column, or centres it.
++ */
++u_int
++layout_scroll_offset(struct client *c, struct window *w, u_int sx)
++{
++	struct client_scroll	*cs = &c->scroll;
++	u_int			 x, csx, ox, max, centre, pane;
++
++	max = (w->sx > sx) ? w->sx - sx : 0;
++	ox = (cs->window == w) ? cs->ox : 0;
++	if (c->pan_window == w)
++		ox = c->pan_ox;
++
++	/* Do not move the view under a mouse drag. */
++	if (c->tty.mouse_drag_update != NULL && cs->window == w) {
++		if (ox > max)
++			ox = max;
++		return (ox);
++	}
++
++	layout_scroll_active_bounds(w, &x, &csx);
++	pane = (w->active != NULL) ? w->active->id : 0;
++	if (cs->centre ||
++	    cs->window != w ||
++	    cs->pane != pane ||
++	    cs->cx != x ||
++	    cs->csx != csx ||
++	    cs->sx != sx ||
++	    cs->wsx != w->sx) {
++		if (cs->centre ||
++		    options_get_number(w->options, "scroll-layout-centre")) {
++			centre = x + csx / 2;
++			ox = (centre > sx / 2) ? centre - sx / 2 : 0;
++		} else if (csx >= sx || x < ox)
++			ox = x;
++		else if (x + csx > ox + sx)
++			ox = x + csx - sx;
++	}
++	if (ox > max)
++		ox = max;
++
++	cs->window = w;
++	cs->ox = ox;
++	cs->pane = pane;
++	cs->cx = x;
++	cs->csx = csx;
++	cs->sx = sx;
++	cs->wsx = w->sx;
++	cs->centre = 0;
++	if (c->pan_window == w)
++		c->pan_ox = ox;
++	return (ox);
++}
++
++/* Stop animating a client's view. */
++void
++layout_scroll_stop(struct client *c)
++{
++	if (event_initialized(&c->scroll.timer))
++		evtimer_del(&c->scroll.timer);
++}
++
++/* Move the view one animation frame. */
++static void
++layout_scroll_timer(__unused int fd, __unused short events, void *data)
++{
++	struct client		*c = data;
++	struct client_scroll	*cs = &c->scroll;
++	struct window		*w;
++	struct timeval		 tv = { .tv_usec = LAYOUT_SCROLL_FRAME * 1000 };
++	uint64_t		 elapsed;
++	u_int			 ms, ox, distance, step;
++	double			 t;
++
++	if ((~c->flags & CLIENT_TERMINAL) ||
++	    c->session == NULL ||
++	    c->session->curw == NULL)
++		return;
++	w = c->session->curw->window;
++	if (w != cs->anim_window || !layout_scroll_active(w) || !c->tty.oflag)
++		return;
++
++	ms = options_get_number(w->options, "scroll-layout-animate");
++	elapsed = get_timer() - cs->start;
++	if (ms == 0 || elapsed >= ms)
++		ox = cs->to;
++	else {
++		/* Ease out: fast at first, slowing into the target. */
++		t = (double)elapsed / ms;
++		t = 1 - (1 - t) * (1 - t);
++		distance = (cs->from < cs->to) ? cs->to - cs->from :
++		    cs->from - cs->to;
++		step = distance * t;
++		if (cs->from < cs->to)
++			ox = cs->from + step;
++		else
++			ox = cs->from - step;
++	}
++
++	if (ox != c->tty.oox) {
++		log_debug("%s: %s offset %u (%u -> %u) at %llu ms", __func__,
++		    c->name, ox, cs->from, cs->to, (unsigned long long)elapsed);
++		c->tty.oox = ox;
++		c->flags |= CLIENT_REDRAWWINDOW;
++	}
++	if (ox == cs->to) {
++		c->flags |= CLIENT_REDRAWSTATUS;
++		return;
++	}
++	evtimer_add(&cs->timer, &tv);
++}
++
++/*
++ * Return the offset to draw at now for a new target offset, starting an
++ * animation towards the target if the option is set.
++ */
++u_int
++layout_scroll_animate(struct client *c, u_int target, u_int sx)
++{
++	struct client_scroll	*cs = &c->scroll;
++	struct window		*w = c->session->curw->window;
++	struct timeval		 tv = { .tv_usec = LAYOUT_SCROLL_FRAME * 1000 };
++	u_int			 ms = 0;
++	int			 running;
++
++	running = event_initialized(&cs->timer) &&
++	    evtimer_pending(&cs->timer, NULL);
++	if (layout_scroll_active(w))
++		ms = options_get_number(w->options, "scroll-layout-animate");
++	if (ms == 0 || !c->tty.oflag || cs->anim_window != w ||
++	    sx != c->tty.osx) {
++		layout_scroll_stop(c);
++		cs->anim_window = w;
++		return (target);
++	}
++	if (running && cs->to == target)
++		return (c->tty.oox);
++	if (c->tty.oox == target) {
++		layout_scroll_stop(c);
++		return (target);
++	}
++
++	cs->from = c->tty.oox;
++	cs->to = target;
++	cs->start = get_timer();
++	if (!event_initialized(&cs->timer))
++		evtimer_set(&cs->timer, layout_scroll_timer, c);
++	evtimer_del(&cs->timer);
++	evtimer_add(&cs->timer, &tv);
++	log_debug("%s: %s from %u to %u over %u ms", __func__, c->name,
++	    cs->from, cs->to, ms);
++	return (c->tty.oox);
++}
++
++/* Centre the active column in a client's view once. */
++void
++layout_scroll_centre(struct client *c)
++{
++	c->scroll.centre = 1;
++	tty_update_client_offset(c);
++}
++
++/* Count the columns not fully visible to the left and right of a client. */
++void
++layout_scroll_hidden(struct client *c, u_int *left, u_int *right)
++{
++	struct window		*w;
++	struct layout_cell	*root, *lc;
++	u_int			 ox, oy, sx, sy;
++
++	*left = *right = 0;
++	if ((~c->flags & CLIENT_TERMINAL) ||
++	    c->session == NULL ||
++	    c->session->curw == NULL)
++		return;
++	w = c->session->curw->window;
++	if (!layout_scroll_active(w))
++		return;
++	tty_window_offset(&c->tty, &ox, &oy, &sx, &sy);
++
++	root = w->layout_root;
++	if (root->type != LAYOUT_LEFTRIGHT) {
++		if (root->g.xoff < (int)ox)
++			(*left)++;
++		else if (root->g.xoff + root->g.sx > ox + sx)
++			(*right)++;
++		return;
++	}
++	TAILQ_FOREACH(lc, &root->cells, entry) {
++		if (!layout_scroll_tiled(lc))
++			continue;
++		if (lc->g.xoff < (int)ox)
++			(*left)++;
++		else if (lc->g.xoff + lc->g.sx > ox + sx)
++			(*right)++;
++	}
++}
+diff --git a/layout.c b/layout.c
+index 97d36f2..529a6e1 100644
+--- a/layout.c
++++ b/layout.c
+@@ -486,7 +486,7 @@ layout_cell_minimum(struct window *w, struct layout_cell *lc,
+ }
+
+ /* Minimum size of a cell including all its tiled children and separators. */
+-static u_int
++u_int
+ layout_cell_tree_minimum(struct window *w, struct layout_cell *lc,
+     struct layout_cell *root, enum layout_type type)
+ {
+@@ -1013,7 +1013,13 @@ layout_destroy_cell(struct window *w, struct layout_cell *lc,
+ 	}
+
+ 	lcother = layout_cell_get_neighbour(lc);
+-	if (lcother != NULL) {
++	if (lcother != NULL &&
++	    w != NULL &&
++	    lcroot == &w->layout_root &&
++	    layout_scroll_is_column(w, lc)) {
++		/* The strip loses the column rather than a neighbour growing. */
++		lcparent->g.sx -= lc->g.sx + 1;
++	} else if (lcother != NULL) {
+ 		if (lcparent->type == LAYOUT_LEFTRIGHT)
+ 			change = lc->g.sx + 1;
+ 		else
+@@ -1186,10 +1192,15 @@ layout_resize_pane_to(struct window_pane *wp, enum layout_type type,
+ 		lc = lcparent;
+ 		lcparent = lc->parent;
+ 	}
+-	if (lcparent == NULL)
+-		return;
+
+ 	/* -x/-y are content size; grow to include separate borders. */
++	if (type == LAYOUT_LEFTRIGHT && layout_scroll_is_column(w, lc)) {
++		new_size += layout_separate_borders(w, w->layout_root, lc, type);
++		layout_scroll_set_width(w, lc, new_size);
++		return;
++	}
++	if (lcparent == NULL)
++		return;
+ 	new_size += layout_separate_borders(w, w->layout_root, lc, type);
+
+ 	/* Work out the size adjustment. */
+@@ -1284,6 +1295,13 @@ layout_resize_layout(struct window *w, struct layout_cell *lc,
+ {
+ 	int	needed, size;
+
++	/* A column of the scroll layout changes alone. */
++	if (type == LAYOUT_LEFTRIGHT && layout_scroll_is_column(w, lc)) {
++		layout_scroll_resize_column(w, lc, change);
++		events_fire_window("window-layout-changed", w);
++		return;
++	}
++
+ 	/* Grow or shrink the cell. */
+ 	needed = change;
+ 	while (needed != 0) {
+@@ -1319,6 +1337,12 @@ layout_resize_pane(struct window_pane *wp, enum layout_type type, int change,
+ 		lc = lcparent;
+ 		lcparent = lc->parent;
+ 	}
++
++	/* A column of the scroll layout changes alone, even the last. */
++	if (type == LAYOUT_LEFTRIGHT && layout_scroll_is_column(wp->window, lc)) {
++		layout_resize_layout(wp->window, lc, type, change, opposite);
++		return;
++	}
+ 	if (lcparent == NULL)
+ 		return;
+
+@@ -1710,12 +1734,20 @@ layout_split_pane(struct window_pane *wp, enum layout_type type, int size,
+ 	u_int			 new_size, saved_size, resize_first = 0;
+ 	int			 full_size = (flags & SPAWN_FULLSIZE);
+ 	int			 before = (flags & SPAWN_BEFORE);
++	int			 scroll = layout_scroll_active(wp->window);
++
++	/* With the scroll layout, a left-right split adds a new column. */
++	if (scroll && type == LAYOUT_LEFTRIGHT)
++		return (layout_scroll_split(wp, size, flags));
+
+ 	/*
+ 	 * If full_size is specified, add a new cell at the top of the window
+-	 * layout. Otherwise, split the cell for the current pane.
++	 * layout (or of the column for the scroll layout). Otherwise, split
++	 * the cell for the current pane.
+ 	 */
+-	if (full_size)
++	if (full_size && scroll)
++		lc = layout_scroll_column(wp->window, wp->layout_cell);
++	else if (full_size)
+ 		lc = wp->window->layout_root;
+ 	else
+ 		lc = wp->layout_cell;
+@@ -1880,6 +1912,7 @@ layout_close_pane(struct window_pane *wp)
+ 	if (w->layout_root != NULL) {
+ 		layout_fix_offsets(w);
+ 		layout_fix_panes(w, NULL);
++		layout_scroll_fit(w);
+ 	}
+ 	events_fire_window("window-layout-changed", w);
+ }
+@@ -1992,7 +2025,8 @@ layout_get_tiled_cell(struct cmdq_item *item, struct args *args,
+ 	struct layout_cell	*lc;
+ 	enum layout_type	 type = LAYOUT_TOPBOTTOM;
+ 	u_int			 curval;
+-	int			 size = -1;
++	int			 size = -1, scroll = 0, percent = 0;
++	const char		*value;
+ 	char			*error = NULL;
+
+ 	if (window_pane_is_floating(wp)) {
+@@ -2004,7 +2038,14 @@ layout_get_tiled_cell(struct cmdq_item *item, struct args *args,
+ 		type = LAYOUT_LEFTRIGHT;
+
+ 	if (args_has(args, 'l') || args_has(args, 'p')) {
+-		if (flags & SPAWN_FULLSIZE) {
++		/*
++		 * A scroll layout column percentage includes one border, as for
++		 * the scroll-layout-widths option.
++		 */
++		if (type == LAYOUT_LEFTRIGHT && layout_scroll_active(w)) {
++			scroll = 1;
++			curval = layout_scroll_view_width(w) + 1;
++		} else if (flags & SPAWN_FULLSIZE) {
+ 			if (type == LAYOUT_TOPBOTTOM)
+ 				curval = w->sy;
+ 			else
+@@ -2020,12 +2061,17 @@ layout_get_tiled_cell(struct cmdq_item *item, struct args *args,
+ 	if (args_has(args, 'l')) {
+ 		size = args_percentage_and_expand(args, 'l', 0, INT_MAX, curval,
+ 		    item, &error);
++		value = args_get(args, 'l');
++		percent = (*value != '\0' && value[strlen(value) - 1] == '%');
+ 	} else if (args_has(args, 'p')) {
+ 		size = args_strtonum_and_expand(args, 'p', 0, 100, item,
+ 		    &error);
+ 		if (error == NULL)
+ 			size = curval * size / 100;
++		percent = 1;
+ 	}
++	if (error == NULL && scroll && percent && size > 0)
++		size--;
+ 	if (error != NULL) {
+ 		xasprintf(cause, "invalid tiled geometry %s", error);
+ 		free(error);
+@@ -2077,17 +2123,27 @@ layout_floating_args_parse(struct cmdq_item *item, struct args *args,
+     enum pane_lines lines, struct window *w, struct layout_geometry *lg,
+     char **cause)
+ {
+-	int	 sx, sy, ox, oy, pad;
++	int	 sx, sy, ox, oy, pad, base = 0, relative = 0;
++	u_int	 vsx;
+ 	char	*error = NULL;
+
+-	sx = lg->sx == UINT_MAX ? w->sx / 2 : lg->sx;
++	/*
++	 * With the scroll layout, sizes are of the view and positions are from
++	 * the creating client's offset, so the pane appears where it is seen.
++	 */
++	vsx = layout_scroll_view_width(w);
++	if (layout_scroll_active(w))
++		base = layout_scroll_client_offset(
++		    cmdq_get_target_client(item), w);
++
++	sx = lg->sx == UINT_MAX ? vsx / 2 : lg->sx;
+ 	sy = lg->sy == UINT_MAX ? w->sy / 4 : lg->sy;
+ 	ox = lg->xoff;
+ 	oy = lg->yoff;
+
+ 	if (args_has(args, 'x')) {
+ 		sx = args_percentage_and_expand(args, 'x', 0, PANE_MAXIMUM,
+-		    w->sx, item, &error);
++		    vsx, item, &error);
+ 		if (error != NULL) {
+ 			xasprintf(cause, "position %s", error);
+ 			free(error);
+@@ -2108,8 +2164,9 @@ layout_floating_args_parse(struct cmdq_item *item, struct args *args,
+ 			sy -= 2;
+ 	}
+ 	if (args_has(args, 'X')) {
+-		ox = args_percentage_and_expand(args, 'X', -sx, w->sx,
+-		    w->sx, item, &error);
++		ox = args_percentage_and_expand(args, 'X', -sx, vsx,
++		    vsx, item, &error);
++		relative = 1;
+ 		if (error != NULL) {
+ 			xasprintf(cause, "position %s", error);
+ 			free(error);
+@@ -2139,10 +2196,11 @@ layout_floating_args_parse(struct cmdq_item *item, struct args *args,
+ 			else
+ 				pad = 0;
+ 			ox = w->last_new_pane_x + 4;
+-			if (ox + sx + pad > (int)w->sx)
++			if (ox + sx + pad > (int)vsx)
+ 				ox = 4;
+ 		}
+ 		w->last_new_pane_x = ox;
++		relative = 1;
+ 	} else if (args_has(args, 'X'))
+ 		if (lines != PANE_LINES_NONE)
+ 			ox += 1;
+@@ -2174,7 +2232,7 @@ layout_floating_args_parse(struct cmdq_item *item, struct args *args,
+
+ 	lg->sx = sx;
+ 	lg->sy = sy;
+-	lg->xoff = ox;
++	lg->xoff = relative ? ox + base : ox;
+ 	lg->yoff = oy;
+ 	return (0);
+ }
+@@ -2322,6 +2380,10 @@ layout_remove_tile(struct window *w, struct layout_cell *lc)
+ 	if (lcneighbour == NULL) {
+ 		if (lc->parent != NULL)
+ 			layout_remove_tile(w, lc->parent);
++	} else if (w != NULL && layout_scroll_is_column(w, lc)) {
++		/* The strip loses the column rather than a neighbour growing. */
++		w->layout_root->g.sx -= lc->g.sx + 1;
++		layout_scroll_fit(w);
+ 	} else if ((lcparent = lcneighbour->parent) != NULL) {
+ 		type = lcparent->type;
+ 		/*
+@@ -2354,6 +2416,7 @@ layout_insert_tile(struct window *w, struct layout_cell *lc)
+ 	struct layout_cell	*lcneighbour, *lctiled, *lcparent;
+ 	enum layout_type	 type;
+ 	u_int			 size1, size2, saved_size;
++	int			 scroll;
+
+ 	if (lc == NULL)
+ 		fatalx("layout cell cannot be null when tiling");
+@@ -2375,12 +2438,17 @@ layout_insert_tile(struct window *w, struct layout_cell *lc)
+ 		 * This will become the only visible cell in the parent.
+ 		 * Tile the parent, then set the child's 'split' size.
+ 		 */
+-		layout_insert_tile(w, lcparent);
++		if (layout_insert_tile(w, lcparent) != 0)
++			return (-1);
+ 		if (type == LAYOUT_LEFTRIGHT)
+ 			size1 = lcparent->g.sx;
+ 		else
+ 			size1 = lcparent->g.sy;
+ 		layout_resize_set_size(w, lc, type, size1);
++	} else if ((scroll = layout_scroll_insert_column(w, lc)) != 0) {
++		if (scroll < 0)
++			return (-1);
++		/* A new column of the scroll layout; the strip grows. */
+ 	} else {
+ 		/*
+ 		 * If the neighbour is a node, a tiled child in the subtree of
+diff --git a/options-table.c b/options-table.c
+index bf7d632..d3e3594 100644
+--- a/options-table.c
++++ b/options-table.c
+@@ -1946,6 +1946,50 @@ const struct options_table_entry options_table[] = {
+ 		  "remain-on-exit is enabled."
+ 	},
+
++	{ .name = "scroll-layout",
++	  .type = OPTIONS_TABLE_FLAG,
++	  .scope = OPTIONS_TABLE_WINDOW,
++	  .default_num = 0,
++	  .text = "Whether panes are laid out as columns on a strip which may "
++		  "be wider than the client, with the view following the "
++		  "active pane."
++	},
++
++	{ .name = "scroll-layout-animate",
++	  .type = OPTIONS_TABLE_NUMBER,
++	  .scope = OPTIONS_TABLE_WINDOW,
++	  .minimum = 0,
++	  .maximum = 1000,
++	  .default_num = 0,
++	  .unit = "milliseconds",
++	  .text = "Time taken to move the view of a scroll layout, or 0 to "
++		  "move it at once."
++	},
++
++	{ .name = "scroll-layout-centre",
++	  .type = OPTIONS_TABLE_FLAG,
++	  .scope = OPTIONS_TABLE_WINDOW,
++	  .default_num = 0,
++	  .text = "Whether the view of a scroll layout centres the active "
++		  "column rather than moving as little as possible."
++	},
++
++	{ .name = "scroll-layout-default-width",
++	  .type = OPTIONS_TABLE_STRING,
++	  .scope = OPTIONS_TABLE_WINDOW,
++	  .default_str = "50%",
++	  .text = "Width of a new column in a scroll layout, in cells or as a "
++		  "percentage of the view."
++	},
++
++	{ .name = "scroll-layout-widths",
++	  .type = OPTIONS_TABLE_STRING,
++	  .scope = OPTIONS_TABLE_WINDOW,
++	  .default_str = "33%,50%,67%",
++	  .text = "Column widths cycled through by 'scroll-column -w', in "
++		  "cells or as percentages of the view."
++	},
++
+ 	{ .name = "scroll-on-clear",
+ 	  .type = OPTIONS_TABLE_FLAG,
+ 	  .scope = OPTIONS_TABLE_WINDOW|OPTIONS_TABLE_PANE,
+diff --git a/regress/cursor-pan-offset.sh b/regress/cursor-pan-offset.sh
+new file mode 100755
+index 0000000..8c6dab6
+--- /dev/null
++++ b/regress/cursor-pan-offset.sh
+@@ -0,0 +1,40 @@
++#!/bin/sh
++
++# The cursor of a client panned across a window larger than it is hidden
++# only by a floating pane covering the cursor's window position, not one
++# covering the cursor's client position.
++
++PATH=/bin:/usr/bin
++
++. ./regress-common.inc
++
++[ -z "$TEST_TMUX" ] && TEST_TMUX=$(readlink -f ../tmux)
++TMUX="$TEST_TMUX -LtestA$$ -f/dev/null"
++TMUX2="$TEST_TMUX -LtestB$$ -f/dev/null"
++trap 'stop_servers' 0
++trap 'exit 1' 1 2 15
++
++# The pane's cursor is at window column 70, row 2.
++$TMUX2 new-session -d -x120 -y10 "printf '\\033[3;71H'; exec cat" || exit 1
++wait_for_output '70 2' $TMUX2 display -p '#{cursor_x} #{cursor_y}' || exit 1
++$TMUX2 set -g window-size manual \; resize-window -x120 -y10 || exit 1
++$TMUX new-session -d -x60 -y11 "$TMUX2 attach" || exit 1
++wait_for_clients 1 $TMUX2 || exit 1
++
++# Pan the client 40 columns right: the cursor is at client column 30.
++$TMUX2 refresh-client -R 40 || exit 1
++
++# A floating pane over window column 30 does not cover the cursor. The
++# status line changes after the pane is created, so once it is seen, the
++# client has had the cursor state with the pane.
++$TMUX2 new-pane -d -x10 -y6 -X25 -Y0 'exec cat' || exit 1
++$TMUX2 set -g status-right 'float-added' || exit 1
++wait_for_text float-added $TMUX capture-pane -p || exit 1
++[ "$($TMUX display -p '#{cursor_flag}')" = 1 ] || exit 1
++
++# A floating pane over window column 70 does.
++$TMUX2 kill-pane -t:.1 || exit 1
++$TMUX2 new-pane -d -x10 -y6 -X65 -Y0 'exec cat' || exit 1
++wait_for_output 0 $TMUX display -p '#{cursor_flag}' || exit 1
++
++exit 0
+diff --git a/regress/scroll-layout.sh b/regress/scroll-layout.sh
+new file mode 100644
+index 0000000..1e73a7c
+--- /dev/null
++++ b/regress/scroll-layout.sh
+@@ -0,0 +1,181 @@
++#!/bin/sh
++
++# Scroll layout: columns keep their widths on a strip wider than the client,
++# and each client's view follows the active pane on its own.
++
++PATH=/bin:/usr/bin
++
++. ./regress-common.inc
++
++[ -z "$TEST_TMUX" ] && TEST_TMUX=$(readlink -f ../tmux)
++TMUX="$TEST_TMUX -LtestA$$ -f/dev/null"
++TMUX2="$TEST_TMUX -LtestB$$ -f/dev/null"
++trap 'stop_servers' 0
++trap 'exit 1' 1 2 15
++
++panes()
++{
++	$TMUX2 list-panes -t main -F '#{pane_left}+#{pane_width}' | tr '\n' ' '
++}
++
++client()
++{
++	$TMUX2 list-clients -F '#{client_width} #{client_name}' |
++	    awk -v w="$1" '$1 == w { print $2 }'
++}
++
++offset()
++{
++	$TMUX2 display -c "$1" -p '#{scroll_layout_offset}'
++}
++
++check()
++{
++	wait_for_output "$@" || { echo "expected $1 from: $*"; exit 1; }
++}
++
++# Without the option, a split shares the window as before.
++$TMUX2 new -d -x80 -y10 -s off 'exec cat' || exit 1
++$TMUX2 split -h -t off 'exec cat' || exit 1
++check '0+40 41+39 ' sh -c \
++    "$TMUX2 list-panes -t off -F '#{pane_left}+#{pane_width}' | tr '\n' ' '"
++
++$TMUX2 new -d -x80 -y10 -s main 'exec cat' || exit 1
++$TMUX2 set -g window-size largest \; set -g scroll-layout on || exit 1
++$TMUX new -d -x80 -y11 -s a "$TMUX2 attach -t main" || exit 1
++wait_for_clients 1 $TMUX2 || exit 1
++A=$(client 80)
++[ -n "$A" ] || exit 1
++
++# Each new column is 50% of the view (39 cells with its border), the window
++# grows and the view shows the new column.
++for i in 1 2 3 4; do
++	$TMUX2 split -h -t main 'exec cat' || exit 1
++	check $((80 + 40 * i)) $TMUX2 display -t main -p '#{window_width}'
++	check $((40 * i)) offset "$A"
++done
++check '0+80 81+39 121+39 161+39 201+39 ' panes
++check '3 0' $TMUX2 display -c "$A" -p \
++    '#{scroll_layout_left} #{scroll_layout_right}'
++
++# Focus moves pan as little as possible and stop at the strip ends.
++for expected in 160 121 81 0 0; do
++	$TMUX2 scroll-column -t main -L || exit 1
++	check $expected offset "$A"
++done
++$TMUX2 scroll-column -t main -R || exit 1
++check 40 offset "$A"
++
++# Centre once, then always.
++$TMUX2 scroll-column -t main -c || exit 1
++check 60 offset "$A"
++$TMUX2 set -g scroll-layout-centre on || exit 1
++for pane in 3:140 0:0 4:160; do
++	$TMUX2 select-pane -t "main:.${pane%:*}" || exit 1
++	check "${pane#*:}" offset "$A"
++done
++$TMUX2 set -g scroll-layout-centre off || exit 1
++
++# Width presets 33%,50%,67% of 80 are 25, 39 and 53 cells.
++$TMUX2 select-pane -t main:.2 || exit 1
++for width in 53 25 39; do
++	$TMUX2 scroll-column -t main -w || exit 1
++	check "$width" $TMUX2 display -t main:.2 -p '#{pane_width}'
++done
++$TMUX2 scroll-column -t main -W || exit 1
++check 25 $TMUX2 display -t main:.2 -p '#{pane_width}'
++check 226 $TMUX2 display -t main -p '#{window_width}'
++$TMUX2 scroll-column -t main -w || exit 1
++check '0+80 81+39 121+39 161+39 201+39 ' panes
++
++# Resizing a column changes only that column and the strip.
++$TMUX2 resize-pane -t main:.2 -R 5 || exit 1
++check '0+80 81+39 121+44 166+39 206+39 ' panes
++$TMUX2 resize-pane -t main:.2 -x 39 || exit 1
++check '0+80 81+39 121+39 161+39 201+39 ' panes
++
++# A second, narrower client keeps its own view.
++$TMUX2 select-pane -t main:.4 || exit 1
++check 160 offset "$A"
++$TMUX new -d -x60 -y11 -s b "$TMUX2 attach -t main" || exit 1
++wait_for_clients 2 $TMUX2 || exit 1
++B=$(client 60)
++[ -n "$B" ] || exit 1
++check 180 offset "$B"
++$TMUX2 refresh-client -t "$B" -L 30 || exit 1
++check 150 offset "$B"
++check 160 offset "$A"
++$TMUX2 select-pane -t main:.0 || exit 1
++check 0 offset "$A"
++check 0 offset "$B"
++$TMUX kill-session -t b || exit 1
++wait_for_clients 1 $TMUX2 || exit 1
++
++# Killing a column shrinks the strip.
++$TMUX2 kill-pane -t main:.4 || exit 1
++check 200 $TMUX2 display -t main -p '#{window_width}'
++check '0+80 81+39 121+39 161+39 ' panes
++
++# Moving a column keeps the widths and the view follows it.
++$TMUX2 select-pane -t main:.1 || exit 1
++check 40 offset "$A"
++$TMUX2 scroll-column -t main -r || exit 1
++check '0+80 121+39 81+39 161+39 ' panes
++check 80 offset "$A"
++$TMUX2 scroll-column -t main -l || exit 1
++check '0+80 81+39 121+39 161+39 ' panes
++check 80 offset "$A"
++
++# Floating a column's only pane removes the column; tiling it again puts
++# it back at the default width.
++$TMUX2 break-pane -W -s main:.1 || exit 1
++check 160 $TMUX2 display -t main -p '#{window_width}'
++$TMUX2 join-pane -s main:.1 -t main:.1 || exit 1
++check '0+80 81+39 121+39 161+39 ' panes
++
++# A split percentage includes the border, as for the options.
++$TMUX2 split -h -t main:.0 -l 50% 'exec cat' || exit 1
++check '0+80 81+39 121+39 161+39 201+39 ' panes
++$TMUX2 kill-pane -t main:.1 || exit 1
++check '0+80 81+39 121+39 161+39 ' panes
++
++# A zoomed pane is as wide as the view, follows the view's width, and the
++# strip is left alone.
++$TMUX2 set -g @resized 0 \; set-hook -g window-resized 'set -g @resized 1' ||
++    exit 1
++$TMUX2 resize-pane -t main:.1 -Z || exit 1
++check '1 80 200' $TMUX2 display -t main:.1 -p \
++    '#{window_zoomed_flag} #{pane_width} #{window_width}'
++$TMUX2 set -g status-left 'zoomed' || exit 1
++wait_for_text zoomed $TMUX capture-pane -p -t a || exit 1
++check '1 200' $TMUX2 display -t main -p '#{window_zoomed_flag} #{window_width}'
++check 0 $TMUX2 show -gv @resized
++$TMUX resize-window -t a -x 70 || exit 1
++check '1 70 200' $TMUX2 display -t main:.1 -p \
++    '#{window_zoomed_flag} #{pane_width} #{window_width}'
++$TMUX resize-window -t a -x 80 || exit 1
++check '1 80 200' $TMUX2 display -t main:.1 -p \
++    '#{window_zoomed_flag} #{pane_width} #{window_width}'
++$TMUX2 resize-pane -t main:.1 -Z || exit 1
++check '0+80 81+39 121+39 161+39 ' panes
++
++# The hook does fire when the strip changes.
++$TMUX2 resize-pane -t main:.1 -R 1 || exit 1
++check 1 $TMUX2 show -gv @resized
++$TMUX2 resize-pane -t main:.1 -L 1 || exit 1
++check '0+80 81+39 121+39 161+39 ' panes
++
++# A new floating pane appears in the client's view.
++$TMUX2 select-pane -t main:.3 || exit 1
++check 120 offset "$A"
++$TMUX2 new-pane -t main 'exec cat' || exit 1
++check '1 124' $TMUX2 display -t main -p '#{pane_floating_flag} #{pane_left}'
++check 120 offset "$A"
++$TMUX2 kill-pane -t main || exit 1
++
++# Without the option, the window is the client's width again.
++$TMUX2 set -g scroll-layout off || exit 1
++check 80 $TMUX2 display -t main -p '#{window_width}'
++check 0 offset "$A"
++
++exit 0
+diff --git a/resize.c b/resize.c
+index 40b787d..77c3eff 100644
+--- a/resize.c
++++ b/resize.c
+@@ -60,6 +60,10 @@ resize_window(struct window *w, u_int sx, u_int sy, int xpixel, int ypixel)
+ 	if (zwp != NULL)
+ 		window_unzoom(w, 1);
+
++	/* The scroll layout decides the width, the clients only the height. */
++	if (layout_scroll_active(w))
++		sx = layout_scroll_width(w);
++
+ 	/* Resize the layout first. */
+ 	layout_resize(w, sx, sy);
+
+@@ -386,6 +390,15 @@ recalculate_size(struct window *w, int now)
+ 	/* Look for a suitable client and get the new size. */
+ 	changed = clients_calculate_size(type, current, NULL, NULL, w,
+ 	    recalculate_size_skip_client, &sx, &sy, &xpixel, &ypixel);
++	if (changed) {
++		w->scroll_vsx = sx;
++		if (layout_scroll_active(w)) {
++			/* The view may change without the strip changing. */
++			if ((w->flags & WINDOW_ZOOMED) && layout_scroll_zoom(w))
++				server_redraw_window(w);
++			sx = layout_scroll_width(w);
++		}
++	}
+ 	if (xpixel == 0)
+ 		xpixel = DEFAULT_XPIXEL;
+ 	if (ypixel == 0)
+diff --git a/server-client.c b/server-client.c
+index 1ef0869..10a5dc1 100644
+--- a/server-client.c
++++ b/server-client.c
+@@ -524,6 +524,7 @@ server_client_lost(struct client *c)
+ 	free(c->message_string);
+ 	if (event_initialized(&c->message_timer))
+ 		evtimer_del(&c->message_timer);
++	layout_scroll_stop(c);
+ 	prompt_free(c->prompt);
+
+ 	format_lost_client(c);
+@@ -1519,6 +1520,12 @@ have_event:
+ 		c->tty.mouse_drag_release = NULL;
+ 		c->tty.mouse_scrolling_flag = 0;
+
++		/* The scroll layout view was held during the drag. */
++		if (c->session != NULL &&
++		    c->session->curw != NULL &&
++		    layout_scroll_active(c->session->curw->window))
++			tty_update_client_offset(c);
++
+ 		/*
+ 		 * End a mouse drag by passing a MouseDragEnd key corresponding
+ 		 * to the button that started the drag.
+@@ -2387,11 +2394,15 @@ server_client_check_window_resize(struct window *w)
+ 	if (~w->flags & WINDOW_RESIZE)
+ 		return;
+
++	/*
++	 * The scroll layout's width does not depend on the clients, so it is
++	 * applied even if the window is not visible.
++	 */
+ 	TAILQ_FOREACH(wl, &w->winlinks, wentry) {
+ 		if (wl->session->attached != 0 && wl->session->curw == wl)
+ 			break;
+ 	}
+-	if (wl == NULL)
++	if (wl == NULL && !layout_scroll_active(w))
+ 		return;
+
+ 	log_debug("%s: resizing window @%u", __func__, w->id);
+@@ -2585,8 +2596,8 @@ server_client_prompt_cursor(struct client *c, struct window_pane *wp, int *mode,
+ 	*cx = px - ox;
+ 	*cy = py - oy;
+
+-	r = window_visible_ranges(wp, *cx, *cy, 1, NULL);
+-	if (window_position_is_visible(r, *cx)) {
++	r = window_visible_ranges(wp, px, py, 1, NULL);
++	if (window_position_is_visible(r, px)) {
+ 		if (status_at_line(c) == 0)
+ 			*cy += status_line_size(c);
+ 		if (status_side_at_column(c) == 0)
+@@ -2696,8 +2707,10 @@ server_client_reset_state(struct client *c)
+ 				cx = wp->xoff + (int)px - (int)ox;
+ 				cy = wp->yoff + (int)s->cy - (int)oy;
+
+-				r = window_visible_ranges(wp, cx, cy, 1, NULL);
+-				if (!window_position_is_visible(r, cx))
++				/* Visible ranges are in window coordinates. */
++				r = window_visible_ranges(wp, cx + ox, cy + oy,
++				    1, NULL);
++				if (!window_position_is_visible(r, cx + ox))
+ 					cursor = 0;
+
+ 				if (window_pane_scrollbar_overlay_visible(wp)) {
+diff --git a/tmux.1 b/tmux.1
+index 1a0749c..3254215 100644
+--- a/tmux.1
++++ b/tmux.1
+@@ -2854,6 +2854,76 @@ automatically adjusts the size of the layout for the current window size.
+ Note that a layout cannot be applied to a window with more panes than that
+ from which the layout was originally defined.
+ .Pp
++With the
++.Ic scroll\-layout
++window option, the panes of a window are instead laid out as columns on a strip
++which may be wider than the client.
++Each column keeps its own width and may hold panes split above and below each
++other.
++The window is as wide as the strip and each client shows part of it, moving its
++view as little as needed to show the whole column of the active pane (or
++centring it with
++.Ic scroll\-layout\-centre ) .
++Clients of different widths each have their own view.
++In this layout:
++.Bl -bullet
++.It
++.Ic split\-window
++.Fl h
++adds a new column after the pane's column (before it with
++.Fl b ,
++or at the end or start of the strip with
++.Fl f ) ;
++its width is the
++.Fl l
++size or
++.Ic scroll\-layout\-default\-width .
++.Ic split\-window
++.Fl fv
++spans the pane's column rather than the window.
++.It
++Killing the last pane in a column removes the column and the strip becomes
++narrower.
++.It
++Resizing a column with
++.Ic resize\-pane
++.Fl L ,
++.Fl R
++or
++.Fl x ,
++or by dragging its right border with the mouse, changes only that column and
++the width of the strip.
++.It
++A zoomed pane is as wide as the view, not the strip.
++.It
++Floating panes stay where they are on the strip and scroll with it; a new
++floating pane is sized from the view and placed in the view of the client which
++created it.
++.It
++Percentages of the width are of the view: the width the window would have
++without the scroll layout (see
++.Ic window\-size ) .
++A percentage includes one border, so that
++.Ar n
++columns of 100/\fIn\fP% fill the view.
++.It
++.Ic select\-layout
++lays out the panes across the whole strip.
++.El
++.Pp
++Turning
++.Ic scroll\-layout
++off fits the columns back into the window.
++The
++.Ic scroll\-column
++command moves between columns.
++The
++.Ic refresh\-client
++.Fl L
++and
++.Fl R
++flags move a client's view until the active pane or its column next changes.
++.Pp
+ Commands related to windows and panes are as follows:
+ .Bl -tag -width Ds
+ .Tg breakp
+@@ -4198,6 +4268,43 @@ lower) with
+ or downward (numerically higher).
+ .Fl Z
+ keeps the window zoomed if it was zoomed.
++.It Xo Ic scroll\-column
++.Op Fl cLlRrWw
++.Op Fl t Ar target\-pane
++.Xc
++Move between or change the columns of a window with the
++.Ic scroll\-layout
++option.
++.Fl L
++and
++.Fl R
++make the most recently active pane in the column to the left or right of
++.Ar target\-pane
++the active pane.
++.Fl l
++and
++.Fl r
++swap the column of
++.Ar target\-pane
++with the column to its left or right.
++.Fl c
++centres the active column in the target client's view (or the view of every
++client showing the window if there is no target client).
++.Fl w
++sets the column to the next width in
++.Ic scroll\-layout\-widths
++wider than it, or the first;
++.Fl W
++to the last narrower than it, or the last.
++For example, to use the arrow keys with the Alt key:
++.Bd -literal -offset indent
++bind \-n M\-Left scroll\-column \-L
++bind \-n M\-Right scroll\-column \-R
++bind \-n M\-S\-Left scroll\-column \-l
++bind \-n M\-S\-Right scroll\-column \-r
++bind C scroll\-column \-c
++bind W scroll\-column \-w
++.Ed
+ .Tg selectl
+ .It Xo Ic select\-layout
+ .Op Fl Enop
+@@ -6766,6 +6873,39 @@ Set the text shown at the bottom of exited panes when
+ .Ic remain\-on\-exit
+ is enabled.
+ .Pp
++.It Xo Ic scroll\-layout
++.Op Cm on | off
++.Xc
++Lay out the panes as columns on a strip which may be wider than the client; see
++.Sx WINDOWS AND PANES .
++.Pp
++.It Ic scroll\-layout\-animate Ar time
++Move a client's view of a scroll layout over
++.Ar time
++milliseconds, drawing at most about 60 frames a second.
++The default of zero moves the view at once.
++.Pp
++.It Xo Ic scroll\-layout\-centre
++.Op Cm on | off
++.Xc
++Centre the active column in the view rather than moving the view as little as
++needed to show it.
++.Pp
++.It Ic scroll\-layout\-default\-width Ar width
++Set the width of a new column, either in cells or as a percentage of the view
++such as
++.Ql 50% .
++.Pp
++.It Ic scroll\-layout\-widths Ar widths
++Set the comma-separated widths used by
++.Ic scroll\-column
++.Fl w
++and
++.Fl W ,
++each in cells or as a percentage of the view.
++The default is
++.Ql 33%,50%,67% .
++.Pp
+ .It Xo Ic scroll\-on\-clear
+ .Op Cm on | off
+ .Xc
+@@ -7920,6 +8060,9 @@ The following variables are available, where appropriate:
+ .It Li "prev_window_index" Ta "" Ta "Index of previous window in W: loop"
+ .It Li "rectangle_toggle" Ta "" Ta "1 if rectangle selection is activated"
+ .It Li "refresh_active" Ta "" Ta "1 if copy mode refresh is active"
++.It Li "scroll_layout_left" Ta "" Ta "Columns of scroll layout not fully shown on the left"
++.It Li "scroll_layout_offset" Ta "" Ta "Offset of client view of scroll layout"
++.It Li "scroll_layout_right" Ta "" Ta "Columns of scroll layout not fully shown on the right"
+ .It Li "scroll_position" Ta "" Ta "Scroll position in copy mode"
+ .It Li "scroll_region_lower" Ta "" Ta "Bottom of scroll region in pane"
+ .It Li "scroll_region_upper" Ta "" Ta "Top of scroll region in pane"
+diff --git a/tmux.h b/tmux.h
+index a339ebd..2bac9b7 100644
+--- a/tmux.h
++++ b/tmux.h
+@@ -1595,6 +1595,8 @@ struct window {
+ 	u_int			 new_xpixel;
+ 	u_int			 new_ypixel;
+
++	u_int			 scroll_vsx;
++
+ 	uint64_t		 redraw_scene_generation;
+
+ 	struct redraw_damages	 damage;
+@@ -2410,6 +2412,24 @@ struct prompt_draw_data {
+ 	u_int			 prompt_line;
+ };
+
++/* Client view of a window in scroll layout. */
++struct client_scroll {
++	void			*window;
++	u_int			 ox;
++	u_int			 pane;
++	u_int			 cx;
++	u_int			 csx;
++	u_int			 sx;
++	u_int			 wsx;
++	int			 centre;
++
++	struct event		 timer;
++	void			*anim_window;
++	u_int			 from;
++	u_int			 to;
++	uint64_t		 start;
++};
++
+ /* Client connection. */
+ struct client {
+ 	const char		*name;
+@@ -2564,6 +2584,8 @@ struct client {
+ 	u_int			 pan_ox;
+ 	u_int			 pan_oy;
+
++	struct client_scroll	 scroll;
++
+ 	struct client_files	 files;
+ 	u_int			 source_file_depth;
+
+@@ -4115,6 +4137,8 @@ void		 layout_make_leaf(struct layout_cell *, struct window_pane *);
+ void		 layout_make_node(struct layout_cell *, enum layout_type);
+ int		 layout_cell_is_tiled(struct layout_cell *);
+ int		 layout_cell_has_tiled_child(struct layout_cell *);
++u_int		 layout_cell_tree_minimum(struct window *, struct layout_cell *,
++		     struct layout_cell *, enum layout_type);
+ int		 layout_add_horizontal_border(struct layout_cell *,
+ 		     struct layout_cell *, int);
+ struct layout_cell *layout_fit(struct window *, int *);
+@@ -4169,6 +4193,35 @@ int		 layout_split_floating_cell(struct layout_cell *,
+ int		 layout_remove_tile(struct window *, struct layout_cell *);
+ int		 layout_insert_tile(struct window *, struct layout_cell *);
+
++/* layout-scroll.c */
++int		 layout_scroll_active(struct window *);
++u_int		 layout_scroll_width(struct window *);
++u_int		 layout_scroll_view_width(struct window *);
++u_int		 layout_scroll_client_offset(struct client *, struct window *);
++void		 layout_scroll_fit(struct window *);
++int		 layout_scroll_is_column(struct window *, struct layout_cell *);
++struct layout_cell *layout_scroll_column(struct window *,
++		     struct layout_cell *);
++struct layout_cell *layout_scroll_split(struct window_pane *, int, int);
++int		 layout_scroll_insert_column(struct window *,
++		     struct layout_cell *);
++void		 layout_scroll_resize_column(struct window *,
++		     struct layout_cell *, int);
++int		 layout_scroll_set_width(struct window *, struct layout_cell *,
++		     u_int);
++int		 layout_scroll_cycle_width(struct window *, struct layout_cell *,
++		     int);
++int		 layout_scroll_move_column(struct window *, struct layout_cell *,
++		     int);
++struct window_pane *layout_scroll_neighbour_pane(struct window *,
++		     struct window_pane *, int);
++int		 layout_scroll_zoom(struct window *);
++u_int		 layout_scroll_offset(struct client *, struct window *, u_int);
++u_int		 layout_scroll_animate(struct client *, u_int, u_int);
++void		 layout_scroll_stop(struct client *);
++void		 layout_scroll_centre(struct client *);
++void		 layout_scroll_hidden(struct client *, u_int *, u_int *);
++
+ /* layout-custom.c */
+ #define LAYOUT_CUSTOM_OLD_FORMAT 0x1
+ char		*layout_dump(struct window *, struct layout_cell *, int);
+diff --git a/tty.c b/tty.c
+index 6baf7c0..b68e12e 100644
+--- a/tty.c
++++ b/tty.c
+@@ -1152,6 +1152,8 @@ tty_window_offset1(struct tty *tty, u_int *ox, u_int *oy, u_int *sx, u_int *sy)
+ 		*sx = w->sx;
+ 		*sy = w->sy;
+
++		if (layout_scroll_active(w))
++			layout_scroll_offset(c, w, tty->sx - side);
+ 		c->pan_window = NULL;
+ 		return (0);
+ 	}
+@@ -1170,6 +1172,8 @@ tty_window_offset1(struct tty *tty, u_int *ox, u_int *oy, u_int *sx, u_int *sy)
+ 		else if (c->pan_oy + *sy > w->sy)
+ 			c->pan_oy = w->sy - *sy;
+ 		*oy = c->pan_oy;
++		if (layout_scroll_active(w))
++			*ox = layout_scroll_offset(c, w, *sx);
+ 		return (1);
+ 	}
+
+@@ -1194,6 +1198,8 @@ tty_window_offset1(struct tty *tty, u_int *ox, u_int *oy, u_int *sx, u_int *sy)
+ 		else
+ 			*oy = cy - *sy + 1;
+ 	}
++	if (layout_scroll_active(w))
++		*ox = layout_scroll_offset(c, w, *sx);
+
+ 	c->pan_window = NULL;
+ 	return (1);
+@@ -1223,6 +1229,7 @@ tty_update_client_offset(struct client *c)
+ 		return;
+
+ 	c->tty.oflag = tty_window_offset1(&c->tty, &ox, &oy, &sx, &sy);
++	ox = layout_scroll_animate(c, ox, sx);
+ 	if (ox == c->tty.oox &&
+ 	    oy == c->tty.ooy &&
+ 	    sx == c->tty.osx &&
+diff --git a/window.c b/window.c
+index 08816fb..e9e290e 100644
+--- a/window.c
++++ b/window.c
+@@ -433,6 +433,7 @@ window_create(u_int sx, u_int sy, u_int xpixel, u_int ypixel)
+ 	w->sy = sy;
+ 	w->manual_sx = sx;
+ 	w->manual_sy = sy;
++	w->scroll_vsx = sx;
+ 	w->xpixel = xpixel;
+ 	w->ypixel = ypixel;
+
+@@ -1031,6 +1032,7 @@ window_zoom(struct window_pane *wp)
+
+ 	w->saved_layout_root = w->layout_root;
+ 	layout_init(w, wp);
++	layout_scroll_zoom(w);
+ 	TAILQ_FOREACH(wp1, &w->panes, entry) {
+ 		lc = wp1->saved_layout_cell;
+ 		if (wp1 == wp ||
