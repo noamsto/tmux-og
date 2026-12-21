@@ -20,3 +20,6 @@ wt-explorer/wt-explorer
 .ripgreprc
 .mcp.json
 .Trash-1000/
+
+# Throwaway downloads from hands-on tool trials
+artifacts-trial/
