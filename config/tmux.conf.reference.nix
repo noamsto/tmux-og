@@ -1819,7 +1819,7 @@
     # window_name keeps the plain PR number (no color codes) so choose-tree
     # pickers still show which window owns which PR. Same segment order as the
     # status tabs: name, icons, PR last.
-    set -g automatic-rename-format "#{?#{@window_label_short},#{@window_label_short},#{b:pane_current_path}} #{@window_icon_display}#{@window_pr_plain}"
+    set -g automatic-rename-format "#{?#{@window_label_short},#{@window_label_short},#{b:pane_current_path}} #{@window_icon_name}#{@window_pr_plain}"
 
     # tmux-fingers (smart copy) — hint colors set dynamically by tmux-apply-theme-colors
     set -g @fingers-pattern-0 "[A-Z]{2,}-[0-9]+"

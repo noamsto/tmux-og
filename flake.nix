@@ -2793,6 +2793,9 @@
                 # tmux: drives a private, config-less server (like reflow-fanout-tests);
                 # git: builds a real repo so unseeded @branch seeding has a cwd.
                 # bash: copied to a binary named `claude` so pane_current_command is literal.
+                # $'\u....' in the test file is decoded when bash parses it.
+                LANG = "C.UTF-8";
+                LC_ALL = "C.UTF-8";
                 nativeBuildInputs = [pkgs.bats pkgs.coreutils pkgs.gnused pkgs.git pkgs.tmux pkgs.bash];
               } ''
                 cp -r ${scriptsSrc coreScripts} scripts
@@ -2811,6 +2814,21 @@
                 cp -r ${scriptsSrc coreScripts} scripts
                 cp -r ${testsSrc ["update-icons-dispatcher.bats"]} tests
                 bats tests/update-icons-dispatcher.bats
+                touch $out
+              '';
+
+            # #1569: folder and process decoration of windows with no agent, on a
+            # private server (like update-icons-all-windows-tests).
+            window-decoration-tests =
+              pkgs.runCommand "window-decoration-tests" {
+                # $'\u....' in the test file is decoded when bash parses it.
+                LANG = "C.UTF-8";
+                LC_ALL = "C.UTF-8";
+                nativeBuildInputs = [pkgs.bats pkgs.coreutils pkgs.gnused pkgs.git pkgs.tmux pkgs.bash];
+              } ''
+                cp -r ${scriptsSrc coreScripts} scripts
+                cp -r ${testsSrc ["window-decoration.bats"]} tests
+                bats tests/window-decoration.bats
                 touch $out
               '';
 

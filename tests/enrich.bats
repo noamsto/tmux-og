@@ -264,6 +264,18 @@ _unescape_tsv() {
 	[ "$REPLY" = "feature/fix-login" ]
 }
 
+@test "build_window_label: home shows as ~ and the root as /" {
+	HOME=/home/u build_window_label short "" "" "" "" "" "" /home/u
+	[ "$REPLY_REST" = "~" ]
+	build_window_label long "" "" "" "" "" main /
+	[ "$REPLY_REST" = "/" ]
+}
+
+@test "build_window_label: an empty HOME does not turn an empty path into ~" {
+	HOME="" build_window_label short "" "" "" "" "" "" ""
+	[ "$REPLY_REST" = "" ]
+}
+
 @test "build_window_label: no branch falls back to dir basename" {
 	build_window_label long "" "" "" "" "" "" /home/noams/proj
 	[ "$REPLY" = "proj" ]

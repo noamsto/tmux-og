@@ -87,6 +87,129 @@ build_proc_icons() {
 	done
 }
 
+# Decoration for windows with no coding agent. A process kind picks the icon
+# colour; names not listed here keep the default foreground.
+declare -A PROC_KIND=(
+	["vi"]=editor ["vim"]=editor ["nvim"]=editor ["emacs"]=editor ["hx"]=editor ["lvim"]=editor ["nano"]=editor
+	["ssh"]=remote ["scp"]=remote ["mosh"]=remote ["mosh-client"]=remote
+	["cargo"]=build ["make"]=build ["gmake"]=build ["just"]=build ["cmake"]=build ["ninja"]=build
+	["gradle"]=build ["bazel"]=build ["gcc"]=build ["rustc"]=build ["nix"]=build ["nh"]=build
+	["python"]=repl ["python3"]=repl ["Python"]=repl ["node"]=repl ["irb"]=repl ["ipython"]=repl ["ghci"]=repl
+	["iex"]=repl ["lua"]=repl ["ruby"]=repl ["deno"]=repl ["psql"]=repl ["mysql"]=repl ["sqlite"]=repl
+	["sqlite3"]=repl ["redis"]=repl ["mongo"]=repl
+	["git"]=vcs ["gh"]=vcs ["lazygit"]=vcs ["lazyjj"]=vcs ["gitui"]=vcs ["jj"]=vcs ["tig"]=vcs
+)
+# A shell is the idle state of a pane, so it never gets the generic process glyph.
+IDLE_SHELLS=" sh bash dash zsh fish nu tcsh csh ksh mksh "
+CTX_ICON_PROC=$'\xef\x80\x93'   # nerd: nf-fa-cog (U+F013)
+CTX_ICON_DIR=$'\xef\x81\xbb'    # nerd: nf-fa-folder (U+F07B)
+CTX_ICON_GIT=$'\xee\x9c\xa5'    # nerd: nf-dev-git_branch (U+E725)
+CTX_ICON_GITHUB=$'\xef\x82\x9b' # nerd: nf-fa-github (U+F09B)
+declare -A CTX_CACHE=()
+
+# folder_context PATH
+# Sets REPLY to github (a git checkout whose origin is on github.com), git or
+# dir. Reads .git and its config directly: it runs on the status tick, where a
+# git fork per window is too much.
+folder_context() {
+	local d="$1" gitdir common line origin=0
+	REPLY=dir
+	[[ $d == /* ]] || return 0
+	while [[ ! -e $d/.git ]]; do
+		[[ $d == / ]] && return 0
+		d="${d%/*}"
+		d="${d:-/}"
+	done
+	if [[ -d $d/.git ]]; then
+		gitdir="$d/.git"
+	else
+		# Linked worktree or submodule: .git is a "gitdir: <path>" file.
+		[[ -f $d/.git ]] || return 0
+		IFS= read -r -n 4096 line <"$d/.git" || [[ -n $line ]] || return 0
+		[[ $line == "gitdir: "* ]] || return 0
+		gitdir="${line#gitdir: }"
+		[[ $gitdir == /* ]] || gitdir="$d/$gitdir"
+	fi
+	REPLY=git
+	common="$gitdir"
+	if [[ -f $gitdir/commondir ]]; then
+		IFS= read -r -n 4096 line <"$gitdir/commondir" || [[ -n $line ]] || return 0
+		[[ $line == /* ]] && common="$line" || common="$gitdir/$line"
+	fi
+	[[ -f $common/config ]] || return 0
+	while read -r line || [[ -n $line ]]; do
+		if [[ $line == "["* ]]; then
+			origin=0
+			[[ $line == '[remote "origin"]'* ]] && origin=1
+		elif ((origin)) && [[ $line =~ ^url[[:space:]]*=.*(@|//)github\.com[:/] ]]; then
+			REPLY=github
+			return 0
+		fi
+	done <"$common/config"
+}
+
+# _decor_add ICON COLOR — appends one icon to REPLY/REPLY_PLAIN/REPLY_DW.
+_decor_add() {
+	if [[ -n $2 ]]; then
+		REPLY+="#[fg=$2]$1#[fg=default] "
+	else
+		REPLY+="$1 "
+	fi
+	REPLY_PLAIN+="$1 "
+	_icon_cell_width "$1"
+	((REPLY_DW += _ICW + 1))
+}
+
+# decorate_window_icons "proc1 proc2 ..." MAX_COUNT PATH
+# build_proc_icons for a window with no coding agent: icons are tinted by
+# process kind, a long-running process with no icon gets a generic one, and a
+# window running only shells shows what its folder is. Colours are lib-claude's
+# H_* (setup_claude_colors must have run). Sets REPLY, REPLY_PLAIN (the same
+# icons without colour codes, for window_name) and REPLY_DW.
+decorate_window_icons() {
+	local procs="$1" max="$2" path="$3" proc icon color count=0
+	local -A written=()
+	REPLY=""
+	REPLY_PLAIN=""
+	REPLY_DW=0
+	# shellcheck disable=SC2086  # intentional word splitting
+	for proc in $procs; do
+		((count >= max)) && break
+		[[ $proc == .*-wrapped ]] && proc="${proc#.}" && proc="${proc%-wrapped}"
+		[[ $proc == agent-host-* ]] && proc="agent-host"
+		icon="${ICON_MAP[$proc]:-$FALLBACK_ICON}"
+		color=""
+		case "${PROC_KIND[$proc]:-}" in
+		editor) color="$H_D" ;;
+		remote) color="$H_K" ;;
+		build) color="$H_DN" ;;
+		repl) color="$H_P" ;;
+		vcs) color="$H_W" ;;
+		esac
+		if [[ -z $icon ]]; then
+			[[ $IDLE_SHELLS == *" $proc "* ]] && continue
+			icon="$CTX_ICON_PROC"
+			color="${color:-$H_I}"
+		fi
+		[[ -n ${written[$icon]:-} ]] && continue
+		written[$icon]=1
+		_decor_add "$icon" "$color"
+		((count++)) || true
+	done
+	((count == 0)) && [[ -n $path ]] || return 0
+	if [[ -z ${CTX_CACHE[$path]:-} ]]; then
+		local out="$REPLY"
+		folder_context "$path"
+		CTX_CACHE[$path]="$REPLY"
+		REPLY="$out"
+	fi
+	case "${CTX_CACHE[$path]}" in
+	github) _decor_add "$CTX_ICON_GITHUB" "$H_SB" ;;
+	git) _decor_add "$CTX_ICON_GIT" "$H_W" ;;
+	*) _decor_add "$CTX_ICON_DIR" "$H_I" ;;
+	esac
+}
+
 # Task runners run their recipes in their own process group, so tmux's
 # pane_current_command reports the runner for the whole recipe.
 # resolve_runner_child swaps it for the command the runner is executing.

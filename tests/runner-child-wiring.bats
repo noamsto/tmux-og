@@ -63,7 +63,7 @@ wait_cmd() {
 	return 1
 }
 
-display_of() { tmux show -wv -t "$WIN" @window_icon_display 2>/dev/null || true; }
+display_of() { tmux show -wv -t "$WIN" @window_icon_display 2>/dev/null | sed 's/#\[[^]]*\]//g' || true; }
 
 @test "no runner pane: update-icons reads no process table" {
 	run bash "$TDIR/update-icons.sh" S
