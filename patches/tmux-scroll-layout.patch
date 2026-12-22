@@ -2,7 +2,7 @@ Add a niri-style scroll layout: columns on a strip wider than the client.
 
 Carried from noamsto/tmux PR #31 (feat/26-niri-style-scrolling-column-layout-
 with) as the net change over fork base upstream-master (469c8601), rebased
-onto the pinned upstream rev (9c427b7d) with tmux-display-popup-control-client,
+onto the pinned upstream rev (e7ca7fb1) with tmux-display-popup-control-client,
 tmux-bidi-fribidi and tmux-bidi-layout-cells already applied:
 
 - Window option scroll-layout (off by default) lays panes out as columns on a
@@ -16,17 +16,22 @@ tmux-bidi-fribidi and tmux-bidi-layout-cells already applied:
 - server-client: checks cursor visibility in window coordinates when panned.
 - Includes regress/scroll-layout.sh and regress/cursor-pan-offset.sh.
 
-Applied cleanly on top of 9c427b7d + the two bidi patches with no merge
-conflicts. Local hardening fixes applied on top of PR #31 (to upstream back):
+Upstream rewrote floating pane tiling and split cell selection before
+e7ca7fb1, so the layout.c hooks follow it: a column tiled again gets the
+default width (join-pane reports when the strip is full), a full size split
+takes the column in layout_get_tiled_cell, and layout_grow_cell widens only the
+column rather than borrowing from its neighbours.
+
+Local hardening fixes applied on top of PR #31 (to upstream back):
 - Guard WINDOW_MAXIMUM bounds after min clamping in layout_scroll_split,
-  layout_scroll_insert_column (propagating -1 in layout_insert_tile), and
+  layout_scroll_insert_column (propagating -1 in layout_insert_tiled_cell), and
   layout_scroll_set_width, avoiding unsigned underflow.
 - Avoid signed negation UB on INT_MIN in layout_scroll_resize_column.
 - Guard layout_scroll_animate and layout_scroll_timer on c->tty.oflag and
   layout_scroll_active(w) so shrinking to fit the view stops animation cleanly.
 
 diff --git a/Makefile.am b/Makefile.am
-index 082b27a..1dbf165 100644
+index 082b27a1..1dbf1659 100644
 --- a/Makefile.am
 +++ b/Makefile.am
 @@ -146,6 +146,7 @@ dist_tmux_SOURCES = \
@@ -45,9 +50,25 @@ index 082b27a..1dbf165 100644
  	layout-set.c \
  	layout.c \
  	log.c \
+diff --git a/cmd-join-pane.c b/cmd-join-pane.c
+index 544805b6..5a910a1f 100644
+--- a/cmd-join-pane.c
++++ b/cmd-join-pane.c
+@@ -413,7 +413,10 @@ cmd_join_pane_tile(struct cmdq_item *item, struct args *args, struct window *w,
+
+ 	memcpy(&lc->fg, &lc->g, sizeof lc->fg);
+
+-	layout_insert_tiled_cell(w, lc);
++	if (layout_insert_tiled_cell(w, lc) != 0) {
++		cmdq_error(item, "no space for a new pane");
++		return (CMD_RETURN_ERROR);
++	}
+
+ 	TAILQ_REMOVE(&w->z_index, wp, zentry);
+ 	TAILQ_INSERT_TAIL(&w->z_index, wp, zentry);
 diff --git a/cmd-scroll-column.c b/cmd-scroll-column.c
 new file mode 100644
-index 0000000..da69ee6
+index 00000000..eaac2ddd
 --- /dev/null
 +++ b/cmd-scroll-column.c
 @@ -0,0 +1,115 @@
@@ -143,7 +164,7 @@ index 0000000..da69ee6
 +	if (args_has(args, 'L') || args_has(args, 'R')) {
 +		new_wp = layout_scroll_neighbour_pane(w, wp, args_has(args, 'R'));
 +		if (new_wp != NULL && new_wp != w->active) {
-+			window_redraw_active_switch(w, new_wp);
++			window_redraw_active_switch(w, new_wp, 1);
 +			if (window_set_active_pane(w, new_wp, 1))
 +				cmd_find_from_winlink_pane(current, wl, new_wp, 0);
 +		}
@@ -167,7 +188,7 @@ index 0000000..da69ee6
 +	return (CMD_RETURN_NORMAL);
 +}
 diff --git a/cmd.c b/cmd.c
-index ac330bb..dc52345 100644
+index ac330bbe..dc52345b 100644
 --- a/cmd.c
 +++ b/cmd.c
 @@ -90,6 +90,7 @@ extern const struct cmd_entry cmd_respawn_window_entry;
@@ -187,10 +208,10 @@ index ac330bb..dc52345 100644
  	&cmd_select_pane_entry,
  	&cmd_select_window_entry,
 diff --git a/format.c b/format.c
-index 90257c0..cf9d7a0 100644
+index 18fcfcc9..04cbaa35 100644
 --- a/format.c
 +++ b/format.c
-@@ -2937,6 +2937,46 @@ format_cb_pane_zoomed_flag(struct format_tree *ft)
+@@ -2964,6 +2964,46 @@ format_cb_pane_zoomed_flag(struct format_tree *ft)
  	return (NULL);
  }
 
@@ -237,7 +258,7 @@ index 90257c0..cf9d7a0 100644
  /* Callback for scroll_region_lower. */
  static void *
  format_cb_scroll_region_lower(struct format_tree *ft)
-@@ -4146,6 +4186,15 @@ static const struct format_table_entry format_table[] = {
+@@ -4182,6 +4222,15 @@ static const struct format_table_entry format_table[] = {
  	{ "pid", FORMAT_TABLE_STRING,
  	  format_cb_pid
  	},
@@ -255,7 +276,7 @@ index 90257c0..cf9d7a0 100644
  	},
 diff --git a/layout-scroll.c b/layout-scroll.c
 new file mode 100644
-index 0000000..99fb679
+index 00000000..99fb679c
 --- /dev/null
 +++ b/layout-scroll.c
 @@ -0,0 +1,703 @@
@@ -963,10 +984,10 @@ index 0000000..99fb679
 +	}
 +}
 diff --git a/layout.c b/layout.c
-index 97d36f2..529a6e1 100644
+index 84be9c92..ca5d248d 100644
 --- a/layout.c
 +++ b/layout.c
-@@ -486,7 +486,7 @@ layout_cell_minimum(struct window *w, struct layout_cell *lc,
+@@ -501,7 +501,7 @@ layout_cell_minimum(struct window *w, struct layout_cell *lc,
  }
 
  /* Minimum size of a cell including all its tiled children and separators. */
@@ -975,7 +996,7 @@ index 97d36f2..529a6e1 100644
  layout_cell_tree_minimum(struct window *w, struct layout_cell *lc,
      struct layout_cell *root, enum layout_type type)
  {
-@@ -1013,7 +1013,13 @@ layout_destroy_cell(struct window *w, struct layout_cell *lc,
+@@ -1046,7 +1046,13 @@ layout_destroy_cell(struct window *w, struct layout_cell *lc,
  	}
 
  	lcother = layout_cell_get_neighbour(lc);
@@ -990,7 +1011,7 @@ index 97d36f2..529a6e1 100644
  		if (lcparent->type == LAYOUT_LEFTRIGHT)
  			change = lc->g.sx + 1;
  		else
-@@ -1186,10 +1192,15 @@ layout_resize_pane_to(struct window_pane *wp, enum layout_type type,
+@@ -1222,10 +1228,15 @@ layout_resize_pane_to(struct window_pane *wp, enum layout_type type,
  		lc = lcparent;
  		lcparent = lc->parent;
  	}
@@ -1008,7 +1029,7 @@ index 97d36f2..529a6e1 100644
  	new_size += layout_separate_borders(w, w->layout_root, lc, type);
 
  	/* Work out the size adjustment. */
-@@ -1284,6 +1295,13 @@ layout_resize_layout(struct window *w, struct layout_cell *lc,
+@@ -1320,6 +1331,13 @@ layout_resize_layout(struct window *w, struct layout_cell *lc,
  {
  	int	needed, size;
 
@@ -1022,7 +1043,7 @@ index 97d36f2..529a6e1 100644
  	/* Grow or shrink the cell. */
  	needed = change;
  	while (needed != 0) {
-@@ -1319,6 +1337,12 @@ layout_resize_pane(struct window_pane *wp, enum layout_type type, int change,
+@@ -1355,6 +1373,12 @@ layout_resize_pane(struct window_pane *wp, enum layout_type type, int change,
  		lc = lcparent;
  		lcparent = lc->parent;
  	}
@@ -1035,7 +1056,7 @@ index 97d36f2..529a6e1 100644
  	if (lcparent == NULL)
  		return;
 
-@@ -1710,12 +1734,20 @@ layout_split_pane(struct window_pane *wp, enum layout_type type, int size,
+@@ -1752,6 +1776,11 @@ layout_split_pane(struct window *w, struct layout_cell *lc,
  	u_int			 new_size, saved_size, resize_first = 0;
  	int			 full_size = (flags & SPAWN_FULLSIZE);
  	int			 before = (flags & SPAWN_BEFORE);
@@ -1045,20 +1066,9 @@ index 97d36f2..529a6e1 100644
 +	if (scroll && type == LAYOUT_LEFTRIGHT)
 +		return (layout_scroll_split(wp, size, flags));
 
- 	/*
- 	 * If full_size is specified, add a new cell at the top of the window
--	 * layout. Otherwise, split the cell for the current pane.
-+	 * layout (or of the column for the scroll layout). Otherwise, split
-+	 * the cell for the current pane.
- 	 */
--	if (full_size)
-+	if (full_size && scroll)
-+		lc = layout_scroll_column(wp->window, wp->layout_cell);
-+	else if (full_size)
- 		lc = wp->window->layout_root;
- 	else
- 		lc = wp->layout_cell;
-@@ -1880,6 +1912,7 @@ layout_close_pane(struct window_pane *wp)
+ 	/* Copy the old cell size. */
+ 	sx = lc->g.sx;
+@@ -1924,6 +1953,7 @@ layout_close_pane(struct window_pane *wp)
  	if (w->layout_root != NULL) {
  		layout_fix_offsets(w);
  		layout_fix_panes(w, NULL);
@@ -1066,7 +1076,7 @@ index 97d36f2..529a6e1 100644
  	}
  	events_fire_window("window-layout-changed", w);
  }
-@@ -1992,7 +2025,8 @@ layout_get_tiled_cell(struct cmdq_item *item, struct args *args,
+@@ -2036,7 +2066,8 @@ layout_get_tiled_cell(struct cmdq_item *item, struct args *args,
  	struct layout_cell	*lc;
  	enum layout_type	 type = LAYOUT_TOPBOTTOM;
  	u_int			 curval;
@@ -1076,7 +1086,7 @@ index 97d36f2..529a6e1 100644
  	char			*error = NULL;
 
  	if (window_pane_is_floating(wp)) {
-@@ -2004,7 +2038,14 @@ layout_get_tiled_cell(struct cmdq_item *item, struct args *args,
+@@ -2048,7 +2079,14 @@ layout_get_tiled_cell(struct cmdq_item *item, struct args *args,
  		type = LAYOUT_LEFTRIGHT;
 
  	if (args_has(args, 'l') || args_has(args, 'p')) {
@@ -1092,7 +1102,7 @@ index 97d36f2..529a6e1 100644
  			if (type == LAYOUT_TOPBOTTOM)
  				curval = w->sy;
  			else
-@@ -2020,12 +2061,17 @@ layout_get_tiled_cell(struct cmdq_item *item, struct args *args,
+@@ -2064,12 +2102,17 @@ layout_get_tiled_cell(struct cmdq_item *item, struct args *args,
  	if (args_has(args, 'l')) {
  		size = args_percentage_and_expand(args, 'l', 0, INT_MAX, curval,
  		    item, &error);
@@ -1110,7 +1120,19 @@ index 97d36f2..529a6e1 100644
  	if (error != NULL) {
  		xasprintf(cause, "invalid tiled geometry %s", error);
  		free(error);
-@@ -2077,17 +2123,27 @@ layout_floating_args_parse(struct cmdq_item *item, struct args *args,
+@@ -2081,7 +2124,10 @@ layout_get_tiled_cell(struct cmdq_item *item, struct args *args,
+ 	else
+ 		window_push_zoom(w, 1, (flags & SPAWN_ZOOM));
+
+-	if (flags & SPAWN_FULLSIZE)
++	/* A full size split of the scroll layout fills the column. */
++	if ((flags & SPAWN_FULLSIZE) && layout_scroll_active(w))
++		lc = layout_scroll_column(w, wp->layout_cell);
++	else if (flags & SPAWN_FULLSIZE)
+ 		lc = w->layout_root;
+ 	else
+ 		lc = wp->layout_cell;
+@@ -2126,17 +2172,27 @@ layout_floating_args_parse(struct cmdq_item *item, struct args *args,
      enum pane_lines lines, struct window *w, struct layout_geometry *lg,
      char **cause)
  {
@@ -1141,7 +1163,7 @@ index 97d36f2..529a6e1 100644
  		if (error != NULL) {
  			xasprintf(cause, "position %s", error);
  			free(error);
-@@ -2108,8 +2164,9 @@ layout_floating_args_parse(struct cmdq_item *item, struct args *args,
+@@ -2157,8 +2213,9 @@ layout_floating_args_parse(struct cmdq_item *item, struct args *args,
  			sy -= 2;
  	}
  	if (args_has(args, 'X')) {
@@ -1153,7 +1175,7 @@ index 97d36f2..529a6e1 100644
  		if (error != NULL) {
  			xasprintf(cause, "position %s", error);
  			free(error);
-@@ -2139,10 +2196,11 @@ layout_floating_args_parse(struct cmdq_item *item, struct args *args,
+@@ -2188,10 +2245,11 @@ layout_floating_args_parse(struct cmdq_item *item, struct args *args,
  			else
  				pad = 0;
  			ox = w->last_new_pane_x + 4;
@@ -1166,7 +1188,7 @@ index 97d36f2..529a6e1 100644
  	} else if (args_has(args, 'X'))
  		if (lines != PANE_LINES_NONE)
  			ox += 1;
-@@ -2174,7 +2232,7 @@ layout_floating_args_parse(struct cmdq_item *item, struct args *args,
+@@ -2223,7 +2281,7 @@ layout_floating_args_parse(struct cmdq_item *item, struct args *args,
 
  	lg->sx = sx;
  	lg->sy = sy;
@@ -1175,49 +1197,128 @@ index 97d36f2..529a6e1 100644
  	lg->yoff = oy;
  	return (0);
  }
-@@ -2322,6 +2380,10 @@ layout_remove_tile(struct window *w, struct layout_cell *lc)
- 	if (lcneighbour == NULL) {
- 		if (lc->parent != NULL)
- 			layout_remove_tile(w, lc->parent);
+@@ -2371,6 +2429,10 @@ layout_remove_tiled_cell(struct window *w, struct layout_cell *lc)
+ 	if (neighbour == NULL) {
+ 		if (parent != NULL)
+ 			layout_remove_tiled_cell(w, parent);
 +	} else if (w != NULL && layout_scroll_is_column(w, lc)) {
 +		/* The strip loses the column rather than a neighbour growing. */
 +		w->layout_root->g.sx -= lc->g.sx + 1;
 +		layout_scroll_fit(w);
- 	} else if ((lcparent = lcneighbour->parent) != NULL) {
- 		type = lcparent->type;
- 		/*
-@@ -2354,6 +2416,7 @@ layout_insert_tile(struct window *w, struct layout_cell *lc)
- 	struct layout_cell	*lcneighbour, *lctiled, *lcparent;
- 	enum layout_type	 type;
- 	u_int			 size1, size2, saved_size;
-+	int			 scroll;
+ 	} else {
+ 		type = parent->type;
+ 		if (type == LAYOUT_TOPBOTTOM)
+@@ -2387,7 +2449,7 @@ layout_remove_tiled_cell(struct window *w, struct layout_cell *lc)
+ }
 
- 	if (lc == NULL)
- 		fatalx("layout cell cannot be null when tiling");
-@@ -2375,12 +2438,17 @@ layout_insert_tile(struct window *w, struct layout_cell *lc)
- 		 * This will become the only visible cell in the parent.
- 		 * Tile the parent, then set the child's 'split' size.
- 		 */
--		layout_insert_tile(w, lcparent);
-+		if (layout_insert_tile(w, lcparent) != 0)
+ /* Grow a tiled cell, borrowing from siblings before enlarging the window. */
+-static void
++static int
+ layout_grow_cell(struct window *w, struct layout_cell *lc,
+     enum layout_type type, u_int needed)
+ {
+@@ -2396,6 +2458,13 @@ layout_grow_cell(struct window *w, struct layout_cell *lc,
+ 	int			 change;
+
+ 	while (needed != 0) {
++		/* A column of the scroll layout grows alone. */
++		if (type == LAYOUT_LEFTRIGHT && layout_scroll_is_column(w, lc)) {
++			if (w->layout_root->g.sx + needed > WINDOW_MAXIMUM)
++				return (-1);
++			layout_scroll_set_width(w, lc, lc->g.sx + needed);
++			break;
++		}
+ 		if (parent == NULL) {
+ 			layout_resize_adjust(w, lc, type, needed);
+ 			window_resize(w, lc->g.sx, lc->g.sy, -1, -1);
+@@ -2410,14 +2479,16 @@ layout_grow_cell(struct window *w, struct layout_cell *lc,
+ 			}
+ 		}
+ 		before = layout_get_cell_size(lc, type);
+-		layout_grow_cell(w, parent, type, needed);
++		if (layout_grow_cell(w, parent, type, needed) != 0)
 +			return (-1);
- 		if (type == LAYOUT_LEFTRIGHT)
- 			size1 = lcparent->g.sx;
- 		else
- 			size1 = lcparent->g.sy;
- 		layout_resize_set_size(w, lc, type, size1);
+ 		after = layout_get_cell_size(lc, type);
+ 		needed -= after - before;
+ 	}
++	return (0);
+ }
+
+ /* Restore a tiled cell, or split its neighbour if the layout changed. */
+-static void
++static int
+ layout_restore_tiled_cell(struct window *w, struct layout_cell *lc)
+ {
+ 	struct layout_cell	*neighbour, *parent = lc->parent, *tiled;
+@@ -2425,26 +2496,34 @@ layout_restore_tiled_cell(struct window *w, struct layout_cell *lc)
+ 	enum layout_type	 type;
+ 	u_int			 size, available, other, old, minimum;
+ 	u_int			 generation = lc->generation;
+-	int			 changed = 0;
++	int			 changed = 0, scroll;
+
+ 	if (parent == NULL) {
+ 		lc->flags &= ~LAYOUT_CELL_FLOATING;
+ 		layout_set_size(lc, w->sx, w->sy, 0, 0);
+ 		saved->sx = UINT_MAX;
+-		return;
++		return (0);
+ 	}
+ 	type = parent->type;
+ 	if (saved->sx == UINT_MAX || lc->saved.generation != parent->generation)
+ 		changed = 1;
+ 	neighbour = layout_cell_get_neighbour(lc);
+ 	if (neighbour == NULL) {
+-		layout_restore_tiled_cell(w, parent);
++		if (layout_restore_tiled_cell(w, parent) != 0)
++			return (-1);
+ 		layout_set_size(lc, parent->g.sx, parent->g.sy, 0, 0);
 +	} else if ((scroll = layout_scroll_insert_column(w, lc)) != 0) {
 +		if (scroll < 0)
 +			return (-1);
 +		/* A new column of the scroll layout; the strip grows. */
++		changed = 1;
  	} else {
- 		/*
- 		 * If the neighbour is a node, a tiled child in the subtree of
+ 		tiled = layout_cell_get_first_tiled(neighbour);
+ 		while (!window_border_type_is_separate(w) &&
+-		    !layout_split_check_space(w, tiled->wp, neighbour, type))
+-			layout_grow_cell(w, neighbour, type, 1);
++		    !layout_split_check_space(w, tiled->wp, neighbour, type)) {
++			if (layout_grow_cell(w, neighbour, type, 1) != 0)
++				return (-1);
++		}
+ 		if (type == LAYOUT_LEFTRIGHT)
+ 			size = saved->sx;
+ 		else
+@@ -2485,18 +2564,21 @@ layout_restore_tiled_cell(struct window *w, struct layout_cell *lc)
+ 		parent->generation = lc->saved.previous;
+ 	}
+ 	saved->sx = UINT_MAX;
++	return (0);
+ }
+
+ /* Restore the tiled cell and grow the window if separate borders need room. */
+-void
++int
+ layout_insert_tiled_cell(struct window *w, struct layout_cell *lc)
+ {
+ 	struct layout_cell	*root;
+
+-	layout_restore_tiled_cell(w, lc);
++	if (layout_restore_tiled_cell(w, lc) != 0)
++		return (-1);
+ 	if (window_border_type_is_separate(w)) {
+ 		root = layout_fit(w, NULL);
+ 		if (root->g.sx > w->sx || root->g.sy > w->sy)
+ 			window_resize(w, root->g.sx, root->g.sy, -1, -1);
+ 	}
++	return (0);
+ }
 diff --git a/options-table.c b/options-table.c
-index bf7d632..d3e3594 100644
+index 7af00607..e4da6738 100644
 --- a/options-table.c
 +++ b/options-table.c
-@@ -1946,6 +1946,50 @@ const struct options_table_entry options_table[] = {
+@@ -1947,6 +1947,50 @@ const struct options_table_entry options_table[] = {
  		  "remain-on-exit is enabled."
  	},
 
@@ -1270,7 +1371,7 @@ index bf7d632..d3e3594 100644
  	  .scope = OPTIONS_TABLE_WINDOW|OPTIONS_TABLE_PANE,
 diff --git a/regress/cursor-pan-offset.sh b/regress/cursor-pan-offset.sh
 new file mode 100755
-index 0000000..8c6dab6
+index 00000000..8c6dab67
 --- /dev/null
 +++ b/regress/cursor-pan-offset.sh
 @@ -0,0 +1,40 @@
@@ -1316,10 +1417,10 @@ index 0000000..8c6dab6
 +exit 0
 diff --git a/regress/scroll-layout.sh b/regress/scroll-layout.sh
 new file mode 100644
-index 0000000..1e73a7c
+index 00000000..b6605628
 --- /dev/null
 +++ b/regress/scroll-layout.sh
-@@ -0,0 +1,181 @@
+@@ -0,0 +1,197 @@
 +#!/bin/sh
 +
 +# Scroll layout: columns keep their widths on a strip wider than the client,
@@ -1495,6 +1596,22 @@ index 0000000..1e73a7c
 +check 120 offset "$A"
 +$TMUX2 kill-pane -t main || exit 1
 +
++# Tiling a pane which needs a column wider than the strip allows fails.
++A=$($TMUX2 new -d -x80 -y24 -s max -P -F '#{pane_id}' 'exec cat') || exit 1
++$TMUX2 setw -t max scroll-layout off || exit 1
++V=$($TMUX2 split -v -t $A -P -F '#{pane_id}' 'exec cat') || exit 1
++F=$($TMUX2 split -h -t $A -P -F '#{pane_id}' 'exec cat') || exit 1
++$TMUX2 break-pane -W -d -s $F || exit 1
++$TMUX2 setw -t max scroll-layout on || exit 1
++$TMUX2 split -h -f -t $A 'exec cat' || exit 1
++C=$($TMUX2 list-panes -t max -F '#{pane_id}' | tail -1)
++$TMUX2 resize-pane -t $V -x 2 || exit 1
++$TMUX2 resize-pane -t $C -x 10000 || exit 1
++timeout 10 $TMUX2 join-pane -s $F -t $F 2>/dev/null
++[ $? -eq 1 ] || exit 1
++check 1 $TMUX2 display -p -t $F '#{pane_floating_flag}'
++$TMUX2 kill-session -t max || exit 1
++
 +# Without the option, the window is the client's width again.
 +$TMUX2 set -g scroll-layout off || exit 1
 +check 80 $TMUX2 display -t main -p '#{window_width}'
@@ -1502,7 +1619,7 @@ index 0000000..1e73a7c
 +
 +exit 0
 diff --git a/resize.c b/resize.c
-index 40b787d..77c3eff 100644
+index 740565b7..7ce21948 100644
 --- a/resize.c
 +++ b/resize.c
 @@ -60,6 +60,10 @@ resize_window(struct window *w, u_int sx, u_int sy, int xpixel, int ypixel)
@@ -1516,7 +1633,7 @@ index 40b787d..77c3eff 100644
  	/* Resize the layout first. */
  	layout_resize(w, sx, sy);
 
-@@ -386,6 +390,15 @@ recalculate_size(struct window *w, int now)
+@@ -389,6 +393,15 @@ recalculate_size(struct window *w, int now)
  	/* Look for a suitable client and get the new size. */
  	changed = clients_calculate_size(type, current, NULL, NULL, w,
  	    recalculate_size_skip_client, &sx, &sy, &xpixel, &ypixel);
@@ -1533,10 +1650,10 @@ index 40b787d..77c3eff 100644
  		xpixel = DEFAULT_XPIXEL;
  	if (ypixel == 0)
 diff --git a/server-client.c b/server-client.c
-index 1ef0869..10a5dc1 100644
+index 3eeb6ecd..19814ccf 100644
 --- a/server-client.c
 +++ b/server-client.c
-@@ -524,6 +524,7 @@ server_client_lost(struct client *c)
+@@ -529,6 +529,7 @@ server_client_lost(struct client *c)
  	free(c->message_string);
  	if (event_initialized(&c->message_timer))
  		evtimer_del(&c->message_timer);
@@ -1544,7 +1661,7 @@ index 1ef0869..10a5dc1 100644
  	prompt_free(c->prompt);
 
  	format_lost_client(c);
-@@ -1519,6 +1520,12 @@ have_event:
+@@ -1530,6 +1531,12 @@ have_event:
  		c->tty.mouse_drag_release = NULL;
  		c->tty.mouse_scrolling_flag = 0;
 
@@ -1557,7 +1674,7 @@ index 1ef0869..10a5dc1 100644
  		/*
  		 * End a mouse drag by passing a MouseDragEnd key corresponding
  		 * to the button that started the drag.
-@@ -2387,11 +2394,15 @@ server_client_check_window_resize(struct window *w)
+@@ -2421,11 +2428,15 @@ server_client_check_window_resize(struct window *w)
  	if (~w->flags & WINDOW_RESIZE)
  		return;
 
@@ -1574,7 +1691,7 @@ index 1ef0869..10a5dc1 100644
  		return;
 
  	log_debug("%s: resizing window @%u", __func__, w->id);
-@@ -2585,8 +2596,8 @@ server_client_prompt_cursor(struct client *c, struct window_pane *wp, int *mode,
+@@ -2619,8 +2630,8 @@ server_client_prompt_cursor(struct client *c, struct window_pane *wp, int *mode,
  	*cx = px - ox;
  	*cy = py - oy;
 
@@ -1585,7 +1702,7 @@ index 1ef0869..10a5dc1 100644
  		if (status_at_line(c) == 0)
  			*cy += status_line_size(c);
  		if (status_side_at_column(c) == 0)
-@@ -2696,8 +2707,10 @@ server_client_reset_state(struct client *c)
+@@ -2730,8 +2741,10 @@ server_client_reset_state(struct client *c)
  				cx = wp->xoff + (int)px - (int)ox;
  				cy = wp->yoff + (int)s->cy - (int)oy;
 
@@ -1599,10 +1716,10 @@ index 1ef0869..10a5dc1 100644
 
  				if (window_pane_scrollbar_overlay_visible(wp)) {
 diff --git a/tmux.1 b/tmux.1
-index 1a0749c..3254215 100644
+index a3eb822a..2178389d 100644
 --- a/tmux.1
 +++ b/tmux.1
-@@ -2854,6 +2854,76 @@ automatically adjusts the size of the layout for the current window size.
+@@ -2858,6 +2858,76 @@ automatically adjusts the size of the layout for the current window size.
  Note that a layout cannot be applied to a window with more panes than that
  from which the layout was originally defined.
  .Pp
@@ -1679,7 +1796,7 @@ index 1a0749c..3254215 100644
  Commands related to windows and panes are as follows:
  .Bl -tag -width Ds
  .Tg breakp
-@@ -4198,6 +4268,43 @@ lower) with
+@@ -4207,6 +4277,43 @@ lower) with
  or downward (numerically higher).
  .Fl Z
  keeps the window zoomed if it was zoomed.
@@ -1723,7 +1840,7 @@ index 1a0749c..3254215 100644
  .Tg selectl
  .It Xo Ic select\-layout
  .Op Fl Enop
-@@ -6766,6 +6873,39 @@ Set the text shown at the bottom of exited panes when
+@@ -6777,6 +6884,39 @@ Set the text shown at the bottom of exited panes when
  .Ic remain\-on\-exit
  is enabled.
  .Pp
@@ -1763,7 +1880,7 @@ index 1a0749c..3254215 100644
  .It Xo Ic scroll\-on\-clear
  .Op Cm on | off
  .Xc
-@@ -7920,6 +8060,9 @@ The following variables are available, where appropriate:
+@@ -7935,6 +8075,9 @@ The following variables are available, where appropriate:
  .It Li "prev_window_index" Ta "" Ta "Index of previous window in W: loop"
  .It Li "rectangle_toggle" Ta "" Ta "1 if rectangle selection is activated"
  .It Li "refresh_active" Ta "" Ta "1 if copy mode refresh is active"
@@ -1774,10 +1891,10 @@ index 1a0749c..3254215 100644
  .It Li "scroll_region_lower" Ta "" Ta "Bottom of scroll region in pane"
  .It Li "scroll_region_upper" Ta "" Ta "Top of scroll region in pane"
 diff --git a/tmux.h b/tmux.h
-index a339ebd..2bac9b7 100644
+index 85f5571b..c6f6ecfb 100644
 --- a/tmux.h
 +++ b/tmux.h
-@@ -1595,6 +1595,8 @@ struct window {
+@@ -1605,6 +1605,8 @@ struct window {
  	u_int			 new_xpixel;
  	u_int			 new_ypixel;
 
@@ -1786,7 +1903,7 @@ index a339ebd..2bac9b7 100644
  	uint64_t		 redraw_scene_generation;
 
  	struct redraw_damages	 damage;
-@@ -2410,6 +2412,24 @@ struct prompt_draw_data {
+@@ -2429,6 +2431,24 @@ struct prompt_draw_data {
  	u_int			 prompt_line;
  };
 
@@ -1811,7 +1928,7 @@ index a339ebd..2bac9b7 100644
  /* Client connection. */
  struct client {
  	const char		*name;
-@@ -2564,6 +2584,8 @@ struct client {
+@@ -2583,6 +2603,8 @@ struct client {
  	u_int			 pan_ox;
  	u_int			 pan_oy;
 
@@ -1820,7 +1937,7 @@ index a339ebd..2bac9b7 100644
  	struct client_files	 files;
  	u_int			 source_file_depth;
 
-@@ -4115,6 +4137,8 @@ void		 layout_make_leaf(struct layout_cell *, struct window_pane *);
+@@ -4140,6 +4162,8 @@ void		 layout_make_leaf(struct layout_cell *, struct window_pane *);
  void		 layout_make_node(struct layout_cell *, enum layout_type);
  int		 layout_cell_is_tiled(struct layout_cell *);
  int		 layout_cell_has_tiled_child(struct layout_cell *);
@@ -1829,9 +1946,13 @@ index a339ebd..2bac9b7 100644
  int		 layout_add_horizontal_border(struct layout_cell *,
  		     struct layout_cell *, int);
  struct layout_cell *layout_fit(struct window *, int *);
-@@ -4169,6 +4193,35 @@ int		 layout_split_floating_cell(struct layout_cell *,
- int		 layout_remove_tile(struct window *, struct layout_cell *);
- int		 layout_insert_tile(struct window *, struct layout_cell *);
+@@ -4190,9 +4214,38 @@ int		 layout_split_floating_cell(struct layout_cell *,
+ 		     int, char **);
+ void		 layout_remove_tiled_cell(struct window *,
+ 		     struct layout_cell *);
+-void		 layout_insert_tiled_cell(struct window *,
++int		 layout_insert_tiled_cell(struct window *,
+ 		     struct layout_cell *);
 
 +/* layout-scroll.c */
 +int		 layout_scroll_active(struct window *);
@@ -1866,7 +1987,7 @@ index a339ebd..2bac9b7 100644
  #define LAYOUT_CUSTOM_OLD_FORMAT 0x1
  char		*layout_dump(struct window *, struct layout_cell *, int);
 diff --git a/tty.c b/tty.c
-index 6baf7c0..b68e12e 100644
+index d3d5122b..426eb685 100644
 --- a/tty.c
 +++ b/tty.c
 @@ -1152,6 +1152,8 @@ tty_window_offset1(struct tty *tty, u_int *ox, u_int *oy, u_int *sx, u_int *sy)
@@ -1905,7 +2026,7 @@ index 6baf7c0..b68e12e 100644
  	    oy == c->tty.ooy &&
  	    sx == c->tty.osx &&
 diff --git a/window.c b/window.c
-index 08816fb..e9e290e 100644
+index aec6e779..51911145 100644
 --- a/window.c
 +++ b/window.c
 @@ -433,6 +433,7 @@ window_create(u_int sx, u_int sy, u_int xpixel, u_int ypixel)
@@ -1916,7 +2037,7 @@ index 08816fb..e9e290e 100644
  	w->xpixel = xpixel;
  	w->ypixel = ypixel;
 
-@@ -1031,6 +1032,7 @@ window_zoom(struct window_pane *wp)
+@@ -1141,6 +1142,7 @@ window_zoom(struct window_pane *wp)
 
  	w->saved_layout_root = w->layout_root;
  	layout_init(w, wp);
