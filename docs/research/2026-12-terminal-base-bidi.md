@@ -18,9 +18,9 @@ tmux-og, and send Tern small patches instead of forking it.**
   FriBidi patch needs. One tmux setting should make Hebrew read correctly in
   tmux panes inside Tern. **Not yet seen on screen.**
 - No project surveyed is a better base overall. kitty (unreleased master),
-  `zellij terminal` (unreleased) and the Herdr desktop app have bidi of their
-  own, but each needs its own client on screen and gives up part of what
-  tmux-og does today.
+  `zellij terminal` (unreleased), the Herdr desktop app and cmux (macOS only)
+  have bidi of their own, but each needs its own client on screen and gives up
+  part of what tmux-og does today.
 
 ## How to read the claims
 
@@ -40,14 +40,15 @@ or that is an inference. Source pins:
 
 | Base | License | Bidi in terminal text | Scripting and plugins | Agent status | Remote and persistence | Maturity | NixOS / macOS |
 |---|---|---|---|---|---|---|---|
-| **tmux + tmux-og** | ISC (tmux) | **Yes**, carried FriBidi patch; upstream has none | CLI, formats, hooks, control mode | tmux-og's Claude Code layer | ssh + the tmux-og bridge; tmux-remux | tmux 3.8a; old and stable | this flake / yes |
+| **tmux + tmux-og** | ISC (tmux) | **Yes**, carried FriBidi patch; upstream has none | CLI, formats, hooks, control mode | tmux-og's Claude Code layer | ssh + the tmux-og bridge; tmux-remux | built from upstream master (`next-3.9`) | this flake / yes |
 | **Tern** | MIT | No in the grid; yes in Tern's own UI text | CLI, JSON events, Luau plugins, SDK | Agent chats, alerts, OSC 7501 | Own daemon, QUIC, phones, browser; programs die with the daemon | 2 weeks public, very active | no flake; needs packaging / yes |
 | **kitty** | GPL-3.0 | Yes, **master only**; a program opts in (`CSI 8 h`) | `kitten @`, kittens, watchers | OSC 7501 | New "domains" daemon, master only; kitty client required | mature; 0.51.1 released | nixpkgs 0.51.1 has no bidi / yes |
 | **WezTerm** | MIT | Experimental, incomplete | Richest: `wezterm cli`, Lua, plugins | none found (U) | Mux over unix, SSH, TLS | active commits, no tagged release since 2024-02 | nixpkgs, flake / yes |
 | **Ghostty / libghostty** | MIT | None, forced left to right | small CLI; `libghostty-vt` library | none in the app | none in the app | 1.4.0; large and active | nixpkgs, flake / yes |
 | **Zellij** | MIT | Only in `zellij terminal`, unreleased | `zellij action`, `events`, WASM plugins | OSC 7501, inbox | HTTPS attach, not ssh | mature; 0.46.1 released | nixpkgs, no flake / yes (bidi there U) |
 | **Herdr TUI** | Apache-2.0 | None; server-side PR open | Socket API with `agent.wait` | screen manifests, hooks | ssh to many machines | 0.9.5; merges slowed to 2 in 30 days | nixpkgs, flake / yes |
-| **Herdr app** | Apache-2.0 | Yes, opt-in, app only | `herdr-core` CLI and events | OSC 7501 only | ssh machines | 2 months old | none found (U) / Apple silicon builds |
+| **Herdr app** | Apache-2.0 | Yes, opt-in, app only | `herdr-core` CLI and events | OSC 7501 only | ssh machines | 2 months old | Linux x86-64 and ARM64 binaries, no Nix package found (U) / Apple silicon |
+| **cmux** | GPL-3.0-or-later (server parts BUSL) | Yes, right-to-left shaping in its Ghostty fork; cursor and selection unchecked (U) | CLI, Unix socket | notifications and agent hooks | `cmux ssh` | 29k stars, very active | none (macOS app) / yes |
 | **TUIOS** | MIT | None found (text search) | JSON control, `wait-for` | inbox, OSC 7501 | own daemon, other machines | 0.13.3 | nixpkgs, flake / yes (U) |
 
 ## Tern
@@ -83,14 +84,15 @@ order and Hebrew shows reversed. Either of these should fix it:
 
 tmux then writes visual order and Tern draws cells left to right as given.
 Cursor, mouse and copy mode are handled by tmux, as today. So is the choice
-of panes: `bidi-layout app`, the default, lays out only programs that send
-`CSI 8 h`, and `on` lays out every pane, which agent TUIs need. What you lose
-inside tmux, per Tern's `docs/src/guides/tmux.md`:
+of panes: tmux-og already switches agent panes to `bidi-layout on`, because
+agent TUIs never send `CSI 8 h` (`scripts/tmux-update-icons.sh`). What you
+lose inside tmux, per Tern's `docs/src/guides/tmux.md`:
 
 - Kitty and iTerm2 images from programs in tmux do not show, which includes
   tmux-og's image features.
 - No prompt marks, command blocks or native prompt for shells in tmux.
-- Tern redraws the tmux status line itself unless `tmux_status` is off.
+- Tern draws its own version of the tmux status line. Set `"tmux_status": false`
+  to keep tmux-og's status bar.
 - **`tmux -CC` (tmux windows as Tern tabs) bypasses tmux's drawing**, so the
   bidi patch never runs there. Use plain `tmux`.
 - A selection made by Tern itself, not by tmux, would copy visual order (U).
@@ -132,11 +134,12 @@ table. Low confidence: nobody has built or run this code here.
 
 | Traffic | Official build | Source build |
 |---|---|---|
-| Crash reports to `build.stencil.so` | on by default | **off**: needs `--cfg=stencil_shipping`, set only by the release profiles; `TERN_CRASH_REPORTS=0` forces it off |
+| Crash reports to `build.stencil.so` | on by default | **off** with `--release`: needs `--cfg=stencil_shipping`, set only by the `ci` profile (what releases ship) and `wasm-player`; `TERN_CRASH_REPORTS=0` forces it off |
 | Window updater (`build.stencil.so`) | hourly, on by default | a Nix store install is read-only, so the updater reports itself unsupported; also `auto_update: false` |
 | omp and helper downloads | `update_tools` on by default | same setting; turn it off |
 | Relay and STUN (`tern remote serve`) | on by default | same; `--relay none --no-stun --no-portmap` |
-| Account, cloud, phone push | only when signed in or paired | build with `--no-default-features --features devtools`, as releases do, to drop `cloud` |
+| Account and phone push | only when signed in or paired | the same: compiled in, idle until then |
+| Send to cloud | hidden in releases | `--no-default-features --features devtools` hides it too |
 
 Source: `app/tern/src/crash.rs`, `update.rs`, `settings.rs`, `Cargo.toml`.
 The trial saw no connections from the daemon or CLI. A source build's window
@@ -191,7 +194,9 @@ selection use logical columns. Fixing that is multi-week work (U).
 ### Ghostty and libghostty
 
 No bidi: the shaper forces left to right
-(`src/font/shaper/harfbuzz.zig`). Outside RTL PRs were closed, with the core
+(`src/font/shaper/harfbuzz.zig`). cmux ships a fork that adds right-to-left
+shaping (`docs/ghostty-fork.md` in cmux, built on the closed PR below); cmux
+is a macOS app. Upstream, outside RTL PRs were closed, with the core
 team saying it will design RTL itself in the new year
 ([#11079](https://github.com/ghostty-org/ghostty/pull/11079)); no design
 exists yet. `libghostty-vt` renders nothing, so anything built on it writes
@@ -211,7 +216,7 @@ patch would reorder a second time, so one layer must be off.
 
 | Project | Why |
 |---|---|
-| cmux, Supacode, muxy, Bento | GUI apps on libghostty; no grid bidi found |
+| Supacode, muxy, Bento | GUI apps on libghostty; no grid bidi found by text search (U) |
 | Warp, Wave, Emdash, Superset (Paradev) | GUI apps; RTL missing or open requests and PRs |
 | xterm.js and ghostty-web workspaces | No bidi in either renderer (xterm.js DOM renderer untested, U) |
 | VTE, Konsole, mlterm | Real bidi, but no workspace layer at all |
@@ -226,19 +231,21 @@ patch would reorder a second time, so one layer must be off.
 
 | Step | What | Effort | Who decides or checks |
 |---|---|---|---|
-| 1 | Run the official Tern build, `tmux` inside it, with the `terminal-features` line and `bidi-layout on`. Check Hebrew text, cursor, mouse and copy. Also open a Claude Code chat block and check Hebrew there. | 0.5–1 day | you, on screen |
+| 1 | Run the official Tern build (`TERN_CRASH_REPORTS=0`, `auto_update` and `update_tools` off), plain `tmux` inside it, with the `terminal-features` line and `tmux_status` off. Check Hebrew in an agent pane: text, cursor, mouse and copy. Also open a Claude Code chat block and check Hebrew there. | 0.5–1 day | you, on screen |
 | 2 | If you keep it: package from source in Nix | 1–3 days | you: is losing images and prompt marks inside tmux acceptable? |
 | 3 | Offer Tern the mode-8 reply patch | under half a day, plus review | you open it |
 | 4 | Only if you then want Tern-native panes: open an upstream issue on grid bidi before writing code | 1–6 weeks, as above | the maintainers' answer |
 
 **Runner-up: build on Tern itself** (contribute grid bidi, move the workspace
-into Tern's panes, agent chats and daemon). It is the only route to all of
+into Tern's panes, agent chats and daemon). Effort: the 1–6 weeks of grid work
+plus roughly 1–3 months to rebuild the parts of tmux-og you want to keep (U:
+a guess, not scoped). It is the only route to all of
 what you like about Tern, and the project takes outside work. It lost
 because:
 
 - the grid work is weeks, against a setting for the route above;
-- the workspace would have to be rebuilt on Tern: the ssh mirroring bridge,
-  status bar, pickers and enrichment;
+- the workspace would have to be rebuilt on Tern: remote mirroring, status
+  bar, pickers and enrichment;
 - Tern is two weeks public and changes by the hour, so both a fork and an
   unmerged PR are expensive to keep.
 
