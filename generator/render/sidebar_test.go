@@ -74,6 +74,7 @@ func newSideFixture(t *testing.T) *sideFixture {
 	set("1", "@bridge_win", "1")
 	set("1", "@bridge_placed", "1")
 	set("1", "@bridge_host", "tp-g6")
+	set("1", "@bridge_card_host", "tp-g6")
 	set("1", "@bridge_repo", "noamsto/nix-config")
 	set("1", "@bridge_crew_name", "orion")
 	set("2", "@crew_name", "ghost")
@@ -264,7 +265,7 @@ func (f *sideFixture) plainWindow(idx string) {
 // plainMirror does the same for a mirror, which also draws the bridge fields.
 func (f *sideFixture) plainMirror(idx string) {
 	f.plainWindow(idx)
-	for _, k := range []string{"@bridge_placed", "@bridge_crew_name", "@bridge_host", "@bridge_repo"} {
+	for _, k := range []string{"@bridge_placed", "@bridge_crew_name", "@bridge_host", "@bridge_card_host", "@bridge_repo"} {
 		f.setW(idx, k, "")
 	}
 }
@@ -623,6 +624,7 @@ func TestSideStatusRowMirror(t *testing.T) {
 	f.setW("1", "@bridge_crew_name", "")
 	f.setW("1", "@bridge_placed", "1")
 	f.setW("1", "@bridge_host", "tp-g6")
+	f.setW("1", "@bridge_card_host", "tp-g6")
 	rows = f.entry(t, 1)
 	if len(rows) != 2 || !strings.Contains(plain(rows[0]), "RMT tp-g6") {
 		t.Errorf("placed mirror = %q, want two rows with the host tag", rows)
@@ -641,7 +643,7 @@ func TestSideStatusRowWidths(t *testing.T) {
 		f.setW(idx, "@window_claude_ago", "")
 		f.setW(idx, "@window_label_id", "#7")
 	}
-	f.setW("1", "@bridge_host", "h")
+	f.setW("1", "@bridge_card_host", "h")
 	f.setW("2", "@window_label_id", "")
 	// A 2-digit index widens "N: ", so the title budget must measure it.
 	f.run("new-window", "-d", "-t", "side:10")

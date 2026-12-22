@@ -75,7 +75,7 @@ type sideRowPieces struct {
 	codename, codenamePlain string
 	nameLeft                string // the codename without the style directive after it
 	repo, repoPlain         string
-	repoText, hostText      string // the bottom rule's unstyled repo (when its tag shows) and a placed mirror's "@host"
+	repoText, hostText      string // the bottom rule's unstyled repo (when its tag shows) and a remote card's "@host"
 	host, hostPlain         string
 	chip, chipPlain         string
 	mtPlain                 string // the dim model·tier segment's probe, "" when neither is stamped
@@ -124,6 +124,10 @@ func newSideRowPieces(base string) sideRowPieces {
 	repoName := "#{?" + worker + "," + workerRepo + "," + crewRepoName + "}"
 	repoShown := "#{?" + worker + "," + workerRepo + "," + crewRepoShown + "}"
 
+	// @bridge_card_host is the daemon's answer to which host a card names: set on
+	// mirrors of a mirror, placed mirrors and crew workers' mirrors.
+	cardHost := "#{@bridge_card_host}"
+
 	return sideRowPieces{
 		base: base,
 		codename: "#{?" + nameGate + ",#{?" + color + ",#[fg=" + color + "#,bg=#{@thm_bg}],}" +
@@ -134,10 +138,10 @@ func newSideRowPieces(base string) sideRowPieces {
 		repo:      "#{?" + repoShown + "," + crewRepoColor + repoName + " " + crewRepoTail + ",}",
 		repoPlain: "#{?" + repoShown + "," + repoName + " ,}",
 		repoText:  "#{?" + repoShown + "," + repoName + ",}",
-		hostText:  "#{?#{&&:#{@bridge_placed},#{@bridge_host}},@#{@bridge_host},}",
-		host: "#{?#{@bridge_placed},#[fg=" + sideHostColor + "#,bg=#{@thm_bg}]#{@icon_remote} #{@bridge_host} " +
+		hostText:  "#{?" + cardHost + ",@" + cardHost + ",}",
+		host: "#{?" + cardHost + ",#[fg=" + sideHostColor + "#,bg=#{@thm_bg}]#{@icon_remote} " + cardHost + " " +
 			base + ",}",
-		hostPlain: "#{?#{@bridge_placed},#{@icon_remote} #{@bridge_host} ,}",
+		hostPlain: "#{?" + cardHost + ",#{@icon_remote} " + cardHost + " ,}",
 		chip:      prColor + "#{@window_pr_glyph}" + prNumTint + prNum + "#[nounderscore]",
 		chipPlain: "#{@window_pr_glyph}" + prNum,
 		mtPlain:   "#{?" + crewModelTierAny + "," + crewModelTier + " ,}",
@@ -177,7 +181,7 @@ func newSideRowPieces(base string) sideRowPieces {
 // A three-row card with any crew stamp (model, tier, phase, step, AC, alert,
 // summary) takes the crew anatomy instead: the codename (crew colour) and dim
 // model·tier ride the top rule's left, the issue id and whole PR chip its right
-// beside the index; the repo (repo colour) and a placed mirror's dim @host ride
+// beside the index; the repo (repo colour) and a mirror's dim @host ride
 // the bottom rule's left, the age (the only timing stamp) its right. Line 1 is the
 // live state alone, line 2 the title, so the card is four rows and the title wraps
 // onto a fifth on a tall pane. Nothing in the borders is an icon except the PR
@@ -355,7 +359,7 @@ func sideRow(current bool, parts *rowParts) string {
 		dash + idxDrawn + dash + r + "#[norange]#[nl]"
 
 	// The bottom rule is margin, corner, the left region (repo in its repo colour,
-	// then a placed mirror's dim @host, then fill), the age and a dash and the
+	// then a mirror's dim @host, then fill), the age and a dash and the
 	// corner; bx is what the region and age share. The age drops first. Then the repo
 	// is clipped to at least one cell and an ellipsis, and the host stays whole while
 	// it fits; when it alone exceeds the room it is clipped too. Both pieces end in

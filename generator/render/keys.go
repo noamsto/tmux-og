@@ -165,7 +165,9 @@ func carouselBind(p *paths.Paths) string {
 // In a mirror window whose repo is known (@bridge_repo, stamped by the daemon)
 // prdash runs locally: it only reads GitHub, so there is no stream latency and
 // no remote tool is needed. Without @bridge_repo (an old daemon, no GitHub
-// remote, probe not landed yet) the press falls back to the remote leg.
+// remote, probe not landed yet) the press falls back to the remote leg, as it
+// does on a mirror of a mirror (@bridge_origin_host), whose hand-off would run
+// `wt` on a host that does not hold the repo.
 //
 // The pressed pane's @bridge_pane is stashed in the window option
 // @og_prdash_origin because new-pane's shell-command and -e values are not
@@ -182,7 +184,7 @@ func prdashBind(p *paths.Paths) string {
 		"' { set -wF @og_prdash_origin \"#{@bridge_pane}\" ; " + local + " } { " + remote + " }"
 }
 
-const prdashMirrorGate = "#{&&:#{&&:#{@bridge_win},#{@bridge_pane}},#{@bridge_repo}}"
+const prdashMirrorGate = "#{&&:#{&&:#{@bridge_win},#{@bridge_pane}},#{&&:#{@bridge_repo},#{!:#{@bridge_origin_host}}}}"
 
 func yaziBind(p *paths.Paths) string {
 	return bridgedFloatTool(p, "y", "Open yazi file manager", "yazi", floatFull, "-c '#{pane_current_path}' ",

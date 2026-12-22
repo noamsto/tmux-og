@@ -419,3 +419,46 @@ func TestSideStatusRowCrewMirrorLongValuesStayInFrame(t *testing.T) {
 }
 
 var activeChipRe = regexp.MustCompile(`#\[reverse,bold\] (\d+) #\[noreverse,nobold\]`)
+
+// A remote worker's card carries what a local worker's does plus its host.
+func TestSideStatusRowRemoteWorkerCard(t *testing.T) {
+	f := newSideFixture(t)
+	f.setWidth(60)
+	f.setW("1", "@bridge_card_host", "halo")
+	f.setW("1", "@bridge_placed", "")
+	f.setW("1", "@bridge_repo", "noamsto/nix-config")
+	f.setW("1", "@bridge_crew_name", "cobalt")
+	f.setW("1", "@bridge_crew_color", "colour68")
+	f.setW("1", "@bridge_crew_model_short", "sonnet")
+	f.setW("1", "@bridge_crew_tier", "std")
+	f.setW("1", "@bridge_crew_phase", "execute")
+	f.setW("1", "@bridge_crew_phase_step", "3/6")
+	f.setW("1", "@window_icon_display", "ICO")
+
+	card := func() (top, status, title, bottom string) {
+		e := f.entryOf(t, 1)
+		if len(e.rows) != 2 {
+			t.Fatalf("remote worker card draws %d rows: %q", len(e.rows), e.rows)
+		}
+		return e.raw[0], plain(e.rows[0]), plain(e.rows[1]), plain(e.raw[len(e.raw)-1])
+	}
+	top, status, title, bottom := card()
+	for _, want := range []string{"cobalt", "sonnet·std", "#7"} {
+		if !strings.Contains(plain(top), want) {
+			t.Errorf("top rule %q lacks %q", plain(top), want)
+		}
+	}
+	if !strings.Contains(top, "#[fg=colour68") {
+		t.Errorf("top rule is not in the crew colour: %q", top)
+	}
+	if status != "ICO ●●◉○○○ execute" || title != "title1" {
+		t.Errorf("rows = %q, %q", status, title)
+	}
+	for _, want := range []string{"nix-config", "@halo"} {
+		if !strings.Contains(bottom, want) {
+			t.Errorf("bottom rule %q lacks %q", bottom, want)
+		}
+	}
+
+	assertFrameColumn(t, f, 60)
+}

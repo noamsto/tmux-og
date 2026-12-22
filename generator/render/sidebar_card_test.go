@@ -184,6 +184,7 @@ func TestSideStatusCardHostAndNoBorderIcons(t *testing.T) {
 		t.Errorf("badge lost its PR chip glyphs: %q", plain(top))
 	}
 	f.setW("1", "@bridge_placed", "")
+	f.setW("1", "@bridge_card_host", "")
 	if _, bottom := rules(1); strings.Contains(bottom, "@tp-g6") {
 		t.Errorf("an unplaced mirror shows a host: %q", plain(bottom))
 	}
@@ -234,7 +235,7 @@ func TestSideStatusCardBottomRuleLastResort(t *testing.T) {
 	if got, want := bottom(0), "▌┗ dispatch… ━┛"; got != want {
 		t.Errorf("width 16 bottom rule\n got %q\nwant %q", got, want)
 	}
-	f.setW("1", "@bridge_host", "a-very-long-host-name")
+	f.setW("1", "@bridge_card_host", "a-very-long-host-name")
 	for _, w := range []int{40, 24, 14} {
 		f.setWidth(w)
 		if got := bottom(1); !strings.Contains(got, "@") || !strings.Contains(got, "…") && w < 40 {

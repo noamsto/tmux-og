@@ -21,11 +21,11 @@ func TestParseWindowLabels(t *testing.T) {
 		"github|460|https://github.com/o/r/issues/460|https://github.com/o/r/pull/123|1|" +
 		"feat/460-card|/home/noams/wt/card|Card reads bridge state|Ship the card|" +
 		"approved|1|3/8|feat/985-x|1791968080-89470|github.com/o/r.git /home/noams/wt/card|" +
-		"plan|2/5|3/7|blocked on review|did a thing|opus-4.7|high|GH #460| ship it"
+		"plan|2/5|3/7|blocked on review|did a thing|opus-4.7|high|||GH #460| ship it"
 	// The remote's #{s/[|]/ /:…} has already run over positions 8-16, so a title
 	// that held a '|' arrives carrying a space and shifts nothing. Only the
 	// trailing @window_label_rest_long is unwrapped, where a '|' lands in itself.
-	piped := "@2|orbit|#[fg=red]|none|OPEN|success|unknown|||||||||a  piped title|||||||||||||||| a #[fg=red]title | with a pipe"
+	piped := "@2|orbit|#[fg=red]|none|OPEN|success|unknown|||||||||a  piped title|||||||||||||||||| a #[fg=red]title | with a pipe"
 	if n := strings.Count(full, "|") + 1; n != windowLabelFields {
 		t.Fatalf("full fixture has %d fields, want %d", n, windowLabelFields)
 	}
@@ -223,12 +223,12 @@ func TestWindowLabelValidation(t *testing.T) {
 	// The titles and the label segments are display text, so they strip markup
 	// and truncate where the identity fields above drop whole. Dropping a title
 	// for holding markup would regress what already ships.
-	for _, f := range []int{15, 16, 30, 31} {
+	for _, f := range []int{15, 16, 32, 33} {
 		if got := rowField(t, oneRow(t, f, "a #[fg=red]title"), f); got != "a title" {
 			t.Errorf("field %d: markup value = %q, want it stripped and kept", f, got)
 		}
 	}
-	for f, limit := range map[int]int{15: labelTitleMaxRunes, 16: labelTitleMaxRunes, 30: labelTextMaxRunes, 31: labelTitleMaxRunes} {
+	for f, limit := range map[int]int{15: labelTitleMaxRunes, 16: labelTitleMaxRunes, 32: labelTextMaxRunes, 33: labelTitleMaxRunes} {
 		got := []rune(rowField(t, oneRow(t, f, strings.Repeat("x", 300)), f))
 		if len(got) != limit {
 			t.Errorf("field %d capped to %d runes, want %d", f, len(got), limit)
@@ -238,7 +238,7 @@ func TestWindowLabelValidation(t *testing.T) {
 	// LocalTmux execs without a shell, so tmux's own args_parse would read this
 	// as a flag. The titles have no validator to fall back on, so this drop and
 	// the ';' one below are their only guard.
-	for _, f := range []int{15, 16, 30, 31} {
+	for _, f := range []int{15, 16, 32, 33} {
 		if got := rowField(t, oneRow(t, f, "-n oops"), f); got != "" {
 			t.Errorf("field %d: flag-shaped value = %q, want it dropped", f, got)
 		}
@@ -247,12 +247,12 @@ func TestWindowLabelValidation(t *testing.T) {
 	// A lone ';' is the separator apply joins its per-window sequence with:
 	// tmux fails the whole batch on it and drops every later option in the
 	// sequence. One *inside* a value is not a separator and is kept.
-	for _, f := range []int{1, 7, 15, 16, 26, 27, 30, 31} {
+	for _, f := range []int{1, 7, 15, 16, 26, 27, 32, 33} {
 		if got := rowField(t, oneRow(t, f, ";"), f); got != "" {
 			t.Errorf("field %d: lone ';' = %q, want it dropped", f, got)
 		}
 	}
-	if got := oneRow(t, 31, " a;b").labelRest; got != " a;b" {
+	if got := oneRow(t, 33, " a;b").labelRest; got != " a;b" {
 		t.Errorf("labelRest(%q) = %q, want it kept", " a;b", got)
 	}
 }
@@ -321,9 +321,9 @@ func rowField(t *testing.T, r labelRow, i int) string {
 		return r.crewModelShort
 	case 29:
 		return r.crewTier
-	case 30:
+	case 32:
 		return r.labelID
-	case 31:
+	case 33:
 		return r.labelRest
 	}
 	t.Fatalf("rowField: index %d is not mapped to a labelRow field", i)

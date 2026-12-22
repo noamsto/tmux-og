@@ -711,6 +711,29 @@ ships the remote window's own label state across instead.
   reads them through `#{?#{@bridge_win},#{@bridge_crew_X},#{@crew_X}}` (never
   `@bridge_placed`: a dedicated mirror has `@bridge_win` only), so a value the
   remote clears blanks the segment instead of exposing launcher-side residue.
+- **A mirror of a mirror** (#1575): host C mirrors host A, whose window itself
+  mirrors host B. A holds B's state only under `@bridge_*` names and state
+  files, so reading the real names gave C a bare card with just reflow's label.
+  - `windowLabelFormat` reads each twin when the source window has
+    `@bridge_win`. The source's `@worktree` and `@og_bridge_origin` describe its
+    launcher's cwd and are blanked; `dir` is not carried at all, since every
+    `@bridge_dir` consumer opens that path on the bridged host. The repo comes
+    from the source's `@bridge_repo`.
+  - `@bridge_origin_host` names B (the source's own `@bridge_origin_host`, else
+    `@bridge_host`). The `prefix + p` gate is off when it is set, because the
+    local prdash hand-off would run `wt` on A.
+  - `@bridge_card_host` is the host a card names: the origin host, else the
+    bridged host for a crew worker or a placed mirror. A dedicated mirror's
+    other non-nested windows have none. The `prefix + i` enrich card still
+    reads `@bridge_host`. A daemon older than the running conf stamps none,
+    so restart the bridge to get the tag back.
+  - A's agent shipper copies each mirror pane's state to
+    `@bridge_claude_status` / `@bridge_agent_screen` (A's clock), and
+    `agentStatusFormat` reads those and `@bridge_proc` on a pane with
+    `@bridge_pane`. They are unset when A drops the files (park, teardown,
+    reap). Viewing the window on A does not clear C's `unseen`.
+  - Not carried: `@crew_role*`, the agent task and issues, and the carousel,
+    sidebar-view and tool-float pane markers.
 - **Subscribed, not polled**, like `agentstatus.go` — a window *option* change
   emits no control-stream traffic **of its own**, which is why this shipper and
   its neighbour both used to poll and why `mainLoopTickInterval` was cut to a
@@ -821,7 +844,7 @@ ships the remote window's own label state across instead.
   unwrapped, kept last so its own `|` lands inside it rather than shifting the
   row. `@bridge_dir` is `#{?@worktree,#{@worktree},#{@git_root}}` resolved
   remotely, so no consumer re-implements that fallback.
-- **`@bridge_repo` is the remote window's GitHub `owner/name`, for the local prdash (#1236).** The row carries the remote window option `@og_bridge_origin` (row position 22, `"<origin> <dir>"`), stamped by a daemon-sent probe, never by a remote tmux-og script: `originProbeCmd` runs `run-shell -b -t <win>` with `git -C <@worktree, else @git_root> remote get-url origin`, with the scheme (`*://`) and userinfo (`*@`) stripped REMOTE-side, so a credentialed https origin never crosses the wire. A remote window with no `@worktree`/`@git_root` stamps nothing and ships no repo, so the `prefix + p` press falls back to the remote prdash. The probe runs once per (window, dir) (`labelShipper.probed`) and only for a mirrored window whose stamp's dir differs from the row's `@bridge_dir`; the answer comes home as a label row, so a window whose origin never resolves is probed once, not every pass. The daemon sets `@bridge_repo` only when the stamp's dir equals the row's dir (a stamp left by an earlier cwd ships no repo until the re-probe lands) and `githubSlug` accepts the origin: host exactly `github.com` (`github.com.evil`/`notgithub.com` rejected), `owner/name` valid (owner `[A-Za-z0-9-]` up to 39, name `[A-Za-z0-9._-]+`, not `.`/`..`), scheme/userinfo stripped again defensively. Scope is the window, like `@bridge_dir` (not the pane, so a pane `cd` into another repo inside the same window does not change it). Freshness is by dir only: an origin URL changed under an unchanged dir (`git remote set-url`) is not re-probed and `@bridge_repo` stays stale until the window's dir changes (the stamp lives on the remote window, so reopening the bridge does not clear it). A daemon older than this ships no `@bridge_repo`.
+- **`@bridge_repo` is the remote window's GitHub `owner/name`, for the local prdash (#1236).** The row carries the remote window option `@og_bridge_origin` (row position 22, `"<origin> <dir>"`), stamped by a daemon-sent probe, never by a remote tmux-og script: `originProbeCmd` runs `run-shell -b -t <win>` with `git -C <@worktree, else @git_root> remote get-url origin`, with the scheme (`*://`) and userinfo (`*@`) stripped REMOTE-side, so a credentialed https origin never crosses the wire. A remote window with no `@worktree`/`@git_root` stamps nothing and ships no repo, so the `prefix + p` press falls back to the remote prdash. The probe runs once per (window, dir) (`labelShipper.probed`) and only for a mirrored window whose stamp's dir differs from the row's `@bridge_dir`; the answer comes home as a label row, so a window whose origin never resolves is probed once, not every pass. For a window that is not itself a mirror, the daemon sets `@bridge_repo` only when the stamp's dir equals the row's dir (a stamp left by an earlier cwd ships no repo until the re-probe lands) and `githubSlug` accepts the origin: host exactly `github.com` (`github.com.evil`/`notgithub.com` rejected), `owner/name` valid (owner `[A-Za-z0-9-]` up to 39, name `[A-Za-z0-9._-]+`, not `.`/`..`), scheme/userinfo stripped again defensively. Scope is the window, like `@bridge_dir` (not the pane, so a pane `cd` into another repo inside the same window does not change it). Freshness is by dir only: an origin URL changed under an unchanged dir (`git remote set-url`) is not re-probed and `@bridge_repo` stays stale until the window's dir changes (the stamp lives on the remote window, so reopening the bridge does not clear it). A daemon older than this ships no `@bridge_repo`. A mirrored source window's `@bridge_repo` is carried after the same owner/name check (see "A mirror of a mirror").
 - Liveness: the codename and label track the remote live; `@pr_*` is only as
   fresh as the remote's own `tmux-pr-enrich` poll. That poll is **server-wide**
   (`list-windows -a`), so a remote with a real client attached to any session

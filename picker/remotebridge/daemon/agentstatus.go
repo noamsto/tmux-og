@@ -47,9 +47,14 @@ const agentStatusBackstopInterval = 30 * time.Second
 // @og_tool_float is reduced to a presence bit at the source: only the exact
 // value 1 marks a tool float, and nothing else about it crosses.
 //
+// A pane that is itself a mirror (@bridge_pane) runs a renderer and no agent,
+// so its command and state come from the @bridge_* copies that host's shipper
+// stamped.
+//
 // Unquoted: it is both a -F argument and a subscription format, and only the
 // call site knows which quoting each needs.
-const agentStatusFormat = "#{pane_id}|#{pane_current_command}|#{@claude_status}|#{@agent_screen}|#{@claude_issues}|" +
+const agentStatusFormat = "#{pane_id}|#{?#{@bridge_proc},#{s/[|]/ /:@bridge_proc},#{pane_current_command}}|" +
+	"#{?#{@bridge_pane},#{@bridge_claude_status},#{@claude_status}}|#{?#{@bridge_pane},#{@bridge_agent_screen},#{@agent_screen}}|#{@claude_issues}|" +
 	"#{s/[|]/ /:@crew_role}|#{s/[|]/ /:@crew_state}|#{s/[|]/ /:@crew_role_color}|#{?@claude_img_src,1,}|#{s/[|]/ /:@og_pane_agent}|#{s/[|]/ /:@og_sidebar}|#{?#{==:#{@og_tool_float},1},1,}|#{@claude_task}"
 
 // agentStatusFields is agentStatusFormat's field count, shared with the test
@@ -82,6 +87,9 @@ var crewWordRe = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
 // `.foo-wrapped` a valid spelling, and the class excludes '#', '|' and spaces
 // by construction.
 var agentNameRe = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+
+// screenFlagsRe is the shape of agent-detect's "name=count" token list.
+var screenFlagsRe = regexp.MustCompile(`^[A-Za-z0-9_-]+=[0-9]+( [A-Za-z0-9_-]+=[0-9]+)*$`)
 
 // serverPIDRe is the shape the shell reader of a panes/ or screen/ file's
 // server= field requires; anything else would be written into the file as-is.
@@ -121,6 +129,12 @@ type paneStatus struct {
 	screenState string
 	screenTS    int64
 	screenFlags string
+
+	// shippedStatus and shippedScreen are the two states above in @claude_status
+	// and @agent_screen form on this host's clock, for a host that mirrors this
+	// one. Filled by stamp.
+	shippedStatus string
+	shippedScreen string
 }
 
 // parseAgentStatus turns an agentStatusFormat reply body into one row per
@@ -373,7 +387,7 @@ func (a *agentShipper) apply(cfg Config, rows []paneStatus) {
 		if live[id] {
 			continue
 		}
-		a.forget(id)
+		a.forget(cfg, id)
 	}
 }
 
@@ -400,6 +414,77 @@ func (a *agentShipper) pruneRetryState(rows []paneStatus) {
 			delete(a.expired, pane)
 		}
 	}
+}
+
+// ship fills the two option values from the parsed states. Values that are not
+// shaped like the writers' own are left out: they would reach a tmux argv.
+func (r *paneStatus) ship(skew int64) {
+	r.shippedStatus, r.shippedScreen = "", ""
+	if crewWordRe.MatchString(r.state) {
+		unseen := "0"
+		if r.unseen {
+			unseen = "1"
+		}
+		r.shippedStatus = fmt.Sprintf("%s %d %s", r.state, r.ts+skew, unseen)
+	}
+	if crewWordRe.MatchString(r.screenState) {
+		r.shippedScreen = fmt.Sprintf("%s %d", r.screenState, r.screenTS+skew)
+		if screenFlagsRe.MatchString(r.screenFlags) {
+			r.shippedScreen += " " + r.screenFlags
+		}
+	}
+}
+
+// shipState stamps the state copies that moved onto one mirror pane. It is
+// apart from stampPaneOptions so these, unset by forget, leave no tombstone.
+func shipState(cfg Config, localPane string, r, prev paneStatus) {
+	var argv []string
+	for _, o := range []struct{ opt, v, was string }{
+		{"@bridge_claude_status", r.shippedStatus, prev.shippedStatus},
+		{"@bridge_agent_screen", r.shippedScreen, prev.shippedScreen},
+	} {
+		if o.v == o.was {
+			continue
+		}
+		if len(argv) > 0 {
+			argv = append(argv, ";")
+		}
+		if o.v == "" {
+			argv = append(argv, "set-option", "-p", "-t", localPane, "-u", o.opt)
+			continue
+		}
+		argv = append(argv, "set-option", "-p", "-t", localPane, o.opt, o.v)
+	}
+	if len(argv) > 0 {
+		_ = cfg.LocalTmux(argv...)
+	}
+}
+
+// unshipState unsets the two state copies on a pane whose files are being
+// dropped, so a host mirroring this one does not keep showing them.
+func unshipState(cfg Config, id string, r paneStatus) {
+	var argv []string
+	for _, o := range []struct{ opt, v string }{
+		{"@bridge_claude_status", r.shippedStatus},
+		{"@bridge_agent_screen", r.shippedScreen},
+	} {
+		if o.v == "" {
+			continue
+		}
+		if len(argv) > 0 {
+			argv = append(argv, ";")
+		}
+		argv = append(argv, "set-option", "-p", "-t", "%"+id, "-u", o.opt)
+	}
+	if len(argv) > 0 {
+		_ = cfg.LocalTmux(argv...)
+	}
+}
+
+// parsed is the row without the values derived from the local clock skew.
+func (r paneStatus) parsed() paneStatus {
+	r.shippedStatus, r.shippedScreen = "", ""
+	return r
 }
 
 // stamp writes each row that moved and returns the local pane ids it saw, so
@@ -440,11 +525,13 @@ func (a *agentShipper) stamp(cfg Config, rows []paneStatus) (map[string]bool, bo
 		// local mark-seen hook, which clears `unseen` the moment you look at the
 		// mirror window while the remote's stamp still says 1. It also keeps the
 		// stamp below from forking tmux once per pane per second.
+		r.ship(a.skew)
 		prev, seen := a.written[id]
 		if seen && prev == r && !a.unsynced[id] {
 			continue
 		}
 		a.written[id] = r
+		shipState(cfg, localPane, r, prev)
 
 		// @bridge_proc is the mirror pane's real command: the local one runs a
 		// renderer, which would give every mirrored window the fallback icon.
@@ -476,6 +563,11 @@ func (a *agentShipper) stamp(cfg Config, rows []paneStatus) (map[string]bool, bo
 				a.wasWritten = map[string]bool{}
 			}
 			a.wasWritten[id] = true
+		}
+		// A new clock skew moves only the option copies. Rewriting the files for
+		// it would restore an `unseen` the local mark-seen hook has cleared.
+		if seen && prev.parsed() == r.parsed() && !a.unsynced[id] {
+			continue
 		}
 		if !trusted {
 			if a.unsynced == nil {
@@ -623,16 +715,22 @@ func stampPaneOptions(cfg Config, localPane string, r, prev paneStatus, seen, ha
 
 // clear drops every file this bridge wrote. The shell-side prune collects by
 // server-start mtime, so nothing else would ever reap them.
-func (a *agentShipper) clear() {
+func (a *agentShipper) clear(cfg Config) {
 	if !claudestatus.Ensure(a.dir) {
+		// The options carry nothing through that dir, so they still go.
+		for id, r := range a.written {
+			unshipState(cfg, id, r)
+			a.written[id] = r.parsed()
+		}
 		return
 	}
 	for id := range a.written {
-		a.forget(id)
+		a.forget(cfg, id)
 	}
 }
 
-func (a *agentShipper) forget(id string) {
+func (a *agentShipper) forget(cfg Config, id string) {
+	unshipState(cfg, id, a.written[id])
 	a.removeFiles(id)
 	a.removeScreenFile(id)
 	delete(a.written, id)
