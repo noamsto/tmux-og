@@ -984,7 +984,7 @@ index 00000000..99fb679c
 +	}
 +}
 diff --git a/layout.c b/layout.c
-index 84be9c92..dc7f9a4b 100644
+index 84be9c92..ca5d248d 100644
 --- a/layout.c
 +++ b/layout.c
 @@ -501,7 +501,7 @@ layout_cell_minimum(struct window *w, struct layout_cell *lc,
@@ -1208,19 +1208,40 @@ index 84be9c92..dc7f9a4b 100644
  	} else {
  		type = parent->type;
  		if (type == LAYOUT_TOPBOTTOM)
-@@ -2396,6 +2458,11 @@ layout_grow_cell(struct window *w, struct layout_cell *lc,
+@@ -2387,7 +2449,7 @@ layout_remove_tiled_cell(struct window *w, struct layout_cell *lc)
+ }
+
+ /* Grow a tiled cell, borrowing from siblings before enlarging the window. */
+-static void
++static int
+ layout_grow_cell(struct window *w, struct layout_cell *lc,
+     enum layout_type type, u_int needed)
+ {
+@@ -2396,6 +2458,13 @@ layout_grow_cell(struct window *w, struct layout_cell *lc,
  	int			 change;
 
  	while (needed != 0) {
 +		/* A column of the scroll layout grows alone. */
 +		if (type == LAYOUT_LEFTRIGHT && layout_scroll_is_column(w, lc)) {
++			if (w->layout_root->g.sx + needed > WINDOW_MAXIMUM)
++				return (-1);
 +			layout_scroll_set_width(w, lc, lc->g.sx + needed);
 +			break;
 +		}
  		if (parent == NULL) {
  			layout_resize_adjust(w, lc, type, needed);
  			window_resize(w, lc->g.sx, lc->g.sy, -1, -1);
-@@ -2417,7 +2484,7 @@ layout_grow_cell(struct window *w, struct layout_cell *lc,
+@@ -2410,14 +2479,16 @@ layout_grow_cell(struct window *w, struct layout_cell *lc,
+ 			}
+ 		}
+ 		before = layout_get_cell_size(lc, type);
+-		layout_grow_cell(w, parent, type, needed);
++		if (layout_grow_cell(w, parent, type, needed) != 0)
++			return (-1);
+ 		after = layout_get_cell_size(lc, type);
+ 		needed -= after - before;
+ 	}
++	return (0);
  }
 
  /* Restore a tiled cell, or split its neighbour if the layout changed. */
@@ -1229,7 +1250,7 @@ index 84be9c92..dc7f9a4b 100644
  layout_restore_tiled_cell(struct window *w, struct layout_cell *lc)
  {
  	struct layout_cell	*neighbour, *parent = lc->parent, *tiled;
-@@ -2425,21 +2492,27 @@ layout_restore_tiled_cell(struct window *w, struct layout_cell *lc)
+@@ -2425,26 +2496,34 @@ layout_restore_tiled_cell(struct window *w, struct layout_cell *lc)
  	enum layout_type	 type;
  	u_int			 size, available, other, old, minimum;
  	u_int			 generation = lc->generation;
@@ -1260,7 +1281,16 @@ index 84be9c92..dc7f9a4b 100644
  	} else {
  		tiled = layout_cell_get_first_tiled(neighbour);
  		while (!window_border_type_is_separate(w) &&
-@@ -2485,18 +2558,21 @@ layout_restore_tiled_cell(struct window *w, struct layout_cell *lc)
+-		    !layout_split_check_space(w, tiled->wp, neighbour, type))
+-			layout_grow_cell(w, neighbour, type, 1);
++		    !layout_split_check_space(w, tiled->wp, neighbour, type)) {
++			if (layout_grow_cell(w, neighbour, type, 1) != 0)
++				return (-1);
++		}
+ 		if (type == LAYOUT_LEFTRIGHT)
+ 			size = saved->sx;
+ 		else
+@@ -2485,18 +2564,21 @@ layout_restore_tiled_cell(struct window *w, struct layout_cell *lc)
  		parent->generation = lc->saved.previous;
  	}
  	saved->sx = UINT_MAX;
@@ -1387,10 +1417,10 @@ index 00000000..8c6dab67
 +exit 0
 diff --git a/regress/scroll-layout.sh b/regress/scroll-layout.sh
 new file mode 100644
-index 00000000..1e73a7c0
+index 00000000..b6605628
 --- /dev/null
 +++ b/regress/scroll-layout.sh
-@@ -0,0 +1,181 @@
+@@ -0,0 +1,197 @@
 +#!/bin/sh
 +
 +# Scroll layout: columns keep their widths on a strip wider than the client,
@@ -1565,6 +1595,22 @@ index 00000000..1e73a7c0
 +check '1 124' $TMUX2 display -t main -p '#{pane_floating_flag} #{pane_left}'
 +check 120 offset "$A"
 +$TMUX2 kill-pane -t main || exit 1
++
++# Tiling a pane which needs a column wider than the strip allows fails.
++A=$($TMUX2 new -d -x80 -y24 -s max -P -F '#{pane_id}' 'exec cat') || exit 1
++$TMUX2 setw -t max scroll-layout off || exit 1
++V=$($TMUX2 split -v -t $A -P -F '#{pane_id}' 'exec cat') || exit 1
++F=$($TMUX2 split -h -t $A -P -F '#{pane_id}' 'exec cat') || exit 1
++$TMUX2 break-pane -W -d -s $F || exit 1
++$TMUX2 setw -t max scroll-layout on || exit 1
++$TMUX2 split -h -f -t $A 'exec cat' || exit 1
++C=$($TMUX2 list-panes -t max -F '#{pane_id}' | tail -1)
++$TMUX2 resize-pane -t $V -x 2 || exit 1
++$TMUX2 resize-pane -t $C -x 10000 || exit 1
++timeout 10 $TMUX2 join-pane -s $F -t $F 2>/dev/null
++[ $? -eq 1 ] || exit 1
++check 1 $TMUX2 display -p -t $F '#{pane_floating_flag}'
++$TMUX2 kill-session -t max || exit 1
 +
 +# Without the option, the window is the client's width again.
 +$TMUX2 set -g scroll-layout off || exit 1
