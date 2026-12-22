@@ -7,6 +7,8 @@ bats_require_minimum_version 1.5.0
 # stamp every list-windows -a row.
 
 setup() {
+	# Glyph widths below are counted in characters.
+	export LANG=C.UTF-8 LC_ALL=C.UTF-8
 	TDIR="$BATS_TEST_TMPDIR"
 	export TMUX_TMPDIR="$TDIR/tmux"
 	export XDG_DATA_HOME="$BATS_TEST_TMPDIR/data"
@@ -96,8 +98,15 @@ padded_of() {
 	tmux show -wv -t "$1" @window_icon_padded 2>/dev/null || true
 }
 
+strip_styles() { sed 's/#\[[^]]*\]//g'; }
+
 display_of() {
-	tmux show -wv -t "$1" @window_icon_display 2>/dev/null || true
+	tmux show -wv -t "$1" @window_icon_display 2>/dev/null | strip_styles || true
+}
+
+# The pad of a shell window in a git checkout with no GitHub origin.
+git_pad() {
+	printf '\ue725%*s' "$((PAD_LEN - 1))" ''
 }
 
 opt_of() {
@@ -131,20 +140,20 @@ bare_id() {
 	while IFS='|' read -r sess idx; do
 		[ -n "$sess" ] || continue
 		n=$((n + 1))
-		padded=$(padded_of "$sess:$idx")
+		padded=$(padded_of "$sess:$idx" | strip_styles)
 		[ ${#padded} -eq "$PAD_LEN" ] ||
 			{ echo "$sess:$idx padded len ${#padded} want $PAD_LEN value [$padded]" && false; }
 	done < <(tmux list-windows -a -F '#{session_name}|#{window_index}')
 	[ "$n" -eq 3 ] || { echo "expected 3 windows, got $n" && false; }
 
-	# Shell windows: empty pad (spaces), empty display.
+	# Shell windows show the checkout's git glyph.
 	disp=$(display_of A:0)
-	[ -z "$disp" ]
-	padded=$(padded_of A:0)
-	[ "$padded" = "$(printf '%*s' "$PAD_LEN" '')" ]
+	[ "$disp" = $'\ue725' ]
+	padded=$(padded_of A:0 | strip_styles)
+	[ "$padded" = "$(git_pad)" ]
 
-	padded=$(padded_of B:0)
-	[ "$padded" = "$(printf '%*s' "$PAD_LEN" '')" ]
+	padded=$(padded_of B:0 | strip_styles)
+	[ "$padded" = "$(git_pad)" ]
 
 	# B:1's executable is named claude → ICON_MAP hit, display is the mapped glyph.
 	disp=$(display_of B:1)
@@ -182,9 +191,9 @@ bare_id() {
 	done < <(tmux list-sessions -F '#{session_id}|#{session_name}')
 	[ -n "$sid" ] || { echo "could not resolve session id for a|b" && false; }
 
-	padded=$(padded_of "$sid:0")
-	[ "$padded" = "$(printf '%*s' "$PAD_LEN" '')" ] ||
-		{ echo "$sid:0 padded [$padded] want $PAD_LEN spaces" && false; }
+	padded=$(padded_of "$sid:0" | strip_styles)
+	[ "$padded" = "$(git_pad)" ] ||
+		{ echo "$sid:0 padded [$padded] want the git pad" && false; }
 }
 
 # #671 backstop: a shell with no OSC 133 support never fires

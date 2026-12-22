@@ -4,12 +4,24 @@ How the multi-line status bar is laid out and how `tmux-reflow-windows` sizes th
 
 ## Two Icon Variables
 
-- `@window_icon_display` — unpadded, used in `automatic-rename-format` (window tab names) and top-right status
+- `@window_icon_display` — unpadded, used in the status tabs, side status and top-right status (`automatic-rename-format` uses its untinted twin `@window_icon_name`)
 - `@window_icon_padded` — fixed-width padded to `MAX_ICONS * 3 + 2` cells, used in status-format ENTRY for `|` separator alignment. Set by both `tmux-update-icons` (every 1s) and `tmux-reflow-windows` (on layout events)
 
 Icon display width is computed per-icon from Unicode codepoint: nerd font PUA (U+E000-F8FF, U+F0000+) = 1 cell, emoji/other = 2 cells, plus 1 space each. `wc -L` is unreliable for nerd font glyphs (reports 0 for PUA range) and emoji with variant selectors.
 
 **Task-runner icons (#1136).** `just`/`make` run their recipe in their own process group, so `pane_current_command` names the runner for the whole recipe. `tmux-update-icons` swaps a runner pane's name (not a `@bridge_proc` mirror's) for the first descendant of the runner that is neither a shell nor another runner (`resolve_runner_child` in `lib-icons.sh`; `just → sh → nix` gives `nix`, an idle runner keeps its own name) before it feeds `win_procs` and `sess_active_proc`, so the window icon and `@active_pane_icon` agree. The loop holds a `@R<pane_id>.` placeholder to keep icon order, and **one** `ps -Ao pid,ppid,comm` runs after the loop, only when a runner pane exists (no extra fork otherwise; `tests/runner-child.bats`). `#{pane_pid}` sits before `@window_task` in the `list-panes` row (the task stays last). A resolved agent command (`just` running `claude`) now counts as an agent process for `@window_has_agent`. The picker's `icons.go` is unchanged.
+
+## Windows with no agent (#1569)
+
+`tmux-update-icons` decorates a window that has no agent command, no claude/standby state and is not a mirror (`decorate_window_icons`, `lib-icons.sh`); anything else keeps the plain `build_proc_icons` output.
+
+- A process icon is tinted by `PROC_KIND` (editor green, remote sky, build yellow, repl teal, vcs peach; other names untinted). A non-shell process whose `ICON_MAP` icon is missing or empty gets a cog, in its `PROC_KIND` colour, else dim. Shells are `IDLE_SHELLS`, deliberately separate from the runner-resolution `SHELL_CMDS`.
+- With no process icon at all, the first non-floating pane's folder is shown: folder (dim), git checkout (peach), or GitHub checkout (lavender, `origin` on github.com). `folder_context` reads `.git`, `commondir` and `config` in pure bash (no git, no network), each read capped. It runs in a `timeout 2` child only when the path or `@branch` changes, and the answer is memoised in `@window_ctx`; a `git remote add` alone shows up at the next such change.
+- Colours are lib-claude's `H_*` literals, because an option value is not format-expanded, so `#{@og_c_*}` cannot be used inside it.
+- `@window_icon_name` carries the same icons without the kind tints and is what `automatic-rename-format` renders, so `window_name` (menus, pickers, bridge mirrors) gains no new colour codes. Only those tints are omitted: on agent, standby and mirror windows it equals `@window_icon_display`, state colour included.
+- A mirror window is left alone: its path is the launcher's and whether the remote runs an agent is unknown here.
+- In sidebar mode the icon is a status item, so a shell window with any identity item now draws the three-row card.
+- The picker's Go icons (`picker/icons.go`) are not decorated.
 
 ## Status Bar Layout
 

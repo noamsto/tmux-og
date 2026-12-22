@@ -280,6 +280,11 @@ build_window_label() {
 		# Last resort: the repo dir basename. A bare "main" labels every
 		# default-branch window identically across repos.
 		REPLY_REST="${pane_path##*/}"
+		if [[ -n ${HOME:-} && $pane_path == "$HOME" ]]; then
+			REPLY_REST="~"
+		elif [[ $pane_path == / ]]; then
+			REPLY_REST="/"
+		fi
 	fi
 
 	REPLY="${REPLY_ID}${REPLY_REST}"
