@@ -836,14 +836,15 @@ wait_stamp() {
 	[ "$(tmux -u display -p -t "$float" '#{pane-border-format}')" = "DISPATCH" ]
 }
 
-@test "float hook: break-pane of the float unstamps it (window-linked, no layout-changed)" {
+@test "float hook: break-pane keeps the float floating and decorated" {
 	install_float_hook
 	mkfloat
 	wait_stamp "$float" 1
 	tmux break-pane -d -s "$float"
-	wait_stamp "$float" ""
-	[ -z "$(tmux show -pv -t "$float" pane-border-style)" ]
-	[ -z "$(tmux show -pv -t "$float" pane-border-format)" ]
+	[ "$(tmux display -p -t "$float" '#{window_id}')" != "$WIN" ]
+	[ "$(tmux display -p -t "$float" '#{pane_floating_flag}')" = 1 ]
+	wait_stamp "$float" 1
+	[[ "$(style "$float" active)" == *"fg=#94e2d5"* ]]
 }
 
 @test "float hook: a popup keeps its pane_title format" {
