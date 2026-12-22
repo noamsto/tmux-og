@@ -720,6 +720,7 @@ func (a *agentShipper) clear(cfg Config) {
 		// The options carry nothing through that dir, so they still go.
 		for id, r := range a.written {
 			unshipState(cfg, id, r)
+			a.written[id] = r.parsed()
 		}
 		return
 	}

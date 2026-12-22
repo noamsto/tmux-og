@@ -243,8 +243,9 @@ var (
 	crewPhaseRe = regexp.MustCompile(`^[a-z][a-z_]*$`)
 	crewModelRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 
-	repoRe = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
-	hostRe = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._@-]*$`)
+	// IPv6 literals included: a mirrored host dropped as unusable would be
+	// taken for no mirror at all.
+	hostRe = regexp.MustCompile(`^[A-Za-z0-9_:\[][A-Za-z0-9._@:\[\]-]*$`)
 )
 
 // parseWindowLabels turns a windowLabelFormat reply body into one sanitized row
@@ -279,8 +280,8 @@ func parseWindowLabels(body string) []labelRow {
 			repo = githubSlug(origin)
 		}
 		// Only a mirrored source window carries a repo of its own.
-		if nested := matching(cleanLabelValueExact(at(30), urlMaxRunes), repoRe); nested != "" {
-			repo = nested
+		if owner, name, ok := strings.Cut(cleanLabelValueExact(at(30), urlMaxRunes), "/"); ok && validSlug(owner, name) {
+			repo = owner + "/" + name
 		}
 		out = append(out, labelRow{
 			id:          at(0),

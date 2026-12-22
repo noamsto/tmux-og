@@ -125,7 +125,7 @@ func newSideRowPieces(base string) sideRowPieces {
 	repoShown := "#{?" + worker + "," + workerRepo + "," + crewRepoShown + "}"
 
 	// @bridge_card_host is the daemon's answer to which host a card names: set on
-	// placed mirrors and on crew workers' mirrors.
+	// mirrors of a mirror, placed mirrors and crew workers' mirrors.
 	cardHost := "#{@bridge_card_host}"
 
 	return sideRowPieces{

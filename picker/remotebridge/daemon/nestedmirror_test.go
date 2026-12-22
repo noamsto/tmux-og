@@ -93,6 +93,7 @@ func TestLabelShipperCardHost(t *testing.T) {
 		{"direct worker", labelRow{id: "@1", crewName: "cobalt"}, false, "halo"},
 		{"mirror of a mirror", labelRow{id: "@1", crewName: "cobalt", originHost: "mbp"}, false, "mbp"},
 		{"plain window", labelRow{id: "@1"}, false, ""},
+		{"IPv6 origin", oneRow(t, 31, "2001:db8::1"), false, "2001:db8::1"},
 		{"placed plain window", labelRow{id: "@1"}, true, "halo"},
 	} {
 		var calls []string
@@ -160,5 +161,16 @@ func TestAgentShipperShipsStateOptions(t *testing.T) {
 	a.apply(cfg, row)
 	if !has("@bridge_claude_status", "waiting 111 1") {
 		t.Errorf("not re-stamped after clear: %v", calls)
+	}
+
+	// An untrusted status dir keeps the rows but not the options.
+	if err := os.Chmod(dir, 0o777); err != nil { //nolint:gosec // G302: the loose root under test
+		t.Fatal(err)
+	}
+	a.clear(cfg)
+	calls = nil
+	a.apply(cfg, row)
+	if !has("@bridge_claude_status", "waiting 111 1") {
+		t.Errorf("not re-stamped after a clear on a loose root: %v", calls)
 	}
 }
