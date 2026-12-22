@@ -15,12 +15,12 @@ Icon display width is computed per-icon from Unicode codepoint: nerd font PUA (U
 
 `tmux-update-icons` decorates a window that has no agent command, no claude/standby state and is not a mirror (`decorate_window_icons`, `lib-icons.sh`); anything else keeps the plain `build_proc_icons` output.
 
-- A process icon is tinted by `PROC_KIND` (editor green, remote sky, build yellow, repl teal, vcs peach; other names untinted). A non-shell process with no `ICON_MAP` entry gets a dim cog. Shells are `IDLE_SHELLS`, deliberately separate from the runner-resolution `SHELL_CMDS`.
-- With no process icon at all, the first non-floating pane's folder is shown: folder (dim), git checkout (peach), or GitHub checkout (lavender, `origin` on github.com). `folder_context` reads `.git`, `commondir` and `config` in pure bash, once per path per tick: no git fork and no network.
+- A process icon is tinted by `PROC_KIND` (editor green, remote sky, build yellow, repl teal, vcs peach; other names untinted). A non-shell process whose `ICON_MAP` icon is missing or empty gets a cog, in its `PROC_KIND` colour, else dim. Shells are `IDLE_SHELLS`, deliberately separate from the runner-resolution `SHELL_CMDS`.
+- With no process icon at all, the first non-floating pane's folder is shown: folder (dim), git checkout (peach), or GitHub checkout (lavender, `origin` on github.com). `folder_context` reads `.git`, `commondir` and `config` in pure bash (no git, no network), each read capped. It runs in a `timeout 2` child only when the path or `@branch` changes, and the answer is memoised in `@window_ctx`; a `git remote add` alone shows up at the next such change.
 - Colours are lib-claude's `H_*` literals, because an option value is not format-expanded, so `#{@og_c_*}` cannot be used inside it.
-- `@window_icon_name` carries the same icons without the kind tints and is what `automatic-rename-format` renders, so `window_name` (menus, pickers, bridge mirrors) gains no colour codes.
+- `@window_icon_name` carries the same icons without the kind tints and is what `automatic-rename-format` renders, so `window_name` (menus, pickers, bridge mirrors) gains no new colour codes. Only those tints are omitted: on agent, standby and mirror windows it equals `@window_icon_display`, state colour included.
 - A mirror window is left alone: its path is the launcher's and whether the remote runs an agent is unknown here.
-- In sidebar mode the icon is a status item, so a shell window with an issue or PR now draws the three-row card.
+- In sidebar mode the icon is a status item, so a shell window with any identity item now draws the three-row card.
 - The picker's Go icons (`picker/icons.go`) are not decorated.
 
 ## Status Bar Layout

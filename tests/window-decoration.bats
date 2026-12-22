@@ -152,3 +152,27 @@ DIM='#6c7086' PEACH='#fab387' LAVENDER='#b4befe' GREEN='#a6e3a1' SKY='#89dceb'
 	[ "$status" -eq 0 ]
 	[ "$(opt "$repo" @window_icon_display)$(opt "$repo" @window_icon_padded)" = "$before" ]
 }
+
+@test "the folder probe runs once per folder, until the folder changes" {
+	local repo
+	repo=$(win "$TDIR/repo" bash)
+	# The first tick seeds @branch, so the folder is keyed with it from the second.
+	tick
+	tick
+	[[ $(opt "$repo" @window_ctx) == "git main:"* ]]
+	git -C "$TDIR/repo" remote add origin https://www.github.com/o/r.git
+	tick
+	icon_is "$repo" $'\ue725' "$PEACH"
+	tmux set -w -u -t "$repo" @window_ctx
+	tick
+	icon_is "$repo" $'\uf09b' "$LAVENDER"
+}
+
+@test "a huge sparse git config does not stall the tick" {
+	local repo
+	truncate -s 1T "$TDIR/repo/.git/config"
+	repo=$(win "$TDIR/repo" bash)
+	run timeout 20 bash "$TDIR/update-icons.sh" S
+	[ "$status" -eq 0 ]
+	icon_is "$repo" $'\ue725' "$PEACH"
+}

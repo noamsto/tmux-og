@@ -100,19 +100,19 @@ declare -A PROC_KIND=(
 	["git"]=vcs ["gh"]=vcs ["lazygit"]=vcs ["lazyjj"]=vcs ["gitui"]=vcs ["jj"]=vcs ["tig"]=vcs
 )
 # A shell is the idle state of a pane, so it never gets the generic process glyph.
-IDLE_SHELLS=" sh bash dash zsh fish nu tcsh csh ksh mksh "
+IDLE_SHELLS=" sh bash dash zsh fish nu tcsh csh ksh mksh xonsh elvish pwsh "
 CTX_ICON_PROC=$'\xef\x80\x93'   # nerd: nf-fa-cog (U+F013)
 CTX_ICON_DIR=$'\xef\x81\xbb'    # nerd: nf-fa-folder (U+F07B)
 CTX_ICON_GIT=$'\xee\x9c\xa5'    # nerd: nf-dev-git_branch (U+E725)
 CTX_ICON_GITHUB=$'\xef\x82\x9b' # nerd: nf-fa-github (U+F09B)
-declare -A CTX_CACHE=()
 
 # folder_context PATH
 # Sets REPLY to github (a git checkout whose origin is on github.com), git or
-# dir. Reads .git and its config directly: it runs on the status tick, where a
-# git fork per window is too much.
+# dir, reading .git and its config directly. Those files belong to whatever
+# checkout a pane sits in, so every read is capped and stops at a NUL: bash
+# drops NULs without counting them against -n.
 folder_context() {
-	local d="$1" gitdir common line origin=0
+	local d="$1" gitdir common config line origin=0
 	REPLY=dir
 	[[ $d == /* ]] || return 0
 	while [[ ! -e $d/.git ]]; do
@@ -125,7 +125,8 @@ folder_context() {
 	else
 		# Linked worktree or submodule: .git is a "gitdir: <path>" file.
 		[[ -f $d/.git ]] || return 0
-		IFS= read -r -n 4096 line <"$d/.git" || [[ -n $line ]] || return 0
+		IFS= read -r -d '' -n 4096 line <"$d/.git" || [[ -n $line ]] || return 0
+		line="${line%%$'\n'*}"
 		[[ $line == "gitdir: "* ]] || return 0
 		gitdir="${line#gitdir: }"
 		[[ $gitdir == /* ]] || gitdir="$d/$gitdir"
@@ -133,19 +134,31 @@ folder_context() {
 	REPLY=git
 	common="$gitdir"
 	if [[ -f $gitdir/commondir ]]; then
-		IFS= read -r -n 4096 line <"$gitdir/commondir" || [[ -n $line ]] || return 0
+		IFS= read -r -d '' -n 4096 line <"$gitdir/commondir" || [[ -n $line ]] || return 0
+		line="${line%%$'\n'*}"
 		[[ $line == /* ]] && common="$line" || common="$gitdir/$line"
 	fi
 	[[ -f $common/config ]] || return 0
+	IFS= read -r -d '' -n 65536 config <"$common/config" || [[ -n $config ]] || return 0
 	while read -r line || [[ -n $line ]]; do
 		if [[ $line == "["* ]]; then
 			origin=0
 			[[ $line == '[remote "origin"]'* ]] && origin=1
-		elif ((origin)) && [[ $line =~ ^url[[:space:]]*=.*(@|//)github\.com[:/] ]]; then
+		elif ((origin)) && [[ $line =~ ^url[[:space:]]*=.*(@|//)(www\.)?github\.com[:/] ]]; then
 			REPLY=github
 			return 0
 		fi
-	done <"$common/config"
+	done <<<"$config"
+}
+
+# probe_folder_context PATH — folder_context in a child with a deadline, so a
+# path on a stalled mount cannot wedge the caller. Sets REPLY.
+probe_folder_context() {
+	# shellcheck disable=SC2016  # expands in the child
+	REPLY=$(timeout 2 "$BASH" -c "$(declare -f folder_context)"'
+folder_context "$1"
+printf %s "$REPLY"' _ "$1" 2>/dev/null) || REPLY=dir
+	[[ -n $REPLY ]] || REPLY=dir
 }
 
 # _decor_add ICON COLOR — appends one icon to REPLY/REPLY_PLAIN/REPLY_DW.
@@ -160,14 +173,15 @@ _decor_add() {
 	((REPLY_DW += _ICW + 1))
 }
 
-# decorate_window_icons "proc1 proc2 ..." MAX_COUNT PATH
+# decorate_window_icons "proc1 proc2 ..." MAX_COUNT
 # build_proc_icons for a window with no coding agent: icons are tinted by
-# process kind, a long-running process with no icon gets a generic one, and a
-# window running only shells shows what its folder is. Colours are lib-claude's
+# process kind and a long-running process with no icon gets a generic one. A
+# window running only shells comes back empty, for append_context_icon.
+# Colours are lib-claude's
 # H_* (setup_claude_colors must have run). Sets REPLY, REPLY_PLAIN (the same
 # icons without colour codes, for window_name) and REPLY_DW.
 decorate_window_icons() {
-	local procs="$1" max="$2" path="$3" proc icon color count=0
+	local procs="$1" max="$2" proc icon color count=0
 	local -A written=()
 	REPLY=""
 	REPLY_PLAIN=""
@@ -196,14 +210,12 @@ decorate_window_icons() {
 		_decor_add "$icon" "$color"
 		((count++)) || true
 	done
-	((count == 0)) && [[ -n $path ]] || return 0
-	if [[ -z ${CTX_CACHE[$path]:-} ]]; then
-		local out="$REPLY"
-		folder_context "$path"
-		CTX_CACHE[$path]="$REPLY"
-		REPLY="$out"
-	fi
-	case "${CTX_CACHE[$path]}" in
+}
+
+# append_context_icon KIND — adds folder_context's KIND to decorate_window_icons'
+# result.
+append_context_icon() {
+	case "$1" in
 	github) _decor_add "$CTX_ICON_GITHUB" "$H_SB" ;;
 	git) _decor_add "$CTX_ICON_GIT" "$H_W" ;;
 	*) _decor_add "$CTX_ICON_DIR" "$H_I" ;;

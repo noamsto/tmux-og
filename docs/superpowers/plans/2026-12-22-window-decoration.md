@@ -34,7 +34,7 @@ B: nested `#{?#{==:#{pane_current_command},...}}` chains in the formats. Rejecte
 - Label: `$HOME` -> `~`, `/` -> `/`.
 
 ## Files
-scripts/lib-icons.sh (kind table, `decorate_proc_icons`, `window_context`), scripts/tmux-update-icons.sh,
+scripts/lib-icons.sh (kind table, `decorate_window_icons`, `folder_context`), scripts/tmux-update-icons.sh,
 scripts/lib-enrich.sh, config/tmux.conf.tmpl + config/tmux.conf.reference.nix (rename format),
 flake.nix (new check), tests/window-decoration.bats (new), tests/enrich.bats,
 tests/update-icons-all-windows.bats (shell windows now have a context icon), docs/agents/status-bar.md,
@@ -71,3 +71,7 @@ Sidebar: a window with identity (issue/PR) now also has a status item, so its ca
 - Step: before/after renderings. Private server (own TMUX_TMPDIR/CLAUDE_STATUS_DIR/XDG_DATA_HOME,
   `-L probe`), same fixtures (plain dir, git repo, GitHub checkout with PR, nvim/ssh/build/REPL,
   unmapped process) run against base scripts (from `git show <base>:`) and branch scripts.
+
+## After review
+- The folder probe is memoised in `@window_ctx` (keyed `@branch:path`) and runs under `timeout 2`;
+  its reads are capped and stop at a NUL, replacing the per-tick walk and in-process cache above.

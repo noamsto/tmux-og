@@ -542,7 +542,7 @@ main() {
 	# cannot shift later fields (the #580 discriminator: @window_icon_padded
 	# never set).
 	declare -A pane_to_win win_procs win_pane_path win_cur_branch win_active_pane win_cur_task win_cur_name pane_cur_relaunch pane_img_src pane_idx
-	declare -A win_cur_display win_cur_iname win_cur_padded win_cur_ago win_cur_rename win_cur_crew win_cur_crew_seen win_cur_bridge
+	declare -A win_cur_display win_cur_iname win_cur_ctx win_cur_padded win_cur_ago win_cur_rename win_cur_crew win_cur_crew_seen win_cur_bridge
 	declare -A win_panes win_cur_has_agent win_cur_manual win_cur_naming_dirty win_cur_crew_id
 	declare -A runner_panes
 	declare -A all_sess sess_cur_active_icon sess_cur_session_fg sess_active_proc sess_active_win
@@ -596,7 +596,7 @@ main() {
 	# pane_active/window_active — a '|' in any then cannot shift the flags the
 	# rest of this script trusts as fixed-format. window_name is free-form, so it
 	# is s/[|]/ /-wrapped and sits after that canary.
-	while IFS='|' read -r pane_id sess idx pidx pane_path proc cur_branch pane_floating cur_worktree cur_cwd_seen cur_label_seen pane_active window_active cur_ai_name cur_relaunch cur_display cur_padded cur_ago cur_rename opt_active_icon opt_session_fg cur_crew cur_crew_seen cur_bridge bridge_proc cur_img_src cur_has_agent cur_manual cur_naming_dirty cur_crew_id cur_wname cur_og_dispatchers cur_iname pane_pid cur_task; do
+	while IFS='|' read -r pane_id sess idx pidx pane_path proc cur_branch pane_floating cur_worktree cur_cwd_seen cur_label_seen pane_active window_active cur_ai_name cur_relaunch cur_display cur_padded cur_ago cur_rename opt_active_icon opt_session_fg cur_crew cur_crew_seen cur_bridge bridge_proc cur_img_src cur_has_agent cur_manual cur_naming_dirty cur_crew_id cur_wname cur_og_dispatchers cur_iname cur_ctx pane_pid cur_task; do
 		[[ -n $pane_id ]] || continue
 		# A mirror pane runs the bridge renderer; @bridge_proc carries what the
 		# remote pane is actually running, which is what the icons should show.
@@ -630,6 +630,7 @@ main() {
 			win_cur_name[$wkey]="$cur_ai_name"
 			win_cur_display[$wkey]="$cur_display"
 			win_cur_iname[$wkey]="$cur_iname"
+			win_cur_ctx[$wkey]="$cur_ctx"
 			win_cur_padded[$wkey]="$cur_padded"
 			win_cur_ago[$wkey]="$cur_ago"
 			win_cur_rename[$wkey]="$cur_rename"
@@ -683,7 +684,7 @@ main() {
 		# A modal float is chrome, not window content: excluded from this pass
 		# entirely, and the pane under it counts as active while it's open. See
 		# docs/agents/floats.md.
-	done < <(tmux list-panes -a -f '#{!:#{pane_modal_flag}}' -F '#{pane_id}|#{session_id}|#{window_index}|#{pane_index}|#{pane_current_path}|#{pane_current_command}|#{@branch}|#{pane_floating_flag}|#{@worktree}|#{@window_cwd_seen}|#{@window_label_seen}|#{?window_modal_pane,#{pane_last},#{pane_active}}|#{window_active}|#{s/[|]/ /:@window_ai_name}|#{s/[|]/ /:@remux_relaunch}|#{@window_icon_display}|#{@window_icon_padded}|#{@window_claude_ago}|#{automatic-rename}|#{@active_pane_icon}|#{@claude_session_fg}|#{@crew_name}#{?#{@crew_dispatcher_host}, #{s/[|]/ /:@crew_dispatcher_host},}|#{@crew_seen}|#{@bridge_win}|#{@bridge_proc}|#{@claude_img_src}|#{@window_has_agent}|#{@window_manual_name}|#{@window_naming_dirty}|#{s/[|]/ /:@crew_id}|#{s/[|]/ /:window_name}|#{@og_dispatchers}|#{@window_icon_name}|#{pane_pid}|#{@window_task}')
+	done < <(tmux list-panes -a -f '#{!:#{pane_modal_flag}}' -F '#{pane_id}|#{session_id}|#{window_index}|#{pane_index}|#{pane_current_path}|#{pane_current_command}|#{@branch}|#{pane_floating_flag}|#{@worktree}|#{@window_cwd_seen}|#{@window_label_seen}|#{?window_modal_pane,#{pane_last},#{pane_active}}|#{window_active}|#{s/[|]/ /:@window_ai_name}|#{s/[|]/ /:@remux_relaunch}|#{@window_icon_display}|#{@window_icon_padded}|#{@window_claude_ago}|#{automatic-rename}|#{@active_pane_icon}|#{@claude_session_fg}|#{@crew_name}#{?#{@crew_dispatcher_host}, #{s/[|]/ /:@crew_dispatcher_host},}|#{@crew_seen}|#{@bridge_win}|#{@bridge_proc}|#{@claude_img_src}|#{@window_has_agent}|#{@window_manual_name}|#{@window_naming_dirty}|#{s/[|]/ /:@crew_id}|#{s/[|]/ /:window_name}|#{@og_dispatchers}|#{@window_icon_name}|#{s/[|]/ /:@window_ctx}|#{pane_pid}|#{@window_task}')
 
 	# Resolve runner placeholders: one ps for the whole tick, none when
 	# no pane runs a task runner.
@@ -1102,7 +1103,22 @@ main() {
 		# mirror's occupancy is unknown here.
 		c_state="${win_claude_state[$wkey]:-}"
 		if [[ -z $has_agent && -z $c_state && -z ${win_standby[$wkey]:-} && ${win_cur_bridge[$wkey]:-} != 1 ]]; then
-			decorate_window_icons "${win_procs[$wkey]:-}" "$MAX_ICONS" "$pane_path"
+			decorate_window_icons "${win_procs[$wkey]:-}" "$MAX_ICONS"
+			if [[ -z $REPLY && -n $pane_path ]]; then
+				# Probed once per folder or branch and memoised on the window.
+				ctx_key="${win_cur_branch[$wkey]:-}:${pane_path//|/ }"
+				ctx="${win_cur_ctx[$wkey]:-}"
+				if [[ ${ctx#* } != "$ctx_key" ]]; then
+					probe_folder_context "$pane_path"
+					ctx="$REPLY $ctx_key"
+					# Direct argv: a path may contain a single quote.
+					tmux set-option -t "${win_cwd_pane[$wkey]:-$target}" -w @window_ctx "$ctx"
+					REPLY=""
+					REPLY_PLAIN=""
+					REPLY_DW=0
+				fi
+				append_context_icon "${ctx%% *}"
+			fi
 			name_icon_str="${REPLY_PLAIN% }"
 		else
 			build_proc_icons "${win_procs[$wkey]:-}" "$MAX_ICONS"
