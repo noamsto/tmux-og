@@ -40,19 +40,60 @@ const mainLoopTickInterval = 5 * time.Second
 // authority — so no consumer re-implements that fallback.
 // Unquoted: it is both a -F argument and a subscription format, and only the
 // call site knows which quoting each needs.
-const windowLabelFormat = "#{window_id}|#{@crew_name}|#{@crew_color}|#{@pr_number}|#{@pr_state}|#{@pr_check_state}|#{@pr_mergeable}|#{@window_pr_plain}|" +
-	"#{s/[|]/ /:@issue_provider}|#{s/[|]/ /:@issue_id}|#{s/[|]/ /:@issue_url}|#{s/[|]/ /:@pr_url}|#{s/[|]/ /:@pr_draft}|" +
-	"#{s/[|]/ /:@branch}|#{s/[|]/ /:#{?@worktree,#{@worktree},#{@git_root}}}|#{s/[|]/ /:@issue_title}|#{s/[|]/ /:@pr_title}|" +
-	"#{s/[|]/ /:@pr_review}|#{s/[|]/ /:@pr_auto_merge}|#{s/[|]/ /:@pr_check_progress}|" +
-	"#{s/[|]/ /:@crew_branch}|#{s/[|]/ /:@crew_id}|" +
-	"#{s/[|]/ /:@og_bridge_origin}|" +
-	"#{s/[|]/ /:@crew_phase}|#{s/[|]/ /:@crew_phase_step}|#{s/[|]/ /:@crew_ac}|#{s/[|]/ /:@crew_alert}|" +
-	"#{s/[|]/ /:@crew_summary}|#{s/[|]/ /:@crew_model_short}|#{s/[|]/ /:@crew_tier}|" +
-	"#{@window_label_id}|#{@window_label_rest_long}"
+var windowLabelFormat = "#{window_id}|" +
+	strings.Join([]string{
+		carried("@crew_name", "@bridge_crew_name"),
+		carried("@crew_color", "@bridge_crew_color"),
+		carried("@pr_number", "@bridge_pr_number"),
+		carried("@pr_state", "@bridge_pr_state"),
+		carried("@pr_check_state", "@bridge_pr_check_state"),
+		carried("@pr_mergeable", "@bridge_pr_mergeable"),
+		carried("@window_pr_plain", "@bridge_pr_plain"),
+		stripped("@issue_provider", "@bridge_issue_provider"),
+		stripped("@issue_id", "@bridge_issue_id"),
+		stripped("@issue_url", "@bridge_issue_url"),
+		stripped("@pr_url", "@bridge_pr_url"),
+		stripped("@pr_draft", "@bridge_pr_draft"),
+		stripped("@branch", "@bridge_branch"),
+		// Empty on a mirror: its dir is a path on a third host, and @bridge_dir
+		// consumers open paths on the host they are bridged to.
+		"#{s/[|]/ /:#{?#{@bridge_win},,#{?@worktree,#{@worktree},#{@git_root}}}}",
+		stripped("@issue_title", "@bridge_issue_title"),
+		stripped("@pr_title", "@bridge_pr_title"),
+		stripped("@pr_review", "@bridge_pr_review"),
+		stripped("@pr_auto_merge", "@bridge_pr_auto_merge"),
+		stripped("@pr_check_progress", "@bridge_pr_check_progress"),
+		stripped("@crew_branch", "@bridge_crew_branch"),
+		stripped("@crew_id", "@bridge_crew_id"),
+		"#{s/[|]/ /:#{?#{@bridge_win},,#{@og_bridge_origin}}}",
+		stripped("@crew_phase", "@bridge_crew_phase"),
+		stripped("@crew_phase_step", "@bridge_crew_phase_step"),
+		stripped("@crew_ac", "@bridge_crew_ac"),
+		stripped("@crew_alert", "@bridge_crew_alert"),
+		stripped("@crew_summary", "@bridge_crew_summary"),
+		stripped("@crew_model_short", "@bridge_crew_model_short"),
+		stripped("@crew_tier", "@bridge_crew_tier"),
+		"#{s/[|]/ /:#{?#{@bridge_win},#{@bridge_repo},}}",
+		"#{s/[|]/ /:#{?#{@bridge_win},#{?#{@bridge_origin_host},#{@bridge_origin_host},#{@bridge_host}},}}",
+		carried("@window_label_id", "@bridge_label_id"),
+		carried("@window_label_rest_long", "@bridge_label_rest_long"),
+	}, "|")
+
+// carried reads option local from a remote window, or its @bridge_* twin when
+// that window is itself a mirror: a mirror holds a third host's state only
+// under the daemon-owned names.
+func carried(local, twin string) string {
+	return "#{?#{@bridge_win},#{" + twin + "},#{" + local + "}}"
+}
+
+// stripped is carried with every '|' removed on the remote.
+func stripped(local, twin string) string {
+	return "#{s/[|]/ /:" + carried(local, twin) + "}"
+}
 
 // windowLabelFields is windowLabelFormat's field count, shared with the test
 // fixture so the parser and the fixture cannot drift apart.
-const windowLabelFields = 32
+const windowLabelFields = 34
 
 // labelRow is one remote window's carried label state, already sanitized and
 // validated. Comparable, so the unchanged-row check is a struct compare.
@@ -88,6 +129,8 @@ type labelRow struct {
 	crewSummary    string // '#' deleted: safe to interpolate into a format
 	crewModelShort string
 	crewTier       string
+	originHost     string // the host a mirrored source window is itself mirrored from
+	cardHost       string // the host a worker's card names; filled by apply
 	labelID        string
 	labelRest      string
 }
@@ -135,6 +178,8 @@ var bridgeLabelOptions = []struct {
 	{"@bridge_crew_summary", func(r labelRow) string { return r.crewSummary }},
 	{"@bridge_crew_model_short", func(r labelRow) string { return r.crewModelShort }},
 	{"@bridge_crew_tier", func(r labelRow) string { return r.crewTier }},
+	{"@bridge_origin_host", func(r labelRow) string { return r.originHost }},
+	{"@bridge_card_host", func(r labelRow) string { return r.cardHost }},
 }
 
 const (
@@ -164,6 +209,7 @@ const (
 	crewACMaxRunes        = 16
 	crewModelMaxRunes     = 24
 	crewTierMaxRunes      = 16
+	hostMaxRunes          = 255
 )
 
 var (
@@ -196,6 +242,9 @@ var (
 
 	crewPhaseRe = regexp.MustCompile(`^[a-z][a-z_]*$`)
 	crewModelRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+
+	repoRe = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
+	hostRe = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._@-]*$`)
 )
 
 // parseWindowLabels turns a windowLabelFormat reply body into one sanitized row
@@ -228,6 +277,10 @@ func parseWindowLabels(body string) []labelRow {
 		repo := ""
 		if originDir != "" && originDir == dir {
 			repo = githubSlug(origin)
+		}
+		// Only a mirrored source window carries a repo of its own.
+		if nested := matching(cleanLabelValueExact(at(30), urlMaxRunes), repoRe); nested != "" {
+			repo = nested
 		}
 		out = append(out, labelRow{
 			id:          at(0),
@@ -263,8 +316,9 @@ func parseWindowLabels(body string) []labelRow {
 			crewSummary:    cleanLabelValue(neutralizeFormat(at(27)), labelTextMaxRunes),
 			crewModelShort: matching(cleanLabelValueExact(at(28), crewModelMaxRunes), crewModelRe),
 			crewTier:       matching(cleanLabelValueExact(at(29), crewTierMaxRunes), lowerWordRe),
-			labelID:        cleanLabelValue(at(30), labelTextMaxRunes),
-			labelRest:      cleanLabelValue(at(31), labelTitleMaxRunes),
+			originHost:     matching(cleanLabelValueExact(at(31), hostMaxRunes), hostRe),
+			labelID:        cleanLabelValue(at(32), labelTextMaxRunes),
+			labelRest:      cleanLabelValue(at(33), labelTitleMaxRunes),
 		})
 	}
 	return out
@@ -440,6 +494,13 @@ func (s *labelShipper) apply(cfg Config, reg *registry, rows []labelRow) (change
 		mw, ok := reg.byRemoteID(r.id)
 		if !ok {
 			continue
+		}
+		// A dedicated mirror's non-worker windows are identified by the
+		// session, so they name no host.
+		if r.originHost != "" {
+			r.cardHost = r.originHost
+		} else if r.crewName != "" || cfg.Placed {
+			r.cardHost = matching(cfg.RemoteHost, hostRe)
 		}
 		prev, seen := s.written[r.id]
 		seen = seen && prev.localWin == mw.localWin

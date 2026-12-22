@@ -711,6 +711,27 @@ ships the remote window's own label state across instead.
   reads them through `#{?#{@bridge_win},#{@bridge_crew_X},#{@crew_X}}` (never
   `@bridge_placed`: a dedicated mirror has `@bridge_win` only), so a value the
   remote clears blanks the segment instead of exposing launcher-side residue.
+- **A mirror of a mirror** (#1575): host C mirrors host A, whose window itself
+  mirrors host B. A holds B's state only under `@bridge_*` names and state
+  files, so reading the real names gave C a bare card with just reflow's label.
+  - `windowLabelFormat` reads each twin when the source window has
+    `@bridge_win`. The source's `@worktree` and `@og_bridge_origin` describe its
+    launcher's cwd and are blanked; `dir` is not carried at all, since every
+    `@bridge_dir` consumer opens that path on the bridged host. The repo comes
+    from the source's `@bridge_repo`.
+  - `@bridge_origin_host` names B (the source's own `@bridge_origin_host`, else
+    `@bridge_host`). The `prefix + p` gate is off when it is set, because the
+    local prdash hand-off would run `wt` on A.
+  - `@bridge_card_host` is the host a card names: the origin host, else the
+    bridged host for a crew worker or a placed mirror. A dedicated mirror's
+    other windows have none. A daemon older than the running conf stamps none,
+    so restart the bridge to get the tag back.
+  - A's agent shipper copies each mirror pane's state to
+    `@bridge_claude_status` / `@bridge_agent_screen` (A's clock), and
+    `agentStatusFormat` reads those and `@bridge_proc` on a pane with
+    `@bridge_pane`. They are unset when A drops the files (park, teardown,
+    reap). Viewing the window on A does not clear C's `unseen`.
+  - Not carried: the role-pane border trio (`@crew_role*`).
 - **Subscribed, not polled**, like `agentstatus.go` — a window *option* change
   emits no control-stream traffic **of its own**, which is why this shipper and
   its neighbour both used to poll and why `mainLoopTickInterval` was cut to a

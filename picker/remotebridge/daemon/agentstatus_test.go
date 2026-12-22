@@ -228,7 +228,7 @@ func TestAgentShipperClearsAfterForgetWhilePaneSurvives(t *testing.T) {
 	}
 
 	// Park: clear() drops the row while the mirror pane survives.
-	a.clear()
+	a.clear(cfg)
 	calls = nil
 
 	// The remote cleared both values during the outage; the pane re-reports
@@ -478,20 +478,21 @@ func TestAgentShipperStampsRemoteCommand(t *testing.T) {
 	a.apply(cfg, rows)
 	want := [][]string{
 		{"set-option", "-p", "-t", "%7", "@bridge_proc", "nvim"},
+		{"set-option", "-p", "-t", "%8", "@bridge_claude_status", "processing 1700000000 0"},
 		{"set-option", "-p", "-t", "%8", "@bridge_proc", "claude"},
 	}
-	if len(calls) != 2 || !reflect.DeepEqual(calls, want) {
+	if !reflect.DeepEqual(calls, want) {
 		t.Fatalf("stamps = %v, want %v", calls, want)
 	}
 
 	a.apply(cfg, rows)
-	if len(calls) != 2 {
+	if len(calls) != 3 {
 		t.Errorf("unchanged commands re-stamped: %v", calls)
 	}
 
 	rows[0].proc = "fish"
 	a.apply(cfg, rows)
-	if len(calls) != 3 || calls[2][5] != "fish" {
+	if len(calls) != 4 || calls[3][5] != "fish" {
 		t.Errorf("a changed command should re-stamp: %v", calls)
 	}
 }
@@ -627,7 +628,7 @@ func TestAgentShipperClearDropsScreenFile(t *testing.T) {
 		t.Fatalf("screen file not written before clear: %v", err)
 	}
 
-	a.clear()
+	a.clear(cfg)
 	if _, err := os.Stat(filepath.Join(dir, "screen", "7")); !os.IsNotExist(err) {
 		t.Error("clear left the screen file behind")
 	}
@@ -674,7 +675,7 @@ func TestAgentShipperClear(t *testing.T) {
 		t.Fatalf("pane file not written before clear: %v", err)
 	}
 
-	a.clear()
+	a.clear(cfg)
 	if _, err := os.Stat(filepath.Join(dir, "panes", "7")); !os.IsNotExist(err) {
 		t.Error("clear left the pane file behind")
 	}
@@ -769,7 +770,7 @@ func TestAgentShipperLooseRootWritesNothing(t *testing.T) {
 	}
 
 	// clear() must be equally inert against a loose root.
-	a.clear()
+	a.clear(cfg)
 	for _, sub := range []string{"panes", "tasks", "issues", "screen"} {
 		if _, err := os.Stat(filepath.Join(dir, sub)); !os.IsNotExist(err) {
 			t.Errorf("%s/ must not exist after clear() on a loose root (err=%v)", sub, err)

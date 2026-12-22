@@ -1406,7 +1406,7 @@ func runMirror(cfg Config) error {
 			_ = os.Remove(nudgePath)
 		}
 		if agents != nil {
-			agents.clear()
+			agents.clear(cfg)
 		}
 		// Before the kill-session below, which is what makes the -u land: the
 		// reg.all() loop between only unregisters sinks and closes conns.
@@ -2075,7 +2075,7 @@ func runMirror(cfg Config) error {
 		// would otherwise report a remote agent needing input indefinitely.
 		// The repair's re-subscribe re-stamps every row, since clear forgets
 		// what was written.
-		agents.clear()
+		agents.clear(cfg)
 		if !quiet {
 			fmt.Fprintf(os.Stderr, "daemon: %s unreachable; parked until the mirror is focused or typed into\n", cfg.RemoteHost)
 		}

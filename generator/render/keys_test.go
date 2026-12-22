@@ -131,7 +131,7 @@ func TestPrdashBindOpensLocallyInMirrorWithRepo(t *testing.T) {
 	p.Prdash = &prdash
 	got := prdashBind(p)
 
-	prefix := `bind-key -N 'Open PR dashboard' p if-shell -F '#{&&:#{&&:#{@bridge_win},#{@bridge_pane}},#{@bridge_repo}}' { set -wF @og_prdash_origin "#{@bridge_pane}" ; `
+	prefix := `bind-key -N 'Open PR dashboard' p if-shell -F '#{&&:#{&&:#{@bridge_win},#{@bridge_pane}},#{&&:#{@bridge_repo},#{!:#{@bridge_origin_host}}}}' { set -wF @og_prdash_origin "#{@bridge_pane}" ; `
 	if !strings.HasPrefix(got, prefix) {
 		t.Fatalf("bind prefix =\n%q\nwant prefix\n%q", got, prefix)
 	}

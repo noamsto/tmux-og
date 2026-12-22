@@ -788,7 +788,7 @@
   # and the cascade counter survives kill-pane. @pane_label → mauve border title.
   prdashBind =
     lib.optionalString (prdash != null)
-    "bind-key -N 'Open PR dashboard' p if-shell -F '#{&&:#{&&:#{@bridge_win},#{@bridge_pane}},#{@bridge_repo}}' { set -wF @og_prdash_origin \"#{@bridge_pane}\" ; ${floatReuse "prdash" (floatNewPaneGuard floatFull ""
+    "bind-key -N 'Open PR dashboard' p if-shell -F '#{&&:#{&&:#{@bridge_win},#{@bridge_pane}},#{&&:#{@bridge_repo},#{!:#{@bridge_origin_host}}}}' { set -wF @og_prdash_origin \"#{@bridge_pane}\" ; ${floatReuse "prdash" (floatNewPaneGuard floatFull ""
         "${script.tmux-prdash-mirror}/bin/tmux-prdash-mirror ${prdash}/bin/prdash ${picker-bridge-ctl-bin} \\; set -p @pane_label prdash")} } { ${bridgedFloatToolBody "prdash" floatFull "-c '#{pane_current_path}' "
       "${prdash}/bin/prdash \\; set -p @pane_label prdash"} }";
 
