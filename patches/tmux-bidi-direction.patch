@@ -1,0 +1,557 @@
+Take a bidi line's direction from most of its words; lay out quoted fields.
+
+Carried from noamsto/tmux PR #27 (feat/24-bidi-layout-direction-by-dominant-
+script), merged into the fork's upstream-master as 469c8601, rebased onto the
+pinned upstream rev with tmux-display-popup-control-client, tmux-bidi-fribidi,
+tmux-bidi-layout-cells and tmux-scroll-layout already applied. Offsets only, no
+conflicts. Adds the bidi-direction and bidi-fields options (stock behaviour by
+default) and regress/bidi-direction.sh.
+
+diff --git a/bidi.c b/bidi.c
+index 37f9c3e..5a6f761 100644
+--- a/bidi.c
++++ b/bidi.c
+@@ -34,6 +34,8 @@
+  * is shaped into presentation forms. Each pane row is one paragraph, except
+  * that box-drawing borders stay at their columns and the text between them is
+  * a paragraph of its own, so an RTL table row keeps its columns in place.
++ * With bidi-fields, text between quotes is also laid out as a paragraph of
++ * its own, in its own direction.
+  */
+
+ #ifdef HAVE_FRIBIDI
+@@ -62,6 +64,10 @@ window_pane_bidi(struct window_pane *wp, struct screen *s)
+ 	 * by default) for a line without a strong character.
+ 	 */
+ 	flags = BIDI_LAYOUT;
++	if (options_get_number(wp->options, "bidi-direction") == 1)
++		flags |= BIDI_DOMINANT;
++	if (options_get_number(wp->options, "bidi-fields") == 1)
++		flags |= BIDI_FIELDS;
+ 	if (mode & MODE_BIDI_RTL)
+ 		flags |= BIDI_RTL;
+ 	if ((mode & MODE_BIDI_AUTO) || (~mode & MODE_BIDI))
+@@ -136,6 +142,178 @@ bidi_is_border(int wc)
+ 	return (1);
+ }
+
++/* Return which quote (1 to BIDI_QUOTES) this can start or end a field, or 0. */
++#define BIDI_QUOTES 3
++static u_int
++bidi_quote(int wc)
++{
++	switch (wc) {
++	case '\'':
++		return (1);
++	case '"':
++		return (2);
++	case 0x05f4:	/* gershayim */
++		return (3);
++	}
++	return (0);
++}
++
++/*
++ * Return the direction of most of the strong words outside isolates: a word
++ * runs between spaces and has the direction of its first strong character
++ * (so a word quoted with gershayim, which are R, votes RTL). A tie goes to
++ * the first strong word and no strong word gives FRIBIDI_PAR_ON.
++ */
++static FriBidiParType
++bidi_dominant(const FriBidiCharType *types, u_int n)
++{
++	FriBidiParType	first = FRIBIDI_PAR_ON, dir;
++	u_int		i, depth = 0, rtl = 0, ltr = 0;
++	int		counted = 0;
++
++	for (i = 0; i < n; i++) {
++		if (types[i] == FRIBIDI_TYPE_PDI) {
++			if (depth != 0)
++				depth--;
++			continue;
++		}
++		if (FRIBIDI_IS_ISOLATE(types[i])) {
++			depth++;
++			continue;
++		}
++		if (depth != 0)
++			continue;
++		if (FRIBIDI_IS_SPACE(types[i])) {
++			counted = 0;
++			continue;
++		}
++		if (counted || !FRIBIDI_IS_STRONG(types[i]))
++			continue;
++		counted = 1;
++		if (FRIBIDI_IS_RTL(types[i])) {
++			dir = FRIBIDI_PAR_RTL;
++			rtl++;
++		} else {
++			dir = FRIBIDI_PAR_LTR;
++			ltr++;
++		}
++		if (first == FRIBIDI_PAR_ON)
++			first = dir;
++	}
++	if (rtl > ltr)
++		return (FRIBIDI_PAR_RTL);
++	if (ltr > rtl)
++		return (FRIBIDI_PAR_LTR);
++	return (first);
++}
++
++/* Is character i, which may be outside the line, a letter or a number? */
++static int
++bidi_is_word(struct bidi_text *bt, FriBidiCharType *types, u_int i)
++{
++	return (i < bt->n &&
++	    (FRIBIDI_IS_LETTER(types[i]) || FRIBIDI_IS_NUMBER(types[i])));
++}
++
++/*
++ * If character i opens a quoted field, return the index of its closing quote
++ * and set *dir to the field's direction, or to FRIBIDI_PAR_ON if the quotes
++ * hold no strong character or unbalanced isolates. Return 0 if there is no
++ * field. A quote opens a field after a character that is not a letter or
++ * number (so not an apostrophe or a geresh) and is closed by the next same
++ * quote before one, with no border between them.
++ *
++ * Whether a quote closes does not depend on where the field opened, so once
++ * a quote finds no closer, stop[] records where its search ended and later
++ * quotes of the same kind before there are not searched again.
++ */
++static u_int
++bidi_field(struct bidi_text *bt, FriBidiCharType *types, u_int i, int flags,
++    u_int *stop, FriBidiParType *dir)
++{
++	u_int	q, j, k, depth = 0;
++
++	if (bt->col[i] == UINT_MAX)
++		return (0);
++	q = bidi_quote(bt->str[i]);
++	if (q == 0 || i < stop[q])
++		return (0);
++	for (k = i; k != 0 && bt->col[k - 1] == UINT_MAX; k--)
++		/* nothing */;
++	if (k != 0 && bidi_is_word(bt, types, k - 1))
++		return (0);
++
++	for (j = i + 1; j < bt->n; j++) {
++		if (bt->col[j] == UINT_MAX)
++			continue;
++		if (bidi_is_border(bt->str[j]))
++			break;
++		if (bt->str[j] != bt->str[i])
++			continue;
++		for (k = j + 1; k < bt->n && bt->col[k] == UINT_MAX; k++)
++			/* nothing */;
++		if (!bidi_is_word(bt, types, k))
++			break;
++	}
++	if (j == bt->n || bt->str[j] != bt->str[i]) {
++		stop[q] = j;
++		return (0);
++	}
++
++	*dir = FRIBIDI_PAR_ON;
++	for (k = i + 1; k < j; k++) {
++		if (types[k] == FRIBIDI_TYPE_PDI) {
++			if (depth == 0)
++				return (j);
++			depth--;
++		} else if (FRIBIDI_IS_ISOLATE(types[k]))
++			depth++;
++	}
++	if (depth != 0)
++		return (j);
++	if (flags & BIDI_DOMINANT)
++		*dir = bidi_dominant(types + i + 1, j - i - 1);
++	else
++		*dir = fribidi_get_par_direction(types + i + 1, j - i - 1);
++	return (j);
++}
++
++/*
++ * Make each quoted field of a line an isolate in its own direction, so it is
++ * laid out as a paragraph of its own; the quotes stay outside it, at its
++ * edges.
++ */
++static void
++bidi_fields(struct bidi_text *bt, int flags)
++{
++	struct bidi_text	 out = { 0 };
++	FriBidiCharType		*types;
++	FriBidiParType		 dir;
++	u_int			 i, j, stop[BIDI_QUOTES + 1] = { 0 };
++
++	types = xcalloc(bt->n, sizeof *types);
++	fribidi_get_bidi_types(bt->str, bt->n, types);
++	for (i = 0; i < bt->n; i++) {
++		j = bidi_field(bt, types, i, flags, stop, &dir);
++		bidi_add(&out, bt->str[i], bt->col[i]);
++		if (j == 0)
++			continue;
++		if (dir != FRIBIDI_PAR_ON) {
++			bidi_add(&out, (dir == FRIBIDI_PAR_RTL) ?
++			    0x2067 : 0x2066, UINT_MAX);	/* RLI, LRI */
++		}
++		for (i++; i < j; i++)
++			bidi_add(&out, bt->str[i], bt->col[i]);
++		if (dir != FRIBIDI_PAR_ON)
++			bidi_add(&out, 0x2069, UINT_MAX);	/* PDI */
++		bidi_add(&out, bt->str[j], bt->col[j]);
++	}
++	free(types);
++	free(bt->str);
++	free(bt->col);
++	*bt = out;
++}
++
+ /*
+  * Lay out n characters of a line as one paragraph and place them in visual
+  * order from visual column *v.
+@@ -240,27 +418,35 @@ bidi_layout(struct screen *s, u_int py, int flags, struct bidi_line *bl)
+ 				bidi_add(&bt, wc, UINT_MAX);
+ 		}
+ 	}
++	if (flags & BIDI_FIELDS)
++		bidi_fields(&bt, flags);
+ 	str = bt.str;
+ 	col = bt.col;
+ 	n = bt.n;
+
+ 	/*
+ 	 * The direction is the application's, or with autodetection that of
+-	 * the first strong character of the line; each cell then takes that of
+-	 * its own first strong character, or the line's if it has none.
++	 * the first strong character of the line (or of most of its words with
++	 * BIDI_DOMINANT); each cell then takes its own the same way, or the
++	 * line's if it has no strong character.
+ 	 */
+ 	base = (flags & BIDI_RTL) ? FRIBIDI_PAR_RTL : FRIBIDI_PAR_LTR;
++	types = NULL;
+ 	if (flags & BIDI_AUTO) {
+ 		types = xcalloc(n, sizeof *types);
+ 		fribidi_get_bidi_types(str, n, types);
+-		dir = fribidi_get_par_direction(types, n);
+-		free(types);
+-		if (dir != FRIBIDI_PAR_ON)
+-			base = dir;
+-		if (base == FRIBIDI_PAR_RTL)
+-			base = FRIBIDI_PAR_WRTL;
++		if (flags & BIDI_DOMINANT)
++			dir = bidi_dominant(types, n);
+ 		else
+-			base = FRIBIDI_PAR_WLTR;
++			dir = fribidi_get_par_direction(types, n);
++		if (dir != FRIBIDI_PAR_ON)
++			base = dir;
++		if (~flags & BIDI_DOMINANT) {
++			if (base == FRIBIDI_PAR_RTL)
++				base = FRIBIDI_PAR_WRTL;
++			else
++				base = FRIBIDI_PAR_WLTR;
++		}
+ 	}
+
+ 	/* Borders stay at their columns; each run between them is laid out. */
+@@ -269,7 +455,13 @@ bidi_layout(struct screen *s, u_int py, int flags, struct bidi_line *bl)
+ 		if (i < n && (col[i] == UINT_MAX || !bidi_is_border(str[i])))
+ 			continue;
+ 		if (i > a) {
+-			bidi_layout_run(str + a, col + a, i - a, base, width,
++			dir = base;
++			if ((flags & BIDI_AUTO) && (flags & BIDI_DOMINANT)) {
++				dir = bidi_dominant(types + a, i - a);
++				if (dir == FRIBIDI_PAR_ON)
++					dir = base;
++			}
++			bidi_layout_run(str + a, col + a, i - a, dir, width,
+ 			    bl, &v);
+ 		}
+ 		if (i < n) {
+@@ -279,6 +471,7 @@ bidi_layout(struct screen *s, u_int py, int flags, struct bidi_line *bl)
+ 		a = i + 1;
+ 	}
+
++	free(types);
+ 	free(width);
+ 	free(col);
+ 	free(str);
+diff --git a/options-table.c b/options-table.c
+index d3e3594..79d8676 100644
+--- a/options-table.c
++++ b/options-table.c
+@@ -104,6 +104,12 @@ static const char *options_table_window_size_list[] = {
+ static const char *options_table_bidi_layout_list[] = {
+ 	"off", "on", "app", NULL
+ };
++static const char *options_table_bidi_direction_list[] = {
++	"first-strong", "dominant", NULL
++};
++static const char *options_table_bidi_fields_list[] = {
++	"off", "quotes", NULL
++};
+ static const char *options_table_remain_on_exit_list[] = {
+ 	"off", "on", "failed", "key", "failed-key", NULL
+ };
+@@ -1498,6 +1504,26 @@ const struct options_table_entry options_table[] = {
+ 	  .text = "Format used to automatically rename windows."
+ 	},
+
++	{ .name = "bidi-direction",
++	  .type = OPTIONS_TABLE_CHOICE,
++	  .scope = OPTIONS_TABLE_WINDOW|OPTIONS_TABLE_PANE,
++	  .choices = options_table_bidi_direction_list,
++	  .default_num = 0,
++	  .text = "How a line laid out by tmux whose application has not set "
++		  "its direction takes one: from its first strong character "
++		  "('first-strong') or from most of its words ('dominant')."
++	},
++
++	{ .name = "bidi-fields",
++	  .type = OPTIONS_TABLE_CHOICE,
++	  .scope = OPTIONS_TABLE_WINDOW|OPTIONS_TABLE_PANE,
++	  .choices = options_table_bidi_fields_list,
++	  .default_num = 0,
++	  .text = "Whether text between quotes in a line laid out by tmux is "
++		  "laid out as a paragraph of its own ('quotes') or not "
++		  "('off')."
++	},
++
+ 	{ .name = "bidi-layout",
+ 	  .type = OPTIONS_TABLE_CHOICE,
+ 	  .scope = OPTIONS_TABLE_WINDOW|OPTIONS_TABLE_PANE,
+diff --git a/regress/bidi-direction.sh b/regress/bidi-direction.sh
+new file mode 100644
+index 0000000..f294cd3
+--- /dev/null
++++ b/regress/bidi-direction.sh
+@@ -0,0 +1,154 @@
++#!/bin/sh
++# shellcheck disable=SC1091,SC2059,SC2086
++
++# Test the direction of lines laid out by tmux (bidi-layout on) for a client
++# whose terminal is in explicit bidi mode: the bidi-direction option takes it
++# from the first strong character (first-strong) or from most of the words
++# (dominant), and the bidi-fields option lays out text between quotes as a
++# paragraph of its own (quotes). Both off keep the first-strong layout. An
++# application that sets the bidi mode and its direction (SCP) still chooses.
++#
++# The harness is that of bidi-layout.sh: an inner tmux client runs in a pane
++# of an outer tmux, which answers its mode query (so it gets the bidi
++# feature), and the outer pane shows what the client wrote.
++
++PATH=/bin:/usr/bin
++TERM=screen
++LC_ALL=C.UTF-8
++export TERM LC_ALL
++
++[ -z "$TEST_TMUX" ] && TEST_TMUX=$(readlink -f ../tmux)
++TMUX="$TEST_TMUX -LtestA$$ -f/dev/null"
++TMUX2="$TEST_TMUX -LtestB$$ -f/dev/null"
++
++. ./regress-common.inc
++
++ROW=$(mktemp)
++GO=$(mktemp -u)
++trap 'rm -f "$ROW" "$GO"; $TMUX kill-server 2>/dev/null; $TMUX2 kill-server 2>/dev/null' \
++	0 1 15
++
++exit_status=0
++W=120
++
++fail() {
++	echo "[FAIL] $*"
++	exit_status=1
++}
++
++# Directional controls stored in cells, left out of the captured lines.
++RLM=$(printf '\342\200\217')
++FSI=$(printf '\342\201\250')
++PDI=$(printf '\342\201\251')
++
++# start <direction> <fields> <bytes>
++#   Start an inner pane of $W columns that shows the bytes (printf string)
++#   laid out with bidi-layout on and the given options, and attach a client
++#   to it from an outer pane.
++start() {
++	stop_servers
++	# The format starts with %s so a row starting with - is not an option.
++	printf "%s$3" "" >"$ROW"
++	rm -f "$GO"
++	$TMUX2 new -d -x$W -y4 "cat '$ROW'; exec sleep 100" || exit 1
++	$TMUX2 set -g status off || exit 1
++	$TMUX2 set -p bidi-layout on || exit 1
++	$TMUX2 set -p bidi-direction "$1" || exit 1
++	$TMUX2 set -p bidi-fields "$2" || exit 1
++	$TMUX new -d -x$W -y4 "while [ ! -e '$GO' ]; do sleep 0.01; done; TMUX= exec $TMUX2 attach" ||
++		exit 1
++	$TMUX set -g status off || exit 1
++	touch "$GO"
++	wait_for_clients 1 $TMUX2 || exit 1
++}
++
++# line
++#   The first line the outer pane shows, without directional controls.
++line() {
++	$TMUX capturep -p -t0:0.0 | sed -n 1p | sed "s/$RLM//g;s/$FSI//g;s/$PDI//g"
++}
++
++# rtl <text>
++#   The text right-aligned in the pane, as an RTL line is shown.
++rtl() {
++	printf '%*s%s' $((W - $(printf '%s' "$1" | wc -m))) '' "$1"
++}
++
++# check <case> <direction> <fields> <bytes> <expected>
++check() {
++	start "$2" "$3" "$4"
++	if wait_for_output "$5" line 2>/dev/null; then
++		[ -n "$VERBOSE" ] && echo "[PASS] $1"
++	else
++		fail "$1: line is '$(line)', expected '$5'"
++	fi
++}
++
++start first-strong off 'x'
++if [ "$($TMUX2 display -p '#{pane_bidi_layout}')" != 1 ]; then
++	echo "tmux built without FriBidi: skipped"
++	exit 0
++fi
++[ "$($TMUX2 show -pv bidi-direction)" = first-strong ] ||
++	fail "bidi-direction default"
++[ "$($TMUX2 show -pv bidi-fields)" = off ] || fail "bidi-fields default"
++
++# A Hebrew sentence starting with English words (Claude Code output).
++PAGES='- Pages, Word ו-iCloud מחזיקים הפניות לקובץ לפי השם שלו. שינוי שם באמצע עבודה יכול לגרום לתוכנה \042לאבד\042 את המסמך'
++PAGES_LTR='- Pages, Word ו-iCloud ךמסמה תא "דבאל" הנכותל םורגל לוכי הדובע עצמאב םש יוניש .ולש םשה יפל ץבוקל תוינפה םיקיזחמ'
++PAGES_RTL=$(rtl 'ךמסמה תא "דבאל" הנכותל םורגל לוכי הדובע עצמאב םש יוניש .ולש םשה יפל ץבוקל תוינפה םיקיזחמ iCloud-ו Pages, Word -')
++MARKS='- tmux יתעלם מסימני הכיוון הבלתי נראים, כמו RLM, LRM'
++MARKS_LTR='- tmux ומכ ,םיארנ יתלבה ןוויכה ינמיסמ םלעתי RLM, LRM'
++MARKS_RTL=$(rtl 'RLM, LRM ומכ ,םיארנ יתלבה ןוויכה ינמיסמ םלעתי tmux -')
++ENGLISH='Pure English rows stay left to right.'
++CODE='x = foo(bar)  # הערה בעברית'
++CODE_LTR='x = foo(bar)  # תירבעב הרעה'
++CODE_RTL=$(rtl 'תירבעב הרעה #  x = foo(bar)')
++# An eza row with a macOS screenshot name, written with RLM, FSI and PDI.
++EZA=".rw-r--r--@ 454k noams  5 Jul 21:21 \047\342\200\217צילום מסך 2026-07-05 בשעה \342\201\25022\342\200\217.21\342\200\217.48\342\201\251.png\047"
++EZA_BROKEN=".rw-r--r--@ 454k noams  5 Jul 21:21 'העשב 2026-07-05 ךסמ םוליצ 48.21.22.png'"
++EZA_SHOWN=".rw-r--r--@ 454k noams  5 Jul 21:21 'png.48.21.22 העשב 2026-07-05 ךסמ םוליצ'"
++QUOTES='don\047t ״קובץ.png״ ok \042קובץ.png\042'
++QUOTES_OFF='don'"'"'t ץבוק״.png״ ok "ץבוק.png"'
++QUOTES_ON='don'"'"'t ״png.ץבוק״ ok "png.ץבוק"'
++EMPTY='echo \047\047 \047שלום עולם\047'
++EMPTY_ON="echo '' 'םלוע םולש'"
++TABLE='│ Word ו-iCloud מחזיקים │ abc │'
++TABLE_LTR='│ Word ו-iCloud םיקיזחמ │ abc │'
++TABLE_RTL='│ םיקיזחמ iCloud-ו Word │ abc │'
++
++# 1. Both options off: each line and cell takes the direction of its first
++#    strong character, and a quoted name is part of its line.
++check "off: pages" first-strong off "$PAGES" "$PAGES_LTR"
++check "off: marks" first-strong off "$MARKS" "$MARKS_LTR"
++check "off: code" first-strong off "$CODE" "$CODE_LTR"
++check "off: eza" first-strong off "$EZA" "$EZA_BROKEN"
++check "off: quotes" first-strong off "$QUOTES" "$QUOTES_OFF"
++check "off: table" first-strong off "$TABLE" "$TABLE_LTR"
++
++# 2. Both on: a line (or cell) is RTL when most of its words are, so Hebrew
++#    sentences starting with English words are RTL; English and a code line
++#    with a Hebrew comment (a tie, which goes to the first strong word) stay
++#    LTR; quoted text is laid out on its own, the quotes at its edges, an
++#    empty pair of quotes is not a field, and an apostrophe or a gershayim
++#    inside a word is not a quote.
++check "on: pages" dominant quotes "$PAGES" "$PAGES_RTL"
++check "on: marks" dominant quotes "$MARKS" "$MARKS_RTL"
++check "on: english" dominant quotes "$ENGLISH" "$ENGLISH"
++check "on: code" dominant quotes "$CODE" "$CODE_LTR"
++check "on: eza" dominant quotes "$EZA" "$EZA_SHOWN"
++check "on: quotes" dominant quotes "$QUOTES" "$QUOTES_ON"
++check "on: empty quotes" dominant quotes "$EMPTY" "$EMPTY_ON"
++check "on: table" dominant quotes "$TABLE" "$TABLE_RTL"
++
++# 3. Each option alone.
++check "dominant: pages" dominant off "$PAGES" "$PAGES_RTL"
++check "dominant: eza" dominant off "$EZA" "$EZA_BROKEN"
++check "quotes: pages" first-strong quotes "$PAGES" "$PAGES_LTR"
++check "quotes: eza" first-strong quotes "$EZA" "$EZA_SHOWN"
++
++# 4. An application that sets the bidi mode and direction (SCP) chooses it.
++check "SCP LTR" dominant quotes "\033[8h\033[1 k$MARKS" "$MARKS_LTR"
++check "SCP RTL" dominant quotes "\033[8h\033[2 k$CODE" "$CODE_RTL"
++
++exit $exit_status
+diff --git a/tmux.1 b/tmux.1
+index 3254215..893e308 100644
+--- a/tmux.1
++++ b/tmux.1
+@@ -6828,6 +6828,55 @@ The alternate screen feature preserves the contents of the window when an
+ interactive application starts and restores it on exit, so that any output
+ visible before the application starts reappears unchanged after it exits.
+ .Pp
++.It Xo Ic bidi\-direction
++.Op Cm first\-strong | dominant
++.Xc
++How a line laid out by
++.Nm
++(see
++.Ic bidi\-layout )
++takes its direction when the application has not set one with the bidi mode:
++from its first strong character
++.Pq Cm first\-strong ,
++or right to left if most of its words outside quoted fields are right to left
++.Pq Cm dominant .
++A word is a run between spaces and has the direction of its first strong
++character, a tie goes to the first strong word, and the text between
++box-drawing borders takes its direction in the same way.
++A line without a strong character takes the direction set by the application
++(SCP), left to right by default.
++.Pp
++.It Xo Ic bidi\-fields
++.Op Cm off | quotes
++.Xc
++If set to
++.Cm quotes ,
++text between a pair of matching quotes
++.Pf ( Ql \(aq ,
++.Ql \(dq
++or
++.Ql \[u05F4] )
++in a line laid out by
++.Nm
++is laid out as a paragraph of its own, in its own direction, with the quotes
++at its edges.
++A quote opens a field only when it is not preceded by a letter or a number,
++and closes it only when it is not followed by one.
++.Pp
++.It Xo Ic bidi\-layout
++.Op Cm off | on | app
++.Xc
++Whether
++.Nm
++lays out the bidirectional text of the pane for a terminal with the
++.Ic bidi
++feature: when the application sets the bidi mode
++.Pq Cm app ,
++always
++.Pq Cm on
++or never
++.Pq Cm off .
++.Pp
+ .It Ic cursor\-colour Ar colour
+ Set the colour of the cursor.
+ .Pp
+diff --git a/tmux.h b/tmux.h
+index 2bac9b7..a20fc65 100644
+--- a/tmux.h
++++ b/tmux.h
+@@ -1922,6 +1922,8 @@ struct tty_style_ctx {
+ #define BIDI_LAYOUT 0x1
+ #define BIDI_RTL 0x2
+ #define BIDI_AUTO 0x4
++#define BIDI_DOMINANT 0x8
++#define BIDI_FIELDS 0x10
+
+ /* Maximum reported terminal size. */
+ #define CLIENT_MAX_TERM_SIZE 10000

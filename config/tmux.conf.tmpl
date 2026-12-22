@@ -842,6 +842,12 @@ setw -g pane-border-status top
 setw -g pane-border-format "━━━━━"
 setw -g pane-border-lines heavy
 
+# RTL text in panes tmux lays out: direction from most words, quoted names on
+# their own, Left/Right swapped on RTL lines. -q: an older server lacks them.
+set -gwq bidi-direction dominant
+set -gwq bidi-fields quotes
+set -gwq bidi-swap-arrows on
+
 # Pane background: dim inactive
 set -g window-style "fg=#{@thm_fg},bg=#{@thm_mantle}"
 set -g window-active-style "fg=#{@thm_fg},bg=#{@thm_bg}"

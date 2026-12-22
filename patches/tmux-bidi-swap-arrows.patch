@@ -1,0 +1,495 @@
+Swap Left and Right on right-to-left lines in bidi panes.
+
+Carried from noamsto/tmux PR #33 (feat/32-swap-arrow-keys-on-rtl-lines-in-bidi-
+pan), merged into the fork's upstream-master as a5591846, applied on top of
+tmux-bidi-direction.patch and the patches it names. Offsets only, no conflicts.
+Adds the bidi-swap-arrows pane option (off by default) and
+regress/bidi-arrows.sh.
+
+diff --git a/bidi.c b/bidi.c
+index 5a6f761..2278ed2 100644
+--- a/bidi.c
++++ b/bidi.c
+@@ -80,6 +80,7 @@ struct bidi_line {
+ 	u_int		 sx;
+ 	u_int		*v2l;	/* logical column shown at each visual column */
+ 	int		*wc;	/* new first character of each column, or 0 */
++	char		*rtl;	/* whether each column's paragraph is RTL */
+ };
+
+ /* Characters of a line as fed to FriBidi. */
+@@ -340,8 +341,15 @@ bidi_layout_run(FriBidiChar *str, u_int *col, u_int n, FriBidiParType base,
+ 		map[i] = i;
+ 	fribidi_get_bidi_types(str, n, types);
+ 	fribidi_get_bracket_types(str, n, types, btypes);
+-	if (fribidi_get_par_embedding_levels_ex(types, btypes, n, &base,
+-	    levels) == 0)
++	i = fribidi_get_par_embedding_levels_ex(types, btypes, n, &base,
++	    levels);
++	/* FriBidi has now replaced base with the direction it resolved. */
++	for (j = 0; j < n; j++) {
++		x = col[j];
++		if (x != UINT_MAX)
++			memset(bl->rtl + x, !!FRIBIDI_IS_RTL(base), width[x]);
++	}
++	if (i == 0)
+ 		goto place;
+ 	fribidi_get_joining_types(str, n, props);
+ 	fribidi_join_arabic(types, n, levels, props);
+@@ -390,6 +398,7 @@ bidi_layout(struct screen *s, u_int py, int flags, struct bidi_line *bl)
+ 	bl->sx = sx;
+ 	bl->v2l = xcalloc(sx, sizeof *bl->v2l);
+ 	bl->wc = xcalloc(sx, sizeof *bl->wc);
++	bl->rtl = xcalloc(sx, sizeof *bl->rtl);
+ 	width = xcalloc(sx, sizeof *width);
+
+ 	/*
+@@ -465,6 +474,8 @@ bidi_layout(struct screen *s, u_int py, int flags, struct bidi_line *bl)
+ 			    bl, &v);
+ 		}
+ 		if (i < n) {
++			memset(bl->rtl + col[i], !!FRIBIDI_IS_RTL(base),
++			    width[col[i]]);
+ 			for (w = 0; w < width[col[i]]; w++)
+ 				bl->v2l[v++] = col[i] + w;
+ 		}
+@@ -483,6 +494,7 @@ bidi_free(struct bidi_line *bl)
+ {
+ 	free(bl->v2l);
+ 	free(bl->wc);
++	free(bl->rtl);
+ }
+
+ /* Replace the first character of a cell. */
+@@ -551,6 +563,27 @@ bidi_to_visual(struct screen *s, u_int py, int flags, u_int x)
+ 	return (v);
+ }
+
++/*
++ * Is logical column x of line py in a right-to-left paragraph? A column after
++ * the line counts as the last one.
++ */
++static int
++bidi_is_rtl(struct screen *s, u_int py, int flags, u_int x)
++{
++	struct bidi_line	bl;
++	u_int			sx = screen_size_x(s);
++	int			rtl;
++
++	if (sx == 0)
++		return (0);
++	if (x >= sx)
++		x = sx - 1;
++	bidi_layout(s, py, flags, &bl);
++	rtl = bl.rtl[x];
++	bidi_free(&bl);
++	return (rtl);
++}
++
+ /* Return the logical column shown at visual column v of line py. */
+ u_int
+ bidi_to_logical(struct screen *s, u_int py, int flags, u_int v)
+@@ -566,6 +599,13 @@ bidi_to_logical(struct screen *s, u_int py, int flags, u_int v)
+ 	return (x);
+ }
+ #else
++static int
++bidi_is_rtl(__unused struct screen *s, __unused u_int py, __unused int flags,
++    __unused u_int x)
++{
++	return (0);
++}
++
+ int
+ window_pane_bidi(__unused struct window_pane *wp, __unused struct screen *s)
+ {
+@@ -593,3 +633,27 @@ bidi_to_logical(__unused struct screen *s, __unused u_int py,
+ 	return (v);
+ }
+ #endif
++
++/*
++ * Return the key to send to a pane for one pressed on client c (NULL if it was
++ * not pressed). With bidi-swap-arrows, Left and Right are swapped while the
++ * cursor is in right-to-left text that the client shows laid out.
++ */
++key_code
++window_pane_bidi_key(struct window_pane *wp, struct client *c, key_code key)
++{
++	struct screen	*s = wp->screen;
++	key_code	 onlykey = key & KEYC_MASK_KEY;
++	int		 flags;
++
++	if (c == NULL || (onlykey != KEYC_LEFT && onlykey != KEYC_RIGHT))
++		return (key);
++	if (!options_get_number(wp->options, "bidi-swap-arrows") ||
++	    !tty_has_bidi(&c->tty))
++		return (key);
++	flags = window_pane_bidi(wp, s);
++	if (flags == 0 || !bidi_is_rtl(s, s->cy, flags, s->cx))
++		return (key);
++	onlykey = (onlykey == KEYC_LEFT) ? KEYC_RIGHT : KEYC_LEFT;
++	return ((key & ~KEYC_MASK_KEY) | onlykey);
++}
+diff --git a/cmd-send-keys.c b/cmd-send-keys.c
+index 65fa702..014b3a6 100644
+--- a/cmd-send-keys.c
++++ b/cmd-send-keys.c
+@@ -73,6 +73,7 @@ cmd_send_keys_inject_key(struct cmdq_item *item, struct cmdq_item *after,
+ 	struct key_binding		*bd;
+ 	struct key_event		*event;
+ 	struct cmdq_item		*new_after = after;
++	key_code			 pressed;
+
+ 	if (args_has(args, 'K')) {
+ 		if (tc == NULL)
+@@ -95,6 +96,11 @@ cmd_send_keys_inject_key(struct cmdq_item *item, struct cmdq_item *after,
+
+ 	wme = TAILQ_FIRST(&wp->modes);
+ 	if (wme == NULL || wme->mode->key_table == NULL) {
++		/* Run by a key binding, the key counts as pressed. */
++		pressed = cmdq_get_event(item)->key;
++		if (wme == NULL &&
++		    (pressed == KEYC_NONE || KEYC_IS_MOUSE(pressed)))
++			tc = NULL;
+ 		if (window_pane_key(wp, tc, s, wl, key, NULL) != 0)
+ 			return (NULL);
+ 		return (item);
+diff --git a/options-table.c b/options-table.c
+index 79d8676..1b120ae 100644
+--- a/options-table.c
++++ b/options-table.c
+@@ -1536,6 +1536,15 @@ const struct options_table_entry options_table[] = {
+ 		  "character (or the direction set by SCP if it has none)."
+ 	},
+
++	{ .name = "bidi-swap-arrows",
++	  .type = OPTIONS_TABLE_FLAG,
++	  .scope = OPTIONS_TABLE_WINDOW|OPTIONS_TABLE_PANE,
++	  .default_num = 0,
++	  .text = "Whether the Left and Right keys pressed on a client that "
++		  "shows the pane laid out are swapped while the cursor is in "
++		  "right-to-left text."
++	},
++
+ 	{ .name = "clock-mode-colour",
+ 	  .type = OPTIONS_TABLE_STRING,
+ 	  .scope = OPTIONS_TABLE_WINDOW,
+diff --git a/regress/bidi-arrows.sh b/regress/bidi-arrows.sh
+new file mode 100755
+index 0000000..b5a6273
+--- /dev/null
++++ b/regress/bidi-arrows.sh
+@@ -0,0 +1,218 @@
++#!/bin/sh
++# shellcheck disable=SC1091,SC2086
++
++# Test the bidi-swap-arrows option: Left and Right pressed on a client that
++# shows the pane laid out are swapped while the cursor is in right-to-left
++# text, with any modifiers, and are otherwise sent as they are.
++#
++# An inner tmux client runs in a pane of an outer tmux, which answers its mode
++# query (so it gets the bidi feature); keys sent to the outer pane are typed on
++# the inner client, and the inner pane saves what it receives.
++
++PATH=/bin:/usr/bin
++TERM=screen
++LC_ALL=C.UTF-8
++export TERM LC_ALL
++
++[ -z "$TEST_TMUX" ] && TEST_TMUX=$(readlink -f ../tmux)
++TMUX="$TEST_TMUX -LtestA$$ -f/dev/null"
++TMUX2="$TEST_TMUX -LtestB$$ -f/dev/null"
++
++. ./regress-common.inc
++
++KEYS=$(mktemp)
++KEYS2=$(mktemp)
++GO=$(mktemp -u)
++trap 'rm -f "$KEYS" "$KEYS2" "$GO"; $TMUX kill-server 2>/dev/null; $TMUX2 kill-server 2>/dev/null' \
++	0 1 15
++
++exit_status=0
++
++fail() {
++	echo "[FAIL] $*"
++	exit_status=1
++}
++
++HE='שלום'
++SHOWN='םולש'
++
++# pane <printf string> <file>
++#   The command for a pane that writes the string and then saves what it is
++#   sent in the file.
++pane() {
++	echo "stty raw -echo; printf '$1'; exec cat -vu >>'$2'"
++}
++
++# A right-to-left line of a pane in the bidi mode, and a left-to-right one.
++RTL_LINE="\\033[8h\\033[2 k$HE abc"
++LTR_LINE="abc $HE"
++
++# start <printf string> [features]
++#   Start an inner session with a pane showing the string, laid out with
++#   bidi-layout on, and attach a client to it from an outer pane with the
++#   given terminal-features entry.
++start() {
++	stop_servers
++	: >"$KEYS"
++	rm -f "$GO"
++	$TMUX2 new -d -x40 -y3 "$(pane "$1" "$KEYS")" || exit 1
++	$TMUX2 set -g status off || exit 1
++	# Arrows typed in one burst must not be taken for a paste.
++	$TMUX2 set -g assume-paste-time 0 || exit 1
++	$TMUX2 set -p bidi-layout on || exit 1
++	if [ -n "$2" ]; then
++		$TMUX2 set -as terminal-features "$2" || exit 1
++	fi
++	$TMUX new -d -x40 -y3 "while [ ! -e '$GO' ]; do sleep 0.01; done; TMUX= exec $TMUX2 attach" ||
++		exit 1
++	$TMUX set -g status off || exit 1
++	touch "$GO"
++	wait_for_clients 1 $TMUX2 || exit 1
++}
++
++# shown <case> <text>
++#   Wait for the outer pane to show the text, so the client has drawn the
++#   pane and knows whether its terminal can be given laid out lines.
++shown() {
++	wait_for_text "$2" $TMUX capturep -p -t0:0.0 2>/dev/null ||
++		fail "$1: shows '$($TMUX capturep -p -t0:0.0)', expected '$2'"
++}
++
++# received <case> <file> <expected>
++received() {
++	if wait_for_output "$3" cat "$2" 2>/dev/null; then
++		[ -n "$VERBOSE" ] && echo "[PASS] $1"
++	else
++		fail "$1: pane received '$(cat "$2")', expected '$3'"
++	fi
++}
++
++# typed <case> <expected> <key>...
++#   Type the keys on the client, then z, and check what the pane receives.
++typed() {
++	name=$1
++	expected=$2
++	shift 2
++	: >"$KEYS"
++	$TMUX send -t0:0.0 "$@" z || exit 1
++	received "$name" "$KEYS" "${expected}z"
++}
++
++# option <on|off>
++option() {
++	$TMUX2 set -p -t:.0 bidi-swap-arrows "$1" || exit 1
++}
++
++$TMUX2 new -d "sleep 10" || exit 1
++$TMUX2 set -p bidi-layout on || exit 1
++if [ "$($TMUX2 display -p '#{pane_bidi_layout}')" != 1 ]; then
++	echo "tmux built without FriBidi: skipped"
++	exit 0
++fi
++
++# 1. Off by default.
++start "$RTL_LINE"
++shown "RTL line" "$SHOWN"
++[ "$($TMUX2 show -Apv -t:.0 bidi-swap-arrows)" = off ] ||
++	fail "bidi-swap-arrows is not off by default"
++typed "option off" '^[[D^[[C' Left Right
++
++# 2. On, on a right-to-left line: Left and Right are swapped with any
++#    modifiers, and no other key is changed.
++option on
++typed "RTL line" '^[[C^[[D' Left Right
++typed "RTL line, modified" '^[[1;5C^[[1;5D^[[1;3C^[[1;2D' \
++	C-Left C-Right M-Left S-Right
++typed "RTL line, other keys" '^[[A^[[B^[[1~^[[4~' Up Down Home End
++
++# 3. Keys run through send-keys: from the command line they are sent as given,
++#    from a key binding or as typed on the client (-K) they are swapped.
++: >"$KEYS"
++$TMUX2 send -t:.0 Left Right z || exit 1
++received "send-keys" "$KEYS" '^[[D^[[Cz'
++$TMUX2 bind -n F2 send-keys Left || exit 1
++typed "send-keys in a binding" '^[[C' F2
++$TMUX2 bind -n F4 if-shell -F 1 'send-keys C-Left' || exit 1
++typed "send-keys through if-shell" '^[[1;5C' F4
++$TMUX2 bind -n Right send-keys || exit 1
++typed "send-keys of the key pressed" '^[[D' Right
++$TMUX2 unbind -n Right || exit 1
++$TMUX2 set -g mouse on || exit 1
++$TMUX2 bind -n MouseDown1Pane send-keys Left || exit 1
++typed "send-keys in a mouse binding" '^[[D' -l "$(printf '\033[<0;1;1M')"
++$TMUX2 set -g mouse off || exit 1
++: >"$KEYS"
++client=$($TMUX2 list-clients -F '#{client_name}')
++$TMUX2 send -K -c "$client" Left z || exit 1
++received "send-keys -K" "$KEYS" '^[[Cz'
++
++# The second column of a wide character is part of its text.
++start "$RTL_LINE 中\\033[1D"
++option on
++shown "wide character" "$SHOWN"
++typed "cursor in a wide character" '^[[C' Left
++
++# 4. A left-to-right line is left alone.
++start "$LTR_LINE"
++option on
++shown "LTR line" "abc $SHOWN"
++typed "LTR line" '^[[D^[[C' Left Right
++
++# 5. A line without text takes the application's direction, and the swapped
++#    keys are still sent as application cursor keys.
++start "\\033[8h\\033[2 k\\033[?1h$HE\\r\\n"
++option on
++shown "empty line" "$SHOWN"
++typed "empty RTL line, application cursor keys" '^[OC^[OD' Left Right
++
++# 6. A pane that is not laid out is left alone.
++start "$HE abc"
++option on
++shown "bidi-layout on" "abc $SHOWN"
++$TMUX2 set -p -t:.0 bidi-layout off || exit 1
++shown "bidi-layout off" "$HE abc"
++typed "bidi-layout off" '^[[D^[[C' Left Right
++
++# 7. A client whose terminal is not given laid out lines.
++start "$RTL_LINE" "*:bidi@"
++option on
++shown "no bidi feature" "$HE abc"
++typed "no bidi feature" '^[[D^[[C' Left Right
++
++# 8. The direction of the text between box-drawing borders that holds the
++#    cursor, on a line that is left to right.
++TABLE="│ abc │ $HE עולם │"
++start "$TABLE\\033[1;11H"
++option on
++shown "table, Hebrew cell" "$SHOWN"
++typed "table, Hebrew cell" '^[[C^[[D' Left Right
++start "$TABLE\\033[1;4H"
++option on
++shown "table, Latin cell" "$SHOWN"
++typed "table, Latin cell" '^[[D^[[C' Left Right
++
++# 9. A quoted field does not change the direction of its line.
++start "abc \"$HE עולם\" x\\033[1;8H"
++$TMUX2 set -p -t:.0 bidi-fields quotes || exit 1
++option on
++shown "quoted field" "$SHOWN"
++typed "quoted field" '^[[D^[[C' Left Right
++
++# 10. With synchronize-panes each pane takes its own direction.
++start "$RTL_LINE"
++: >"$KEYS2"
++$TMUX2 splitw -d -v -t:.0 "$(pane "$LTR_LINE" "$KEYS2")" || exit 1
++$TMUX2 set -p -t:.1 bidi-layout on || exit 1
++$TMUX2 set -w bidi-swap-arrows on || exit 1
++$TMUX2 set -w synchronize-panes on || exit 1
++wait_for_text "$HE abc" $TMUX2 capturep -p -t:.0 ||
++	fail "synchronize-panes: first pane not ready"
++shown "synchronize-panes, RTL" "abc $SHOWN"
++wait_for_text "$HE" $TMUX2 capturep -p -t:.1 ||
++	fail "synchronize-panes: second pane not ready"
++: >"$KEYS"
++$TMUX send -t0:0.0 Left z || exit 1
++received "synchronize-panes, RTL pane" "$KEYS" '^[[Cz'
++received "synchronize-panes, LTR pane" "$KEYS2" '^[[Dz'
++
++exit $exit_status
+diff --git a/tmux.1 b/tmux.1
+index 893e308..5da33f7 100644
+--- a/tmux.1
++++ b/tmux.1
+@@ -6877,6 +6877,24 @@ always
+ or never
+ .Pq Cm off .
+ .Pp
++.It Xo Ic bidi\-swap\-arrows
++.Op Ic on | off
++.Xc
++When on, the Left and Right keys, with any modifiers, are swapped while the
++cursor is in right-to-left text of a pane that
++.Nm
++has laid out (see
++.Ic bidi\-layout )
++for the client they are pressed on, so they move the way the text is shown.
++The direction is that of the cursor's line, or of the text between the
++box-drawing borders around the cursor; quoted fields do not change it.
++Keys run through
++.Ic send\-keys
++by a key binding are swapped too, but those sent by
++.Ic send\-keys
++from the command line are not.
++The default is off.
++.Pp
+ .It Ic cursor\-colour Ar colour
+ Set the colour of the cursor.
+ .Pp
+diff --git a/tmux.h b/tmux.h
+index a20fc65..6a620e5 100644
+--- a/tmux.h
++++ b/tmux.h
+@@ -3158,6 +3158,7 @@ int	 window_pane_bidi(struct window_pane *, struct screen *);
+ struct grid *bidi_get_line(struct screen *, u_int, int);
+ u_int	 bidi_to_visual(struct screen *, u_int, int, u_int);
+ u_int	 bidi_to_logical(struct screen *, u_int, int, u_int);
++key_code window_pane_bidi_key(struct window_pane *, struct client *, key_code);
+
+ /* tty-draw.c */
+ void	tty_draw_line(struct tty *, struct screen *, u_int, u_int, u_int,
+diff --git a/window.c b/window.c
+index e9e290e..98a7056 100644
+--- a/window.c
++++ b/window.c
+@@ -2172,7 +2172,7 @@ window_pane_copy_paste(struct window_pane *wp, char *buf, size_t len)
+ }
+
+ static void
+-window_pane_copy_key(struct window_pane *wp, key_code key)
++window_pane_copy_key(struct window_pane *wp, struct client *c, key_code key)
+ {
+ 	struct window_pane	*loop;
+
+@@ -2182,8 +2182,10 @@ window_pane_copy_key(struct window_pane *wp, key_code key)
+ 		    loop->fd != -1 &&
+ 		    (~loop->flags & PANE_INPUTOFF) &&
+ 		    window_pane_is_visible(loop) &&
+-		    options_get_number(loop->options, "synchronize-panes"))
+-			input_key_pane(loop, key, NULL);
++		    options_get_number(loop->options, "synchronize-panes")) {
++			input_key_pane(loop,
++			    window_pane_bidi_key(loop, c, key), NULL);
++		}
+ 	}
+ }
+
+@@ -2206,6 +2208,10 @@ window_pane_paste(struct window_pane *wp, key_code key, char *buf, size_t len)
+ 		window_pane_copy_paste(wp, buf, len);
+ }
+
++/*
++ * Handle a key for a pane. A mode is given client c; otherwise c is the client
++ * that pressed the key, or NULL if it was not pressed.
++ */
+ int
+ window_pane_key(struct window_pane *wp, struct client *c, struct session *s,
+     struct winlink *wl, key_code key, struct mouse_event *m)
+@@ -2233,13 +2239,13 @@ window_pane_key(struct window_pane *wp, struct client *c, struct session *s,
+ 	if (wp->fd == -1 || wp->flags & PANE_INPUTOFF)
+ 		return (0);
+
+-	if (input_key_pane(wp, key, m) != 0)
++	if (input_key_pane(wp, window_pane_bidi_key(wp, c, key), m) != 0)
+ 		return (-1);
+
+ 	if (KEYC_IS_MOUSE(key))
+ 		return (0);
+ 	if (options_get_number(wp->options, "synchronize-panes"))
+-		window_pane_copy_key(wp, key);
++		window_pane_copy_key(wp, c, key);
+ 	return (0);
+ }
+

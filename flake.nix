@@ -78,6 +78,8 @@
         # --enable-bidi makes a missing FriBidi fail configure instead of
         # silently building without it. Drop once upstream takes it.
         # Niri-style scroll layout (noamsto/tmux#31), off by default; drop once it lands upstream.
+        # Bidi direction by most words and quoted fields (noamsto/tmux#27), and
+        # Left/Right swapped on RTL lines (noamsto/tmux#33); drop once upstream takes them.
         patches =
           (old.patches or [])
           ++ [
@@ -85,6 +87,8 @@
             ./patches/tmux-bidi-fribidi.patch
             ./patches/tmux-bidi-layout-cells.patch
             ./patches/tmux-scroll-layout.patch
+            ./patches/tmux-bidi-direction.patch
+            ./patches/tmux-bidi-swap-arrows.patch
           ];
         configureFlags =
           old.configureFlags
@@ -1240,6 +1244,37 @@
                   echo "status-format[1] has no @bridge_placed-gated per-host-coloured host badge — see docs/agents/status-bar.md" >&2
                   exit 1
                 fi
+                touch $out
+              '';
+
+            # The conf sets these with -q, so a build missing a bidi patch would
+            # load clean; reading the values back catches both.
+            bidi-options-conf-assertions =
+              pkgs.runCommand "bidi-options-conf-assertions" {
+                nativeBuildInputs = [pkgs.coreutils (mkTmux pkgs)];
+                CONF = tmuxConfig.tmuxConf;
+              } ''
+                export TMUX_TMPDIR="$PWD/tmux"
+                export CLAUDE_STATUS_DIR="$PWD/status"
+                export XDG_DATA_HOME="$PWD/data"
+                export HOME="$PWD/home"
+                mkdir -p "$TMUX_TMPDIR" "$CLAUDE_STATUS_DIR" "$XDG_DATA_HOME" "$HOME"
+                unset TMUX
+                t() { tmux -L bidi -u "$@"; }
+                t -f /dev/null new-session -d -s S -x 80 -y 24
+                t source-file "$CONF"
+                check() {
+                  got=$(t show-options -gwv "$1") || got="(unreadable)"
+                  if [ "$got" != "$2" ]; then
+                    echo "$1: got '$got', want '$2'" >&2
+                    t kill-server
+                    exit 1
+                  fi
+                }
+                check bidi-direction dominant
+                check bidi-fields quotes
+                check bidi-swap-arrows on
+                t kill-server
                 touch $out
               '';
 
