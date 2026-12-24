@@ -1,0 +1,601 @@
+Lay out right-to-left text in the status line, side status and pane borders.
+
+Carried from noamsto/tmux PR #35 (feat/34-lay-out-right-to-left-text-in-the-
+status), merged into the fork's upstream-master as e795cf57, applied on top of
+tmux-bidi-swap-arrows.patch and the patches it names. Offsets only, no
+conflicts. Status, side status and pane border status lines are laid out with
+a left-to-right base when bidi-layout is on; each style range is laid out on
+its own. Adds regress/bidi-status.sh.
+
+diff --git a/bidi.c b/bidi.c
+index 2278ed2..8762d53 100644
+--- a/bidi.c
++++ b/bidi.c
+@@ -36,6 +36,8 @@
+  * a paragraph of its own, so an RTL table row keeps its columns in place.
+  * With bidi-fields, text between quotes is also laid out as a paragraph of
+  * its own, in its own direction.
++ * With BIDI_STATUS the base direction is left to right and the given columns
++ * start a paragraph of their own, so a status field stays in its columns.
+  */
+
+ #ifdef HAVE_FRIBIDI
+@@ -113,6 +115,18 @@ bidi_is_control(int wc)
+ 	    wc == 0x061c);				/* ALM */
+ }
+
++static int
++bidi_is_split(const u_int *split, u_int nsplit, u_int x)
++{
++	u_int	i;
++
++	for (i = 0; i < nsplit; i++) {
++		if (split[i] == x)
++			return (1);
++	}
++	return (0);
++}
++
+ /* Is this a box-drawing character with a vertical stroke (a table border)? */
+ static int
+ bidi_is_border(int wc)
+@@ -384,7 +398,8 @@ place:
+
+ /* Lay out line py of a screen. */
+ static void
+-bidi_layout(struct screen *s, u_int py, int flags, struct bidi_line *bl)
++bidi_layout(struct screen *s, u_int py, int flags, const u_int *split,
++    u_int nsplit, struct bidi_line *bl)
+ {
+ 	struct grid_cell	  gc;
+ 	struct bidi_text	  bt = { 0 };
+@@ -427,6 +442,12 @@ bidi_layout(struct screen *s, u_int py, int flags, struct bidi_line *bl)
+ 				bidi_add(&bt, wc, UINT_MAX);
+ 		}
+ 	}
++	if (flags & BIDI_STATUS) {
++		flags &= BIDI_LAYOUT|BIDI_STATUS;
++	} else {
++		split = NULL;
++		nsplit = 0;
++	}
+ 	if (flags & BIDI_FIELDS)
+ 		bidi_fields(&bt, flags);
+ 	str = bt.str;
+@@ -458,11 +479,25 @@ bidi_layout(struct screen *s, u_int py, int flags, struct bidi_line *bl)
+ 		}
+ 	}
+
+-	/* Borders stay at their columns; each run between them is laid out. */
++	/*
++	 * Borders stay at their columns; each run between them is laid out.
++	 * A status field also starts a run of its own, and its characters are
++	 * laid out with that run.
++	 */
+ 	v = 0;
+-	for (a = 0, i = 0; i <= n; i++) {
+-		if (i < n && (col[i] == UINT_MAX || !bidi_is_border(str[i])))
++	a = 0;
++	i = 0;
++	while (i <= n) {
++		if (i < n && col[i] == UINT_MAX) {
++			i++;
+ 			continue;
++		}
++		if (i < n &&
++		    !bidi_is_border(str[i]) &&
++		    (i == a || !bidi_is_split(split, nsplit, col[i]))) {
++			i++;
++			continue;
++		}
+ 		if (i > a) {
+ 			dir = base;
+ 			if ((flags & BIDI_AUTO) && (flags & BIDI_DOMINANT)) {
+@@ -473,13 +508,16 @@ bidi_layout(struct screen *s, u_int py, int flags, struct bidi_line *bl)
+ 			bidi_layout_run(str + a, col + a, i - a, dir, width,
+ 			    bl, &v);
+ 		}
+-		if (i < n) {
++		if (i < n && bidi_is_border(str[i])) {
+ 			memset(bl->rtl + col[i], !!FRIBIDI_IS_RTL(base),
+ 			    width[col[i]]);
+ 			for (w = 0; w < width[col[i]]; w++)
+ 				bl->v2l[v++] = col[i] + w;
+-		}
+-		a = i + 1;
++			a = ++i;
++		} else
++			a = i;
++		if (i == n)
++			break;
+ 	}
+
+ 	free(types);
+@@ -520,14 +558,15 @@ bidi_set_first(struct grid_cell *gc, int wc)
+
+ /* Return a one-line grid holding line py of a screen in visual order. */
+ struct grid *
+-bidi_get_line(struct screen *s, u_int py, int flags)
++bidi_get_line(struct screen *s, u_int py, int flags, const u_int *split,
++    u_int nsplit)
+ {
+ 	struct bidi_line	 bl;
+ 	struct grid		*gd;
+ 	struct grid_cell	 gc;
+ 	u_int			 v, x;
+
+-	bidi_layout(s, py, flags, &bl);
++	bidi_layout(s, py, flags, split, nsplit, &bl);
+ 	gd = grid_create(bl.sx, 1, 0);
+ 	for (v = 0; v < bl.sx; v++) {
+ 		x = bl.v2l[v];
+@@ -554,7 +593,7 @@ bidi_to_visual(struct screen *s, u_int py, int flags, u_int x)
+ 		return (x);
+ 	if (x >= sx)
+ 		x = sx - 1;
+-	bidi_layout(s, py, flags, &bl);
++	bidi_layout(s, py, flags, NULL, 0, &bl);
+ 	for (v = 0; v < bl.sx; v++) {
+ 		if (bl.v2l[v] == x)
+ 			break;
+@@ -578,7 +617,7 @@ bidi_is_rtl(struct screen *s, u_int py, int flags, u_int x)
+ 		return (0);
+ 	if (x >= sx)
+ 		x = sx - 1;
+-	bidi_layout(s, py, flags, &bl);
++	bidi_layout(s, py, flags, NULL, 0, &bl);
+ 	rtl = bl.rtl[x];
+ 	bidi_free(&bl);
+ 	return (rtl);
+@@ -593,7 +632,7 @@ bidi_to_logical(struct screen *s, u_int py, int flags, u_int v)
+
+ 	if (v >= screen_size_x(s))
+ 		return (v);
+-	bidi_layout(s, py, flags, &bl);
++	bidi_layout(s, py, flags, NULL, 0, &bl);
+ 	x = bl.v2l[v];
+ 	bidi_free(&bl);
+ 	return (x);
+@@ -614,7 +653,7 @@ window_pane_bidi(__unused struct window_pane *wp, __unused struct screen *s)
+
+ struct grid *
+ bidi_get_line(__unused struct screen *s, __unused u_int py,
+-    __unused int flags)
++    __unused int flags, __unused const u_int *split, __unused u_int nsplit)
+ {
+ 	return (NULL);
+ }
+diff --git a/regress/bidi-status.sh b/regress/bidi-status.sh
+new file mode 100755
+index 0000000..cda2fff
+--- /dev/null
++++ b/regress/bidi-status.sh
+@@ -0,0 +1,193 @@
++#!/bin/sh
++# shellcheck disable=SC1091,SC2086
++
++# Test how a client whose terminal is in explicit bidi mode (the bidi feature)
++# shows the status line, the side status column and pane border status lines:
++# right-to-left runs are reordered in place with a left-to-right base, each
++# style range is laid out on its own so neighbouring window names stay put,
++# bidi-layout off turns the layout off, and a terminal without the bidi
++# feature is written as today.
++#
++# An inner tmux client runs in a pane of an outer tmux, which answers its mode
++# query (so it gets the bidi feature); the outer pane shows what the client
++# wrote.
++
++PATH=/bin:/usr/bin
++TERM=screen
++LC_ALL=C.UTF-8
++export TERM LC_ALL
++
++[ -z "$TEST_TMUX" ] && TEST_TMUX=$(readlink -f ../tmux)
++TMUX="$TEST_TMUX -LtestA$$ -f/dev/null"
++TMUX2="$TEST_TMUX -LtestB$$ -f/dev/null"
++
++. ./regress-common.inc
++
++GO=$(mktemp -u)
++trap 'rm -f "$GO"; $TMUX kill-server 2>/dev/null; $TMUX2 kill-server 2>/dev/null' \
++	0 1 15
++
++exit_status=0
++
++fail() {
++	echo "[FAIL] $*"
++	exit_status=1
++}
++
++HE='שלום'
++HE2='עולם'
++# Visual order of each word, laid out in place.
++HEV='םולש'
++HE2V='םלוע'
++
++# start [features]
++#   Start an inner session and attach a client to it from an outer pane.
++#   features, if given, is a terminal-features entry set before the attach.
++start() {
++	stop_servers
++	rm -f "$GO"
++	$TMUX2 new -d -x40 -y6 "exec sleep 100" || exit 1
++	$TMUX2 set -g status-interval 0 || exit 1
++	$TMUX2 set -g status-left '' || exit 1
++	$TMUX2 set -g status-right '' || exit 1
++	if [ -n "$1" ]; then
++		$TMUX2 set -as terminal-features "$1" || exit 1
++	fi
++	$TMUX new -d -x40 -y6 "while [ ! -e '$GO' ]; do sleep 0.01; done; TMUX= exec $TMUX2 attach" ||
++		exit 1
++	$TMUX set -g status off || exit 1
++	touch "$GO"
++	wait_for_clients 1 $TMUX2 || exit 1
++}
++
++# line <n>
++#   Line n of what the outer pane shows.
++line() {
++	$TMUX capturep -p -t0:0.0 | sed -n "$(($1 + 1))p"
++}
++
++# check_prefix <case> <n> <expected>
++#   The shown line starts with the expected text.
++check_prefix() {
++	wait_until prefix_is "$2" "$3" 2>/dev/null
++	got=$(line "$2")
++	case "$got" in
++	"$3"*)
++		[ -n "$VERBOSE" ] && echo "[PASS] $1"
++		;;
++	*)
++		fail "$1: line $2 is '$got', expected prefix '$3'"
++		;;
++	esac
++}
++
++# shellcheck disable=SC2329 # invoked by wait_until
++prefix_is() {
++	got=$(line "$1")
++	case "$got" in
++	"$2"*)
++		return 0
++		;;
++	esac
++	return 1
++}
++
++# check_has <case> <n> <expected>
++#   The shown line contains the expected text.
++check_has() {
++	wait_until line_has "$2" "$3" 2>/dev/null
++	got=$(line "$2")
++	case "$got" in
++	*"$3"*)
++		[ -n "$VERBOSE" ] && echo "[PASS] $1"
++		;;
++	*)
++		fail "$1: line $2 is '$got', expected to contain '$3'"
++		;;
++	esac
++}
++
++# shellcheck disable=SC2329 # invoked by wait_until
++line_has() {
++	got=$(line "$1")
++	case "$got" in
++	*"$2"*)
++		return 0
++		;;
++	esac
++	return 1
++}
++
++start
++$TMUX2 set -p -t:.0 bidi-layout on || exit 1
++if [ "$($TMUX2 display -p -t:.0 '#{pane_bidi_layout}')" != 1 ]; then
++	echo "tmux built without FriBidi: skipped"
++	exit 0
++fi
++$TMUX2 set -pu -t:.0 bidi-layout || exit 1
++
++# 1. A Hebrew window name in the status line is laid out in place and stays
++#    left aligned.
++$TMUX2 rename-window "$HE" || exit 1
++$TMUX2 set -g status-format[0] '#[range=window|#{window_index}]#W' || exit 1
++check_prefix "status Hebrew name" 5 "$HEV"
++
++# 2. The same name in a side status column.
++$TMUX2 set -g status off || exit 1
++$TMUX2 set -g side-status left || exit 1
++$TMUX2 set -g side-status-width 12 || exit 1
++$TMUX2 set -g side-status-format '#[range=window|#{window_index}]#W' || exit 1
++check_prefix "side status Hebrew name" 0 "$HEV"
++
++# 2b. On the right the separator is column 0, so range edges are shifted by
++#     one. Two Hebrew names in separate ranges must still stay in order.
++$TMUX2 new-window -n "$HE2" || exit 1
++$TMUX2 select-window -t:0 || exit 1
++$TMUX2 set -g side-status right || exit 1
++$TMUX2 set -g side-status-format \
++	"#[range=window|0]$HE#[norange] #[range=window|1]$HE2" || exit 1
++check_has "side status right adjacent names" 0 "$HEV $HE2V"
++
++# 3. A pane border status line.
++$TMUX2 set -g side-status off || exit 1
++$TMUX2 set -g pane-border-status top || exit 1
++$TMUX2 set -g pane-border-format 'B:#W' || exit 1
++check_has "pane border status" 0 "B:$HEV"
++
++# 4. Two adjacent Hebrew window names in separate ranges stay in order.
++#    Without the range split they are one right-to-left run and swap.
++$TMUX2 set -g pane-border-status off || exit 1
++$TMUX2 set -g status on || exit 1
++$TMUX2 select-window -t:0 || exit 1
++$TMUX2 set -g status-format[0] \
++	"#[range=window|0]$HE#[norange] #[range=window|1]$HE2" || exit 1
++check_prefix "adjacent Hebrew names" 5 "$HEV $HE2V"
++
++# 4b. A message overlays one status line. The other line still shows the
++#     window names, so its ranges must still keep those names in order.
++$TMUX2 set -g status 2 || exit 1
++$TMUX2 set -g status-format[1] \
++	"#[range=window|0]$HE#[norange] #[range=window|1]$HE2" || exit 1
++check_prefix "status line 1 adjacent names" 5 "$HEV $HE2V"
++$TMUX2 display-message -d 5000 'hello' || exit 1
++check_prefix "message keeps other status line" 5 "$HEV $HE2V"
++$TMUX2 set -g status on || exit 1
++
++# 5. A mixed Latin and Hebrew row stays left aligned.
++$TMUX2 set -g status-format[0] "abc $HE" || exit 1
++check_prefix "mixed row left aligned" 5 "abc $HEV"
++
++# 6. bidi-layout off on the current window leaves the status line as written.
++$TMUX2 set -g status-format[0] '#[range=window|#{window_index}]#W' || exit 1
++$TMUX2 set -w -t:0 bidi-layout off || exit 1
++check_prefix "bidi-layout off" 5 "$HE"
++$TMUX2 set -wu -t:0 bidi-layout || exit 1
++check_prefix "bidi-layout back to app" 5 "$HEV"
++
++# 7. A terminal without the bidi feature is written as today.
++start '*:bidi@'
++$TMUX2 rename-window "$HE" || exit 1
++$TMUX2 set -g status-format[0] '#[range=window|#{window_index}]#W' || exit 1
++check_prefix "no bidi feature" 5 "$HE"
++
++exit $exit_status
+diff --git a/screen-redraw.c b/screen-redraw.c
+index ab89ab3..4d81716 100644
+--- a/screen-redraw.c
++++ b/screen-redraw.c
+@@ -1416,6 +1416,8 @@ redraw_draw_pane_span(struct redraw_draw_ctx *dctx,
+ 	style_ctx.palette = &wp->palette;
+ 	style_ctx.hyperlinks = s->hyperlinks;
+ 	style_ctx.bidi = window_pane_bidi(wp, s);
++	style_ctx.bidi_split = NULL;
++	style_ctx.bidi_nsplit = 0;
+
+ 	px = span->data.p.px + (x - dctx->side_left - span->x);
+ 	py = span->data.p.py;
+@@ -1575,6 +1577,37 @@ redraw_draw_border_span(struct redraw_draw_ctx *dctx,
+ 		tty_puts(tty, REDRAW_START_ISOLATE);
+ }
+
++static int
++redraw_status_bidi(struct options *oo)
++{
++	if (options_get_number(oo, "bidi-layout") == 0)
++		return (0);
++	return (BIDI_LAYOUT|BIDI_STATUS);
++}
++
++/*
++ * Add the edges of style ranges as bidi split columns. y is the row, or
++ * UINT_MAX for a single-row list whose ranges are not filtered by row.
++ * ox is added to each edge: side status ranges are stored from the format
++ * origin, which is column 1 when the separator is on the right.
++ */
++static void
++redraw_add_bidi_splits(struct style_ranges *srs, u_int y, u_int ox,
++    u_int **split, u_int *nsplit)
++{
++	struct style_range	*sr;
++
++	if (srs == NULL)
++		return;
++	TAILQ_FOREACH(sr, srs, entry) {
++		if (y != UINT_MAX && sr->y != y)
++			continue;
++		*split = xreallocarray(*split, *nsplit + 2, sizeof **split);
++		(*split)[(*nsplit)++] = sr->start + ox;
++		(*split)[(*nsplit)++] = sr->end + ox;
++	}
++}
++
+ /* Draw a pane status span. */
+ static void
+ redraw_draw_status_span(struct redraw_draw_ctx *dctx,
+@@ -1587,10 +1620,18 @@ redraw_draw_status_span(struct redraw_draw_ctx *dctx,
+ 	struct screen		*s = &wp->status_screen;
+ 	struct tty_style_ctx	 style_ctx = { 0 };
+ 	u_int			 px, sx = screen_size_x(s);
++	u_int			*split = NULL, nsplit = 0;
+
+ 	style_ctx.defaults = &grid_default_cell;
+ 	style_ctx.dim = wp->status_dim;
+ 	style_ctx.hyperlinks = s->hyperlinks;
++	style_ctx.bidi = redraw_status_bidi(wp->options);
++	if (style_ctx.bidi != 0) {
++		redraw_add_bidi_splits(&wp->border_status_line.ranges, UINT_MAX,
++		    0, &split, &nsplit);
++		style_ctx.bidi_split = split;
++		style_ctx.bidi_nsplit = nsplit;
++	}
+
+ 	px = span->data.st.offset + (x - dctx->side_left - span->x);
+ 	if (px < sx) {
+@@ -1598,6 +1639,7 @@ redraw_draw_status_span(struct redraw_draw_ctx *dctx,
+ 			n = sx - px;
+ 		tty_draw_line(tty, s, px, 0, n, x, y, &style_ctx);
+ 	}
++	free(split);
+ }
+
+ /* Draw a scrollbar span. */
+@@ -2055,7 +2097,9 @@ redraw_draw(struct client *c, struct window_pane *wp, int flags)
+ 	struct screen		*sl;
+ 	struct redraw_scene	*scene;
+ 	struct window_pane	*loop;
++	struct tty_style_ctx	 style_ctx;
+ 	u_int			 width, i, y, lines, side_width;
++	u_int			*split, nsplit;
+ 	int			 side_x;
+ 	struct redraw_span	*first;
+ 	int			 redraw;
+@@ -2184,8 +2228,28 @@ redraw_draw(struct client *c, struct window_pane *wp, int flags)
+ 			else
+ 				y = 0;
+ 			for (i = 0; i < status_side_rows(c); i++) {
++				memset(&style_ctx, 0, sizeof style_ctx);
++				style_ctx.defaults = &grid_default_cell;
++				style_ctx.hyperlinks =
++				    c->side_status.screen.hyperlinks;
++				split = NULL;
++				nsplit = 0;
++				if (c->session != NULL &&
++				    c->session->curw != NULL) {
++					style_ctx.bidi = redraw_status_bidi(
++					    c->session->curw->window->options);
++				}
++				if (style_ctx.bidi != 0) {
++					redraw_add_bidi_splits(
++					    &c->side_status.ranges, i,
++					    c->session->sidestatusat == 1 ?
++					    1 : 0, &split, &nsplit);
++					style_ctx.bidi_split = split;
++					style_ctx.bidi_nsplit = nsplit;
++				}
+ 				tty_draw_line(tty, &c->side_status.screen, 0, i,
+-				    side_width, side_x, y + i, NULL);
++				    side_width, side_x, y + i, &style_ctx);
++				free(split);
+ 			}
+ 		}
+ 	}
+@@ -2199,8 +2263,32 @@ redraw_draw(struct client *c, struct window_pane *wp, int flags)
+ 		else
+ 			y = c->tty.sy - lines;
+ 		sl = c->status.active;
+-		for (i = 0; i < lines; i++)
+-			tty_draw_line(tty, sl, 0, i, tty->sx, 0, y + i, NULL);
++		for (i = 0; i < lines; i++) {
++			memset(&style_ctx, 0, sizeof style_ctx);
++			style_ctx.defaults = &grid_default_cell;
++			style_ctx.hyperlinks = sl->hyperlinks;
++			split = NULL;
++			nsplit = 0;
++			if (c->prompt == NULL &&
++			    c->session != NULL &&
++			    c->session->curw != NULL) {
++				style_ctx.bidi = redraw_status_bidi(
++				    c->session->curw->window->options);
++			}
++			if (style_ctx.bidi != 0 &&
++			    i < STATUS_LINES_LIMIT &&
++			    (c->message_string == NULL ||
++			    i != status_prompt_line_at(c))) {
++				redraw_add_bidi_splits(
++				    &c->status.entries[i].ranges, UINT_MAX, 0,
++				    &split, &nsplit);
++				style_ctx.bidi_split = split;
++				style_ctx.bidi_nsplit = nsplit;
++			}
++			tty_draw_line(tty, sl, 0, i, tty->sx, 0, y + i,
++			    &style_ctx);
++			free(split);
++		}
+ 	}
+
+ #ifdef ENABLE_IMAGES
+diff --git a/tmux.1 b/tmux.1
+index a652419..fc14589 100644
+--- a/tmux.1
++++ b/tmux.1
+@@ -6887,6 +6887,20 @@ always
+ .Pq Cm on
+ or never
+ .Pq Cm off .
++On such a terminal the status line, the side status line and pane border
++status lines are laid out too, with a left-to-right base direction: only
++right-to-left runs are reordered, in place, and the line keeps its alignment.
++Each
++.Ic range
++in the format is laid out on its own.
++.Cm off
++on the current window turns this off for the status line and the side status
++line; for a pane border status line it is that pane's option.
++.Ic bidi\-direction
++and
++.Ic bidi\-fields
++do not apply.
++While the status line shows a prompt it is not laid out.
+ .Pp
+ .It Xo Ic bidi\-swap\-arrows
+ .Op Ic on | off
+diff --git a/tmux.h b/tmux.h
+index 373b2da..8ec8e91 100644
+--- a/tmux.h
++++ b/tmux.h
+@@ -1935,6 +1935,8 @@ struct tty_style_ctx {
+ 	u_int			 dim;
+ 	struct hyperlinks	*hyperlinks;
+ 	int			 bidi;
++	const u_int		*bidi_split;
++	u_int			 bidi_nsplit;
+ };
+
+ /* Bidi layout of a pane screen, from window_pane_bidi. */
+@@ -1943,6 +1945,7 @@ struct tty_style_ctx {
+ #define BIDI_AUTO 0x4
+ #define BIDI_DOMINANT 0x8
+ #define BIDI_FIELDS 0x10
++#define BIDI_STATUS 0x20
+
+ /* Maximum reported terminal size. */
+ #define CLIENT_MAX_TERM_SIZE 10000
+@@ -3174,7 +3177,7 @@ struct environ *environ_for_session(struct session *, int);
+
+ /* bidi.c */
+ int	 window_pane_bidi(struct window_pane *, struct screen *);
+-struct grid *bidi_get_line(struct screen *, u_int, int);
++struct grid *bidi_get_line(struct screen *, u_int, int, const u_int *, u_int);
+ u_int	 bidi_to_visual(struct screen *, u_int, int, u_int);
+ u_int	 bidi_to_logical(struct screen *, u_int, int, u_int);
+ key_code window_pane_bidi_key(struct window_pane *, struct client *, key_code);
+diff --git a/tty-draw.c b/tty-draw.c
+index 26cb859..efb0572 100644
+--- a/tty-draw.c
++++ b/tty-draw.c
+@@ -260,7 +260,8 @@ tty_draw_line(struct tty *tty, struct screen *s, u_int px, u_int py, u_int nx,
+ 	 * visual columns.
+ 	 */
+ 	if (style_ctx->bidi != 0 && tty_has_bidi(tty)) {
+-		bidi = bidi_get_line(s, py, style_ctx->bidi);
++		bidi = bidi_get_line(s, py, style_ctx->bidi,
++		    style_ctx->bidi_split, style_ctx->bidi_nsplit);
+ 		if (bidi != NULL) {
+ 			gd = bidi;
+ 			py = 0;
+diff --git a/tty.c b/tty.c
+index 426eb68..cdf214c 100644
+--- a/tty.c
++++ b/tty.c
+@@ -90,7 +90,7 @@ static int	tty_bidi_redraw(struct tty *, const struct tty_ctx *, u_int,
+ 	"\033_Gi=31,s=1,v=1,a=q,t=d,f=24,o=z;eJxjYGAAAAADAAE=\033\\"
+
+ static struct tty_style_ctx tty_default_style_ctx = {
+-	&grid_default_cell, NULL, 0, NULL, 0
++	&grid_default_cell, NULL, 0, NULL, 0, NULL, 0
+ };
+
+ void
