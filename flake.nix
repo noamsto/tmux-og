@@ -80,6 +80,8 @@
         # Niri-style scroll layout (noamsto/tmux#31), off by default; drop once it lands upstream.
         # Bidi direction by most words and quoted fields (noamsto/tmux#27), and
         # Left/Right swapped on RTL lines (noamsto/tmux#33); drop once upstream takes them.
+        # Status, side status and pane border status laid out on bidi terminals
+        # (noamsto/tmux#35); drop once upstream takes it.
         patches =
           (old.patches or [])
           ++ [
@@ -89,6 +91,7 @@
             ./patches/tmux-scroll-layout.patch
             ./patches/tmux-bidi-direction.patch
             ./patches/tmux-bidi-swap-arrows.patch
+            ./patches/tmux-bidi-status.patch
           ];
         configureFlags =
           old.configureFlags
